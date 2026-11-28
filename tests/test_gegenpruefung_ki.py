@@ -34,7 +34,7 @@ except ImportError:  # ältere PyMuPDF-Versionen
 from anonymisierer import analyse, ki
 from anonymisierer import auftrag as A
 from anonymisierer import muster as mu
-from anonymisierer import schwaerzung
+from anonymisierer import schwaerzung, wissen
 from anonymisierer.analyse import analysiere_pdf, analysiere_text
 from anonymisierer.detektoren import ki_zweitpruefung as kd
 from anonymisierer.restrisiko import Verdacht
@@ -840,31 +840,31 @@ def test_ki10_adressen_mit_benutzerteil_pfad_oder_abfrage_abgelehnt(url):
 # ----------------------------------------------------------------------
 # KI-11 / KI-17: KI-Funde nach Gestalt, Kategorie nach Gestalt bzw. Lexikon
 # ----------------------------------------------------------------------
+_ANREDE = lambda w: [("namen", w, f"{a} {w}") for a in ("Herr", "Herrn", "Frau")]  # noqa: E731
+
+
 @pytest.mark.parametrize("art, wert, erwartet", [
-    # Gestalt je Art: ohne Ziffer keine Kennung, ohne @ keine E-Mail, Telefon mit genug Ziffern, IBAN mit Prüfziffer
+    # Gestalt je Art: ohne Ziffer keine Kennung, ohne @ keine E-Mail, Telefon mit genug Ziffern, IBAN mit Prüfziffer –
+    # entfallen darf ein bisheriger KI-Fund nur, wenn er kein geheimer Wert sein kann (Kalender-, Etikett-,
+    # Alltagswort ohne Namenseintrag, Abkürzung, höchstens zweistellige Zahl, Betrag, Datum in der Zukunft)
     ("telefon", "Dienstag", []), ("telefon", "17", []), ("email", "Dienstag", []), ("iban", "Dienstag", []),
-    ("geburtsdatum", "Seite", []), ("kennung", "Dienstag", []), ("gesundheit", "Dienstag", []),
-    ("gesundheit", "Wohngebäude", []), ("gesundheit", "EUR", []), ("name", "EUR", []), ("name", "Nr.", []),
-    ("name", "Tel.", []), ("name", "Versicherungs AG", []), ("name", "Allianz Versicherung", []),
-    ("anschrift", "4180 Euro Schadenhöhe", []), ("anschrift", "Am Dienstag zog ein Hagelschauer über den Ort 3", []),
-    ("anschrift", "2027", []), ("geburtsdatum", "14.03.2099", []),
-    ("kennung", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.", []),
-    ("gesundheit", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.", []),
-    # lange Werte: nur die kennungsartigen bzw. medizinischen Teile
-    ("telefon", "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.",
-     [("telefon", "66-1093-27", "66-1093-27")]),
-    ("kennung", "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.",
-     [("vertrag", "66-1093-27", "66-1093-27")]),
-    ("gesundheit", "Patient leidet seit 2019 an einer chronischen Lumboischialgie mit Ausstrahlung ins linke Bein",
-     [("diagnose", "Lumboischialgie", "Lumboischialgie")]),
+    ("kennung", "Dienstag", []), ("gesundheit", "Dienstag", []), ("gesundheit", "Wohngebäude", []),
+    ("gesundheit", "EUR", []), ("name", "EUR", []), ("name", "Nr.", []), ("name", "Tel.", []),
+    ("name", "Versicherungs AG", []), ("name", "Allianz Versicherung", []), ("anschrift", "4180 Euro Schadenhöhe", []),
+    ("geburtsdatum", "14.03.2099", []), ("kennung", "01.01.2030", []), ("kennung", "1.250,00", []),
+    # ein Alltagswort ohne Namenseintrag bleibt nur hinter einer Anrede geschwärzt („Frau Regen“, nicht „starker Regen“)
+    ("telefon", "Regen", _ANREDE("Regen")), ("geburtsdatum", "Seite", _ANREDE("Seite")),
+    ("telefon", "Am", _ANREDE("Am")), ("name", "Am", _ANREDE("Am")),       # Funktionswort statt Name überall
+    ("gesundheit", "Arm", [("diagnose", "Arm", "Arm")]),                    # Art. 9: kurzes Wort bleibt
+    # Teile nach Gestalt, der Rest ist nie geheim („Tel.“, „geb.“, „Kundennr.“)
+    ("telefon", "Tel. 0871 3394120", [("telefon", "0871 3394120", "0871 3394120")]),
+    ("geburtsdatum", "geb. 12.03.1971", [("geburt", "12.03.1971", "12.03.1971")]),
+    ("kennung", "Kundennr. 4711-8823-001", [("vertrag", "4711-8823-001", "4711-8823-001")]),
     # Gegenproben: echte Werte bleiben erhalten
     ("telefon", "0871 3394120", [("telefon", "0871 3394120", "0871 3394120")]),
-    ("telefon", "Tel. 0871 3394120", [("telefon", "0871 3394120", "0871 3394120")]),
     ("email", "quirin.sedlbauer@posteo.de", [("email", "quirin.sedlbauer@posteo.de", "quirin.sedlbauer@posteo.de")]),
     ("iban", "DE89 3704 0044 0532 0130 00", [("iban", "DE89 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130 00")]),
     ("iban", "DE89 3704 0044 0532 0130 01", [("iban", "DE89 3704 0044 0532 0130 01", "DE89 3704 0044 0532 0130 01")]),
-    ("geburtsdatum", "geb. 12.03.1971", [("geburt", "12.03.1971", "12.03.1971")]),
-    ("kennung", "Kundennr. 4711-8823-001", [("vertrag", "4711-8823-001", "4711-8823-001")]),
     ("gesundheit", "seit dem Unfall depressiv verstimmt", [("diagnose", "seit dem Unfall depressiv verstimmt",
                                                             "seit dem Unfall depressiv verstimmt")]),
     ("anschrift", "45127 Essen", [("plzort", "45127 Essen", "45127 Essen")]),
@@ -873,19 +873,89 @@ def test_ki10_adressen_mit_benutzerteil_pfad_oder_abfrage_abgelehnt(url):
     ("kennung", "Sedlbauer", [("namen", "Sedlbauer", "Sedlbauer")]),
     # Wörter, die auch Familienname sind, werden nie frei: ohne Anrede als Name (falsche Art) bzw. wie bisher
     ("telefon", "Fink", [("namen", "Fink", "Fink")]), ("gesundheit", "Koch", [("diagnose", "Koch", "Koch")]),
-    # Kategorie nach Gestalt (KI-17)
+    # Schutzregel (P0): was geheim sein kann, bleibt wie bisher geschwärzt – Über-Schwärzung bleibt offen
+    ("name", "Meier Bau GmbH", [("namen", "Meier Bau GmbH", "Meier Bau GmbH")]),       # Firma mit Familienname
+    ("name", "OTT", [("namen", "OTT", "OTT")]), ("name", "MM", [("namen", "MM", "MM")]),  # Name/Initialen in Versalien
+    ("gesundheit", "HIV", [("diagnose", "HIV", "HIV")]),                                 # Art. 9: Abkürzung
+    ("gesundheit", "Brille", [("diagnose", "Brille", "Brille")]),                         # Art. 9: Alltagswort
+    ("gesundheit", "Husten", [("diagnose", "Husten", "Husten")]),
+    ("telefon", "123", [("telefon", "123", "123")]),                                     # dreistellig: ein Code?
+    ("email", "max.mustermann", [("email", "max.mustermann", "max.mustermann")]),        # Benutzername
+    ("telefon", "im Mai", [("telefon", "im Mai", "im Mai")]),                            # „Mai“ ist auch ein Name
+    ("email", "Frau Gschwendtner aus Rosenheim", [("email", "Frau Gschwendtner aus Rosenheim",
+                                                   "Frau Gschwendtner aus Rosenheim")]),
+    ("anschrift", "2027", [("strasse", "2027", "2027")]),
+    ("anschrift", "Am Dienstag zog ein Hagelschauer über den Ort 3",
+     [("strasse", "Am Dienstag zog ein Hagelschauer über den Ort 3",
+       "Am Dienstag zog ein Hagelschauer über den Ort 3")]),
+    ("kennung", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.",
+     [("vertrag", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.",
+       "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.")]),
+    ("telefon", "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.",
+     [("telefon", "66-1093-27", "66-1093-27"),
+      ("telefon", "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.",
+       "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.")]),
+    ("gesundheit", "Patient leidet seit 2019 an einer chronischen Lumboischialgie mit Ausstrahlung ins linke Bein",
+     [("diagnose", "Lumboischialgie", "Lumboischialgie"),
+      ("diagnose", "Patient leidet seit 2019 an einer chronischen Lumboischialgie mit Ausstrahlung ins linke Bein",
+       "Patient leidet seit 2019 an einer chronischen Lumboischialgie mit Ausstrahlung ins linke Bein")]),
+    # Kategorie nach Gestalt (KI-17); ein Datum ist keine Kennung, höchstens ein Geburtsdatum
     ("kennung", "65 929 970 489", [("steuerid", "65 929 970 489", "65 929 970 489")]),
     ("kennung", "65 120371 S 123", [("svnr", "65 120371 S 123", "65 120371 S 123")]),
     ("kennung", "185.220.101.9", [("ip", "185.220.101.9", "185.220.101.9")]),
     ("kennung", "DE89 3704 0044 0532 0130 00", [("iban", "DE89 3704 0044 0532 0130 00",
                                                  "DE89 3704 0044 0532 0130 00")]),
     ("kennung", "WVWZZZ1JZXW000001", [("fin", "WVWZZZ1JZXW000001", "WVWZZZ1JZXW000001")]),
+    ("kennung", "12.03.1961", [("geburt", "12.03.1961", "12.03.1961")]),
+    ("telefon", "12.03.1961", [("geburt", "12.03.1961", "12.03.1961")]),
     ("gesundheit", "Ibuprofen 400 mg", [("medikament", "Ibuprofen 400 mg", "Ibuprofen 400 mg")]),
     ("gesundheit", "Metfomin 500 mg", [("medikament", "Metfomin 500 mg", "Metfomin 500 mg")]),   # Dosis
     ("gesundheit", "Lumboischialgie", [("diagnose", "Lumboischialgie", "Lumboischialgie")]),
 ])
 def test_ki11_zerlegen_nach_gestalt(art, wert, erwartet):
     assert kd.zerlegen(art, wert) == erwartet
+
+
+_SCHUTZ_WERTE = ["Dienstag", "Regen", "Wald", "Meier", "Nürnberger Versicherung AG", "OTT", "MM", "EUR", "Nr.", "17",
+                 "123", "4711", "12.03.1961", "01.01.2030", "1.250,00", "4180 Euro", "max.mustermann", "Hagelschauer",
+                 "Frau Gschwendtner aus Rosenheim", "Herr Wald", "Brille", "HIV", "Schaden", "Seite", "im Mai",
+                 "Kundennr. 4711-8823-001", "Tel. 0871 3394120", "Interne Ablage laut Bestand 66-1093-27",
+                 "Mühlbachstraße 7, 83109 Großkarolinenfeld", "65 929 970 489", "Ibuprofen 400 mg"]
+
+
+@pytest.mark.parametrize("art", ["name", "anschrift", "geburtsdatum", "telefon", "email", "iban", "kennung",
+                                 "gesundheit"])
+def test_ki11_schutzregel_bisherige_zerlegung_bleibt_obermenge(art):
+    """P0: jeder Eintrag der bisherigen Zerlegung bleibt (gleicher Suchtext), oder sein Rest nach Abzug der neuen Teile
+    kann kein geheimer Wert sein – ein einzelnes Wort dann noch hinter einer Anrede. Wörter, die auch Name sind, nie."""
+    for wert in _SCHUTZ_WERTE:
+        neu = kd.zerlegen(art, wert)
+        suchtexte = {such for _, _, such in neu}
+        for kategorie, alt_wert, such in kd._zerlegen_bisher(art, wert):
+            if such in suchtexte:
+                continue
+            rest = such
+            for s in suchtexte:
+                rest = rest.replace(s, " ")
+            assert kd._nie_geheim(rest, art), (art, wert, such, neu)
+            for w in rest.split():
+                kern = w.strip(".,:;")
+                assert not (wissen.ist_nachname(kern) or wissen.ist_vorname(kern)), (art, wert, w)
+
+
+def test_ki11_alltagswort_als_telefon_nur_hinter_anrede(lms):
+    """Das Modell nennt „Regen“ als Telefonnummer: im Wettersatz bleibt „Regen“ lesbar (vorher überall geschwärzt),
+    „Frau Regen“ bleibt geschwärzt wie bisher."""
+    lms.funde = [{"text": "Regen", "art": "telefon", "sicher": True}]
+    aktive = set(mu.PROFILE["hoch"]["aktive"])
+
+    def angehakt(text):
+        return {(st["start"], st["ende"]) for f in analysiere_text(text, aktive, [], [], profil="hoch")
+                for st in f.get("stellen") or () if st.get("an", True)}
+    wetter = "Bei starkem Regen lief Wasser in den Keller."
+    assert not any(a <= wetter.index("Regen") < b for a, b in angehakt(wetter))
+    person = "Frau Regen hat den Schaden gemeldet."
+    assert any(a <= 5 and 10 <= b for a, b in angehakt(person))
 
 
 def test_ki17_kennung_mit_etikett_im_text():
@@ -900,7 +970,9 @@ def test_ki17_abgewaehlte_kategorie_faellt_auf_die_bisherige_zurueck():
     assert kd._angehakt("ip", "kennung", "185.220.101.9", {"ip", "vertrag"}) == "ip"
     assert kd._angehakt("ip", "kennung", "185.220.101.9", {"telefon"}) is None
     assert kd._angehakt("medikament", "gesundheit", "Ibuprofen", {"diagnose"}) == "diagnose"
-    assert kd._angehakt("namen", "telefon", "Sedlbauer", {"telefon"}) is None
+    # als Name umgedeutet, „Namen“ abgewählt: wie bisher unter der Art des Modells (nie weniger Schutz)
+    assert kd._angehakt("namen", "telefon", "Sedlbauer", {"telefon"}) == "telefon"
+    assert kd._angehakt("namen", "name", "Sedlbauer", {"telefon"}) is None
 
 
 def test_ki17_diagnosen_ab_medikamente_an_bleibt_geschwaerzt(lms, tmp_path):

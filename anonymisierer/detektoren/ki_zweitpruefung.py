@@ -11,12 +11,13 @@ Geschwärzt wird nur in angehakten Kategorien (alle_treffer filtert). Ein einzel
 groß beginnt und keine Ziffer enthält; Orte ohne Postleitzahl übernimmt die KI nicht (zu unscharf).
 
 Gestalt je Art (Befund KI-11): eine Telefonnummer braucht mindestens 6 Ziffern, eine E-Mail-Adresse ein @, eine IBAN
-ihre gültige Prüfziffer, ein Geburtsdatum Datumsgestalt (und kein Datum in der Zukunft), eine Kennung eine Ziffer;
-ein langer Wert wird auf seine kennungsartigen Teile beschränkt. Passt die Gestalt nicht, gilt der Wert, was seine
-Gestalt hergibt – sonst wird er wie ein Name geprüft (Alltagswörter, Etiketten und Rollen fallen dort heraus). Die
+ihre gültige Prüfziffer, ein Geburtsdatum Datumsgestalt (und kein Datum in der Zukunft), eine Kennung eine Ziffer.
+Passt die Gestalt nicht, gilt der Wert, was seine Gestalt hergibt – sonst wird er wie ein Name geprüft. Die
 Kategorie folgt der Gestalt bzw. dem Lexikon (Befund KI-17): Steuer-ID, SV-Nummer, IBAN, IP-Adresse, Kfz-Kennzeichen …
 nach den Mustern der Regeln (auch mit dem Etikett davor im Text), Medikament gegenüber Diagnose nach der
 Wissensbasis bzw. einer Dosis; ist diese Kategorie nicht angehakt, gilt die bisherige (Vertrag bzw. Diagnose).
+Schutzregel (zerlegen): was die Zerlegung vor der Gestaltprüfung schwärzte, bleibt, außer es kann kein geheimer Wert
+sein („Dienstag“, „Nr.“, „17“, ein Betrag) – lange Werte, Namen, Gesundheitsangaben und Codes bleiben also geschwärzt.
 
 Ist das Dokument vorab gelesen (ki.vorab, mit Fortschritt und Abbruch), nimmt der Detektor nur den Zwischenspeicher
 und fragt selbst nie an (Befund KI-06: dort wirkte „Abbrechen“ nicht; nach einem Ausfall fragte er erneut an). Ist
@@ -93,10 +94,11 @@ def _organisation(woerter: list) -> bool:
     return False
 
 
-def _name(wert: str) -> list:
+def _name(wert: str, bisher: bool = False) -> list:
     """[("namen", name, suchtext)] – der Name ohne Anrede/Titel; ein mehrdeutiges einzelnes Wort ("Wald") nur dort,
     wo es mit seiner Anrede steht (suchtext "Herr Wald"), sonst gar nicht – „im Wald“ bleibt stehen. Keine Namen:
-    Abkürzungen ("Nr.", "Tel."), kurze Versalwörter ("EUR"), Organisationen ("Versicherungs AG")."""
+    Abkürzungen ("Nr.", "Tel."), kurze Versalwörter ("EUR"), Organisationen ("Versicherungs AG"). bisher=True: ohne
+    diese drei Ausschlüsse (Zerlegung vor der Gestaltprüfung, Grundlage der Schutzregel in zerlegen)."""
     kern = _VORSATZ_RE.sub("", wert).strip(" ,;:")
     woerter = kern.split()
     if not woerter or len(woerter) > 5 or len(kern) > 60 or any(ch.isdigit() for ch in kern):
@@ -110,12 +112,13 @@ def _name(wert: str) -> list:
         if not _NAMENSWORT_RE.fullmatch(w) or not w[0].isupper() or len(w.rstrip(".")) < 2 and len(woerter) == 1:
             return []
         echte.append(w)
-    if not echte or all(_kein_name(w) for w in echte) or _organisation(woerter):
+    if not echte or all(_kein_name(w) for w in echte) or (not bisher and _organisation(woerter)):
         return []
-    if len(echte) == 1 and ((echte[0].endswith(".") and len(echte[0].rstrip(".")) <= 4)
-                            or (echte[0].isupper() and len(echte[0]) <= 3)):
+    if not bisher and len(echte) == 1 and ((echte[0].endswith(".") and len(echte[0].rstrip(".")) <= 4)
+                                           or (echte[0].isupper() and len(echte[0]) <= 3)):
         return []                                      # Abkürzung ("Nr.", "Tel.") oder Kürzel ("EUR")
-    if len(echte) == 1 and (_kein_name(echte[0]) or _mehrdeutig(echte[0])):
+    if len(echte) == 1 and (_kein_name(echte[0]) or _mehrdeutig(echte[0])
+                            or (not bisher and _nie_geheim_wort(echte[0], "name"))):
         anrede = wert[:len(wert) - len(kern)].strip() if wert.endswith(kern) else ""
         if not anrede:
             return []
@@ -177,8 +180,8 @@ def _gestalt_kategorie(wert: str, umfeld: str = "") -> str | None:
 
 def _kennung(wert: str, umfeld: str = "") -> list:
     """Kennung nach Gestalt: braucht eine Ziffer und mindestens 4 Buchstaben/Ziffern; Kategorie nach den Mustern der
-    Regeln (Kfz-Kennzeichen, Steuer-ID, SV-Nummer … – sonst Vertrags-/Kundennummer). Ein langer Wert (ein Satz, eine
-    ganze Seite) zählt nur mit seinen kennungsartigen Teilen (Befund KI-11: sonst [VERTRAGS-NR] über die ganze Seite)."""
+    Regeln (Kfz-Kennzeichen, Steuer-ID, SV-Nummer … – sonst Vertrags-/Kundennummer). Aus einem langen Wert (ein Satz,
+    eine ganze Seite) nur die kennungsartigen Teile; den ganzen Wert behält die Schutzregel in zerlegen()."""
     if not any(ch.isdigit() for ch in wert) or sum(ch.isalnum() for ch in wert) < 4:
         return []
     if len(wert) <= 45 and len(wert.split()) <= 9:
@@ -222,8 +225,9 @@ def _daten(art: str, wert: str, umfeld: str = "") -> list:
             datum = m.group(0)
             return [("geburt", datum, datum)] if _geburtsjahr_plausibel(m) else []
     if any(ch.isdigit() for ch in wert):
-        if _DATUM_RE.fullmatch(wert.strip()):
-            return []                                 # ein Datum ist keine Kennung (Geburtsdatum s. o.)
+        datum = _DATUM_RE.fullmatch(wert.strip())
+        if datum:                                     # ein Datum ist keine Kennung: höchstens ein Geburtsdatum
+            return [("geburt", wert.strip(), wert.strip())] if _geburtsjahr_plausibel(datum) else []
         email = _EMAIL_RE.search(wert)
         if email and email.group(0) == wert:
             return [("email", wert, wert)]
@@ -241,7 +245,8 @@ def _daten(art: str, wert: str, umfeld: str = "") -> list:
 
 def _anschrift(wert: str) -> list:
     """Anschrift je Teil (Straße | PLZ Ort): ein Teil höchstens 6 Wörter (längere nur mit den Anschriften, die die
-    Muster der Regeln darin finden); PLZ + Ort nicht mit einem Alltagswort als Ort ("4180 Euro")."""
+    Muster der Regeln darin finden); PLZ + Ort nicht mit einem Alltagswort als Ort ("4180 Euro"). Was davon geheim
+    sein kann, behält die Schutzregel in zerlegen() wie bisher."""
     aus = []
     for teil in re.split(r"\s*[,;]\s*|\s+·\s+", wert):
         teil = teil.strip()
@@ -274,8 +279,8 @@ def _anschrift(wert: str) -> list:
 def _gesundheit(wert: str) -> list:
     """Gesundheitsangabe: Medikament (Wissensbasis oder Dosis) oder Diagnose. Ein einzelnes Alltags-, Etikett-, Sach-,
     Orts- oder Berufswort und eine Abkürzung ohne Eintrag der Wissensbasis sind keine Gesundheitsangabe ("Dienstag",
-    "Nr."); ein längerer Text (mehr als 8 Wörter oder 80 Zeichen – ein Satz, eine Seite) zählt nur mit den Begriffen
-    der Wissensbasis darin."""
+    "Nr."); aus einem längeren Text (mehr als 8 Wörter oder 80 Zeichen – ein Satz, eine Seite) die Begriffe der
+    Wissensbasis. Den ganzen Wert behält die Schutzregel in zerlegen() (Art. 9: Alltagswörter wie „Brille“ bleiben)."""
     woerter = wert.split()
     diagnose, medikament = wissen.ist_diagnose(wert), wissen.ist_medikament(wert)
     if len(woerter) > 8 or len(wert) > 80:
@@ -300,31 +305,132 @@ def _gesundheit(wert: str) -> list:
     return [(kategorie, wert, wert)]
 
 
+def _zerlegen_bisher(art: str, wert: str) -> list:
+    """Zerlegung vor der Gestaltprüfung (Stand vor Befund KI-11): Grundlage der Schutzregel in zerlegen()."""
+    if art == "name":
+        return _name(wert, bisher=True)
+    if art == "anschrift":
+        aus = []
+        for teil in re.split(r"\s*[,;]\s*|\s+·\s+", wert):
+            teil = teil.strip()
+            if len(teil) < 4:
+                continue
+            if _PLZORT_RE.match(teil):
+                aus.append(("plzort", teil, teil))
+            elif _STRASSE_RE.search(teil):
+                aus.append(("strasse", teil, teil))
+        return aus
+    if art == "kennung":
+        if sum(ch.isalnum() for ch in wert) < 4:
+            return []
+        try:
+            kfz = any(st.start == 0 and st.ende == len(wert) for st in muster.stellen("kfz", wert))
+        except Exception:  # noqa: BLE001
+            kfz = False
+        return [("kfz" if kfz else "vertrag", wert, wert)]
+    kategorie = ki.kategorie_fuer(art, wert)
+    return [(kategorie, wert, wert)] if kategorie else []
+
+
+_EIN_WORT_RE = re.compile(r"[^\W\d_]{2,}(?:[-'’][^\W\d_]+)*")
+_KALENDER_RE = re.compile(r"(?i)^(?:montags?|dienstags?|mittwochs?|donnerstags?|freitags?|samstags?|sonnabends?|"
+                          r"sonntags?|wochenendes?|" + _MONAT + r")$")
+_WAEHRUNG_RE = re.compile(r"(?i)^(?:eur|euro|€|cent|ct|usd|chf|dm)$")
+_BETRAG_IM_TEXT_RE = re.compile(r"(?i)(?<![\w.,])\d[\d.,]*[ \t]?(?:€|eur\b|euro\b)")
+_ETIKETT_WORT_RE = re.compile(r"(?i)^[^\W\d_]+(?:nr\.?|nummer|kennzeichen|kennung|-id|-no\.)$")   # „Kundennr.“
+
+
+def _nie_geheim_wort(wort: str, art: str) -> bool:
+    """Kann dieses Wort kein Teil eines geheimen Werts sein? Familien- und Vornamen (auch in Versalien) nie; sonst nur
+    Kalenderwörter, Abkürzungen, kurze Funktionswörter, Anreden, Etiketten, Rechtsformen, Wörter der Erlaubnisliste,
+    höchstens zweistellige Zahlen, Beträge und Daten in der Zukunft – und, außer bei Gesundheitsangaben (Art. 9:
+    „Brille“, „Husten“), Alltags-, Berufs- und Sachwörter ohne Namenseintrag."""
+    w = wort.strip(",;()[]„“\"'!?")
+    if not w or not any(ch.isalnum() for ch in w):
+        return True
+    if not any(ch.isalpha() for ch in w):
+        if sum(ch.isdigit() for ch in w) <= 2 or re.fullmatch(r"\d{1,3}(?:\.\d{3})*,\d{2}", w):
+            return True                                   # „17“, „3.“, Betrag „1.250,00“
+        m = _DATUM_RE.fullmatch(w)
+        jahr = next((g for g in m.groups() if g), None) if m else None
+        return bool(jahr and len(jahr) == 4 and int(jahr) > datetime.date.today().year)   # Datum in der Zukunft
+    kern = w.rstrip(".:")
+    for form in {kern, kern.title()}:
+        if wissen.ist_nachname(form) or wissen.ist_vorname(form) or wissen.ist_mehrdeutig(form) \
+                or wissen.ist_vorname_mehrdeutig(form):
+            return False                                  # Wörter, die auch Name sind, nie (P3)
+    if any(ch.isdigit() for ch in w):
+        return False                                      # Buchstaben und Ziffern: eine Kennung
+    if _RECHTSFORM_RE.match(w) or _KALENDER_RE.match(kern) or _WAEHRUNG_RE.match(kern) \
+            or _ETIKETT_WORT_RE.match(w.rstrip(":")):
+        return True
+    if w.endswith(".") and len(kern) <= 4 and kern.isalpha():
+        return True                                       # Abkürzung „Nr.“, „Tel.“, „geb.“
+    if art != "gesundheit" and kern.isalpha() and (kern.islower() and len(kern) <= 4
+                                                   or not kern.isupper() and len(kern) <= 3):
+        return True                                       # Funktionswort „im“, „und“, „Am“ (nicht Initialen „MM“)
+    if wissen.ist_anrede_titel(w) or wissen.ist_allowlist(kern) \
+            or wissen.normalisieren(kern) in wissen.menge("etiketten_person"):
+        return True
+    if art == "gesundheit":
+        return False
+    return wissen.ist_allerweltswort(kern) or any(wissen.normalisieren(kern) in wissen.menge(liste)
+                                                  for liste in ("berufe", "sachnamen"))
+
+
+def _nie_geheim(text: str, art: str) -> bool:
+    """Kann der Text kein geheimer Wert sein (jedes Wort nach _nie_geheim_wort; Beträge „4180 Euro“ zählen nicht)?"""
+    return all(_nie_geheim_wort(w, art) for w in _BETRAG_IM_TEXT_RE.sub(" ", text).split())
+
+
 def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
     """[(kategorie, wert, suchtext)] eines Funds des Modells: Namen ohne Anrede, Anschriften je Teil (Straße |
     PLZ Ort), Daten nach ihrer Gestalt (Kategorie nach den Mustern der Regeln), Gesundheitsangaben als Medikament oder
-    Diagnose. Geschwärzt wird wert an jeder Stelle, an der suchtext steht. umfeld: Text vor dem Wert (Etikett)."""
+    Diagnose. Geschwärzt wird wert an jeder Stelle, an der suchtext steht. umfeld: Text vor dem Wert (Etikett).
+
+    Schutzregel (Grundsatz „nur verschärfen“): Was die bisherige Zerlegung (vor der Gestaltprüfung) schwärzte, bleibt,
+    es sei denn, der Rest nach Abzug der neuen Teile kann kein geheimer Wert sein (_nie_geheim: „Dienstag“, „Nr.“,
+    „Tel. “ vor der Nummer, „17“ …). Ein einzelnes Alltagswort ohne Namenseintrag („Regen“) bleibt dann nur hinter einer
+    Anrede geschwärzt („Frau Regen“). Die Gestaltprüfung senkt so nur die Über-Schwärzung durch nie geheime Werte."""
     wert = " ".join(str(wert or "").split())
     if len(wert) < 2:
         return []
     if art == "name":
-        return _name(wert)
-    if art == "anschrift":
-        return _anschrift(wert)
-    if art == "gesundheit":
-        return _gesundheit(wert)
-    if art in ("telefon", "email", "iban", "geburtsdatum", "kennung"):
-        return _daten(art, wert, umfeld)
-    return []
+        neu = _name(wert)
+    elif art == "anschrift":
+        neu = _anschrift(wert)
+    elif art == "gesundheit":
+        neu = _gesundheit(wert)
+    elif art in ("telefon", "email", "iban", "geburtsdatum", "kennung"):
+        neu = _daten(art, wert, umfeld)
+    else:
+        neu = []
+    aus = list(neu)
+    for kategorie, alt_wert, such in _zerlegen_bisher(art, wert):
+        rest = such
+        for _, _, such_neu in neu:
+            rest = rest.replace(such_neu, " ")
+        if not _nie_geheim(rest, art):
+            if (kategorie, alt_wert, such) not in aus:
+                aus.append((kategorie, alt_wert, such))
+        elif (rest.strip() == such == alt_wert and _EIN_WORT_RE.fullmatch(alt_wert) and alt_wert[:1].isupper()
+              and not alt_wert.isupper() and not _KALENDER_RE.match(alt_wert) and not wissen.ist_allowlist(alt_wert)
+              and not wissen.ist_anrede_titel(alt_wert)):
+            for anrede in ("Herr", "Herrn", "Frau"):    # nie geheim als Wort – als Name nur hinter einer Anrede
+                eintrag = ("namen", alt_wert, f"{anrede} {alt_wert}")
+                if eintrag not in aus:
+                    aus.append(eintrag)
+    return aus
 
 
 def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
     """Die Kategorie nach Gestalt, wenn sie angehakt ist – sonst die bisherige der Art (Kennung: Vertrag, Gesundheit:
-    Diagnose), wenn diese angehakt ist (nie weniger Schutz als bisher), sonst keine."""
+    Diagnose, Telefon …, auch wenn der Wert als Name umgedeutet wurde), wenn diese angehakt ist (nie weniger Schutz als
+    bisher), sonst keine."""
     if kategorie in aktive:
         return kategorie
     bisher = ki.kategorie_fuer(art, wert)
-    if bisher in aktive and kategorie != "namen" and bisher not in ("strasse", "plzort"):
+    if bisher in aktive and bisher not in ("strasse", "plzort"):
         return bisher
     return None
 
