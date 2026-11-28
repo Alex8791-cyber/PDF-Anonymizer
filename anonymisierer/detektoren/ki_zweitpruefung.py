@@ -414,9 +414,9 @@ def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
             if (kategorie, alt_wert, such) not in aus:
                 aus.append((kategorie, alt_wert, such))
         elif (rest.strip() == such == alt_wert and _EIN_WORT_RE.fullmatch(alt_wert) and alt_wert[:1].isupper()
-              and not alt_wert.isupper() and not _KALENDER_RE.match(alt_wert) and not wissen.ist_allowlist(alt_wert)
-              and not wissen.ist_anrede_titel(alt_wert)):
-            for anrede in ("Herr", "Herrn", "Frau"):    # nie geheim als Wort – als Name nur hinter einer Anrede
+              and not alt_wert.isupper() and not _KALENDER_RE.match(alt_wert) and not _kein_name(alt_wert)):
+            # nie geheim als Wort – als Name (kein Rollenwort) nur hinter einer Anrede
+            for anrede in ("Herr", "Herrn", "Frau"):
                 eintrag = ("namen", alt_wert, f"{anrede} {alt_wert}")
                 if eintrag not in aus:
                     aus.append(eintrag)

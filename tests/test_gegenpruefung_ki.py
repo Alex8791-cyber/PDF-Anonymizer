@@ -855,6 +855,7 @@ _ANREDE = lambda w: [("namen", w, f"{a} {w}") for a in ("Herr", "Herrn", "Frau")
     # ein Alltagswort ohne Namenseintrag bleibt nur hinter einer Anrede geschwärzt („Frau Regen“, nicht „starker Regen“)
     ("telefon", "Regen", _ANREDE("Regen")), ("geburtsdatum", "Seite", _ANREDE("Seite")),
     ("telefon", "Am", _ANREDE("Am")), ("name", "Am", _ANREDE("Am")),       # Funktionswort statt Name überall
+    ("telefon", "Gutachter", []), ("kennung", "Versicherungsnehmer", []),   # Rollen- und Etikettwörter
     ("gesundheit", "Arm", [("diagnose", "Arm", "Arm")]),                    # Art. 9: kurzes Wort bleibt
     # Teile nach Gestalt, der Rest ist nie geheim („Tel.“, „geb.“, „Kundennr.“)
     ("telefon", "Tel. 0871 3394120", [("telefon", "0871 3394120", "0871 3394120")]),
