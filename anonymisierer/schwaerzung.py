@@ -2266,6 +2266,8 @@ _GRUND_TEXTE = {"KAUM_LESBAR": "Scan kaum lesbar", "OCR_UNPLAUSIBEL": "Texterken
                 "TEXT_ABGESCHNITTEN_REST": "abgeschnittener, unsichtbarer Text nicht vollständig entfernt",
                 "VERDACHT": "Restrisiko-Prüfung meldet Verdacht",
                 "ART9_ABGEWAEHLT": "Gesundheitsdaten bzw. Religion (Art. 9 DSGVO) nicht geschwärzt – lesbar",
+                "GESUNDHEIT_GESCHWAERZT": "Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im "
+                                          "Dokument prüfen",
                 "SEITE_NICHT_SCHWAERZBAR": "Seite ließ sich nicht schwärzen"}
 
 
@@ -2529,6 +2531,21 @@ def _ki_verdacht_filtern(lauf, verdacht: list) -> list:
     return bleibt
 
 
+def _gesundheit_geschwaerzt(funde) -> bool:
+    """Geht mindestens ein Gesundheitsfund (Diagnose, Medikament) angehakt in die Schwärzung? Zusammen mit dem
+    Parameter gesundheit_geschwaerzt (der Auftrag der Oberfläche, wie art9_abgewaehlt) bleibt die Ausgabe dann _PRUEFEN
+    mit eigenem Grund (Gegenprüfung GP-L06/GU-04): die Erkennung trifft nicht jede Gesundheitsangabe im Umfeld einer
+    erkannten („Gipsschiene“ hinter „Procedere:“, „Krebs“ neben einer Medikation) – bis 4925503 hielt der Art.-9-Grund
+    der nur angebotenen Gesundheitsdaten diese Angaben sichtbar, seit „Hoch“ sie schwärzt, entfiel er."""
+    for f in funde or ():
+        if not _analyse._ist_gesundheit(str(f.get("kategorie") or "")):
+            continue
+        stellen = f.get("stellen")
+        if not stellen or any(st.get("an", True) for st in stellen):
+            return True
+    return False
+
+
 def _verdacht_feld(v, name, standard=None):
     return v.get(name, standard) if isinstance(v, dict) else getattr(v, name, standard)
 
@@ -2692,7 +2709,8 @@ def _bildreste_nachpruefen(lauf: _Lauf, ausgabe: Path) -> None:
 def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=None, ocr=None,
                   ocr_cache=None, ziel_ordner=None, modell=None, manuelle_bereiche=None,
                   manuelle_stellen=None, freigabe_erforderlich: bool = False, profil: str = "hoch",
-                  nebenkanaele: dict | None = None, zwischen_ordner=None, art9_abgewaehlt=None) -> dict:
+                  nebenkanaele: dict | None = None, zwischen_ordner=None, art9_abgewaehlt=None,
+                  gesundheit_geschwaerzt=None) -> dict:
     """Ersetzt alle übergebenen Funde durch ihre Platzhalter – auch in Scans (Bildpixel werden mit
     entfernt) – und schreibt eine neutral benannte Ausgabedatei.
 
@@ -2708,7 +2726,8 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
     (sonst prüft die Schwärzung selbst, wenn auf den Seiten nichts zu schwärzen ist); zwischen_ordner: Ordner für
     die Zwischenstände bei vielen Scan-Seiten (nur teilweise geschwärzt; sonst der Zielordner); art9_abgewaehlt:
     Kategorien nach Art. 9 DSGVO (Gesundheit, Religion), deren Funde abgewählt in der Ausgabe lesbar bleiben – ein
-    eigener Prüfgrund, auch neben der Freigabe (Nachprüfung NP-05).
+    eigener Prüfgrund, auch neben der Freigabe (Nachprüfung NP-05); gesundheit_geschwaerzt: Gesundheitskategorien,
+    deren Funde angehakt geschwärzt werden – ebenfalls ein eigener Prüfgrund (Gegenprüfung GP-L06/GU-04).
     Jede lesbare PDF bekommt eine Ausgabe – auch ohne angehakten Fund (Runde 3): das Dokument ohne
     Dateieigenschaften, Lesezeichen, Anhänge, Formulardaten und abgeschnittenen Text, mit Selbstkontrolle und
     Restrisiko-Prüfung. Ohne Ausgabe (und mit „fehler“ sowie einer Meldung der Art „fehler“) endet nur eine Datei,
@@ -2738,6 +2757,7 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
     lauf.analyse_modell = modell
     lauf.nebenkanal_bezug = nebenkanal_bezug
     lauf.art9_abgewaehlt = sorted(set(art9_abgewaehlt or ()))
+    lauf.gesundheit_geschwaerzt = sorted(set(gesundheit_geschwaerzt or ()))
 
     def ohne_ausgabe(code: str, text: str):
         """Keine Ausgabe: „fehler“ mit einer Meldung der Art „fehler“ (zentrale Regel: nie „fertig“)."""
@@ -3063,6 +3083,8 @@ def _schwaerzen(lauf: _Lauf, ergebnis: dict, bereiche: dict, stellen_manuell: di
     gruende = _status_gruende(lauf, reste, verdacht, unauffindbar)
     if getattr(lauf, "art9_abgewaehlt", None):
         gruende.append(_grund("ART9_ABGEWAEHLT"))
+    if getattr(lauf, "gesundheit_geschwaerzt", None) and _gesundheit_geschwaerzt(lauf.funde):
+        gruende.append(_grund("GESUNDHEIT_GESCHWAERZT"))
     pruefen = bool(gruende or freigabe_erforderlich)
     seitenverdacht = {_verdacht_feld(v, "seite") for v in verdacht if _verdacht_feld(v, "start", 0) == -1}
     eigene_meldung = {"RESTE", "VERDACHT", "NICHT_LOKALISIERT", "MODELL_ABWEICHUNG"}   # stehen schon in Warnungen

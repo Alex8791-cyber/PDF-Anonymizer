@@ -400,9 +400,14 @@ def test_echte_engine_weg_engine_unveraendert_weg_oberflaeche_wie_die_oberflaech
                 assert ids == [f["id"] for f in funde if f not in angeboten] + bilder   # angebotene Texte fehlen
                 # nur angebotene Art.-9-Daten gingen als "art9_abgewaehlt" mit: die Ausgabe nennt sie als Grund für
                 # _PRUEFEN (Nachprüfung A/NP-05: Art.-9-Daten lesbar) – hier ist keine abgewählt
+                # angehakte Gesundheitsdaten gehen als "gesundheit_geschwaerzt" mit: die Ausgabe nennt sie als Grund
+                # für _PRUEFEN (Gegenprüfung GP-L06/GU-04: weitere Gesundheitsangaben können lesbar sein)
+                gesund = sorted({f["kategorie"] for f in gesundheit})
                 assert set(s["kwargs"]) == {"ocr", "ziel_ordner", "ocr_cache", "modell", "nebenkanaele",
-                                            "freigabe_erforderlich", "profil"} | ({"art9_abgewaehlt"} if art9 else set())
+                                            "freigabe_erforderlich", "profil", "gesundheit_geschwaerzt"} \
+                    | ({"art9_abgewaehlt"} if art9 else set())
                 assert s["kwargs"].get("art9_abgewaehlt", []) == art9
+                assert s["kwargs"]["gesundheit_geschwaerzt"] == gesund
                 assert s["kwargs"]["modell"] is a["ergebnis"]["modell"]
                 assert s["kwargs"]["freigabe_erforderlich"] is True and s["kwargs"]["profil"] == "hoch"
                 assert s["ergebnis"]["ausgabe"].name.endswith("_PRUEFEN.pdf")
