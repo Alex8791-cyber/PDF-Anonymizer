@@ -2751,6 +2751,7 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
         ocr = eigener_dienst = OcrDienst()
     lauf = _Lauf(pdf_pfad, funde, melde, fortschritt, abbruch, ocr, ocr_cache, ziel, zwischen_ordner)
     lauf.bildauftrag = bildauftrag
+    _ki.abbruch_merken(abbruch)                   # auch eine Anfrage des KI-Detektors (Nebenkanäle) bricht ab (KI-06)
     lauf.analyse_modell = modell
     lauf.nebenkanal_bezug = nebenkanal_bezug
     lauf.art9_abgewaehlt = sorted(set(art9_abgewaehlt or ()))

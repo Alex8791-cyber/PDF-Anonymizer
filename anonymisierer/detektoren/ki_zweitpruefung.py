@@ -231,8 +231,12 @@ def _daten(art: str, wert: str, umfeld: str = "") -> list:
     if "@" in wert:
         return []
     # Umdeutung: ein Wert ohne Ziffer ist keine Kennung, Nummer oder Datum – höchstens ein Name, den das Modell falsch
-    # eingeordnet hat ("Sedlbauer" als Kennung): er wird wie ein Name geprüft, nie weniger geschützt als bisher
-    return _name(wert)
+    # eingeordnet hat ("Sedlbauer" als Kennung): er wird wie ein Name geprüft; ein bekannter Familienname bleibt auch
+    # ohne Anrede geschwärzt (wie bisher unter der falschen Art – Wörter, die auch Familienname sind, nie frei)
+    namen = _name(wert)
+    if not namen and len(wert.split()) == 1 and wert[:1].isupper() and wissen.ist_nachname(wert.rstrip(".")):
+        namen = [("namen", wert.rstrip("."), wert.rstrip("."))]
+    return namen
 
 
 def _anschrift(wert: str) -> list:
@@ -283,7 +287,9 @@ def _gesundheit(wert: str) -> list:
         return aus
     if len(woerter) == 1 and not (diagnose or medikament):
         w = woerter[0]
-        if not any(ch.isalpha() for ch in w) or (w.endswith(".") and len(w.rstrip(".")) <= 4) \
+        if wissen.ist_nachname(w.rstrip(".")):
+            pass                                      # auch ein Familienname: bleibt (nie frei)
+        elif not any(ch.isalpha() for ch in w) or (w.endswith(".") and len(w.rstrip(".")) <= 4) \
                 or (w.isupper() and len(w) <= 3) or wissen.ist_allerweltswort(w) or wissen.ist_allowlist(w) \
                 or wissen.ist_ort(w) or wissen.ist_beruf(w) or wissen.ist_anrede_titel(w) \
                 or any(wissen.normalisieren(w.rstrip(".")) in wissen.menge(liste)
@@ -338,7 +344,10 @@ def ki_zweitpruefung(dok, kontext):
     gesucht: dict = {}                     # modus -> {suchtext: (kategorie, wert)}
     for teil in ki.teile(dok):
         try:
-            funde = d.personendaten(teil, dokument=schluessel, nur_zwischenspeicher=nur_speicher)
+            funde = d.personendaten(teil, dokument=schluessel, nur_zwischenspeicher=nur_speicher,
+                                    abbruch=None if nur_speicher else ki.aktueller_abbruch())
+        except ki.KiAbbruch:
+            return []                           # abgebrochen: die Analyse hört gleich selbst auf
         except ki.KiFehler as e:
             d.fehler.append(str(e))
             break

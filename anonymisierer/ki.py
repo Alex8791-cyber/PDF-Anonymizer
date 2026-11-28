@@ -285,6 +285,19 @@ def teile(dok) -> list:
     return aus
 
 
+_FADEN = threading.local()
+
+
+def abbruch_merken(abbruch) -> None:
+    """Abbruch-Ereignis der laufenden Analyse bzw. Schwärzung in diesem Faden (analysiere_pdf, schwaerze_pdf): fragt
+    der Detektor selbst an (Nebenkanäle, nicht vorab gelesene Texte), wirkt „Abbrechen“ auch dort sofort (KI-06)."""
+    _FADEN.abbruch = abbruch
+
+
+def aktueller_abbruch():
+    return getattr(_FADEN, "abbruch", None)
+
+
 def dokument_schluessel(dok) -> str | None:
     """Schlüssel eines Dokuments für die Ausfall-Merker des Dienstes: der Fingerabdruck des Seitenmodells (Analyse und
     Schwärzung desselben Dokuments haben denselben), sonst die Objektkennung."""

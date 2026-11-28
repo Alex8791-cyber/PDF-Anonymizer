@@ -685,6 +685,23 @@ def test_ki06_abbrechen_wirkt_waehrend_das_modell_haengt(lms, tmp_path):
     assert erg["fehler"] and "bgebrochen" in erg["fehler"]
 
 
+def test_ki06_abbrechen_auch_bei_der_pruefung_der_nebenkanaele(lms, tmp_path):
+    """Die Nebenkanäle (Dokumenteigenschaften …) liest der Detektor selbst, nicht vorab – auch dort wirkt Abbrechen
+    sofort, während LM Studio hängt."""
+    lms.warten = 30
+    roh = _pdf(tmp_path / "roh.pdf", ["Rückfrage zum Schaden."])
+    pdf = tmp_path / "a.pdf"
+    with fitz.open(roh) as doc:
+        doc.set_metadata({"title": "Schadenakte Quirin Sedlbauer", "author": "Quirin Sedlbauer"})
+        doc.save(pdf)
+    abbruch = threading.Event()
+    threading.Timer(0.8, abbruch.set).start()
+    beginn = time.monotonic()
+    erg = analysiere_pdf(pdf, set(mu.PROFILE["hoch"]["aktive"]), [], [], profil="hoch", abbruch=abbruch)
+    assert time.monotonic() - beginn < 6
+    assert erg["fehler"] == "Abgebrochen" and lms.chat
+
+
 def test_ki07_nach_zeitueberschreitung_keine_weitere_wartezeit_im_dokument(lms, tmp_path):
     """LM Studio hängt (die Modellabfrage antwortet sofort): Analyse und Schwärzung desselben Dokuments warten
     höchstens einmal; das nächste Dokument fragt erst nach einer erfolgreichen Modellabfrage wieder an."""
@@ -854,6 +871,8 @@ def test_ki10_adressen_mit_benutzerteil_pfad_oder_abfrage_abgelehnt(url):
     # Umdeutung: ein Name, den das Modell falsch einordnet, bleibt ein Name (nie weniger Schutz)
     ("email", "Quirin Sedlbauer", [("namen", "Quirin Sedlbauer", "Quirin Sedlbauer")]),
     ("kennung", "Sedlbauer", [("namen", "Sedlbauer", "Sedlbauer")]),
+    # Wörter, die auch Familienname sind, werden nie frei: ohne Anrede als Name (falsche Art) bzw. wie bisher
+    ("telefon", "Fink", [("namen", "Fink", "Fink")]), ("gesundheit", "Koch", [("diagnose", "Koch", "Koch")]),
     # Kategorie nach Gestalt (KI-17)
     ("kennung", "65 929 970 489", [("steuerid", "65 929 970 489", "65 929 970 489")]),
     ("kennung", "65 120371 S 123", [("svnr", "65 120371 S 123", "65 120371 S 123")]),

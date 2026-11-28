@@ -2554,6 +2554,7 @@ def analysiere_pdf(pdf_pfad: Path, aktive: set[str], whitelist: list[str], immer
                 "immer": list(immer_schwaerzen or []), "aktive": sorted(aktive),
                 "nebenkanaele": dict(NEBENKANAELE_LEER)}
     warnungen, hinweise, meldungen = ergebnis["warnungen"], ergebnis["hinweise"], ergebnis["meldungen"]
+    _ki.abbruch_merken(abbruch)            # auch eine Anfrage des KI-Detektors (Nebenkanäle) bricht sofort ab (KI-06)
 
     def abgebrochen():
         ergebnis["fehler"] = "Abgebrochen"
