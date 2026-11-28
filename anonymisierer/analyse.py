@@ -205,6 +205,9 @@ HINWEIS_BESTANDTEIL = "nur als Namensbestandteil erkannt"
 HINWEIS_WEITERGABE = "aus einem anderen Dokument dieses Laufs übernommen"
 _GESUNDHEIT_ANZEIGE = {"diagnose": "Diagnosen", "medikament": "Medikamente"}
 _VERMUTET = ".vermutet"                 # Quellen-Endung der Detektoren: nur vermutet (wissen.gesundheit.vermutet)
+_OHNE_KONTEXT = ".ohne_kontext"         # Fachbegriff ohne jeden Zusammenhang (wissen.gesundheit.ohne_kontext)
+_VERMUTET_ENDUNGEN = (_VERMUTET, _OHNE_KONTEXT)
+_GESUNDHEIT_ARTEN = "gesundheit_arten"  # Art je Stelle am Dokument (detektoren/wissen_kontext.ARTEN_ATTRIBUT)
 _NEUTRALE_QUELLEN = {"weitergabe", "weitergabe.aehnlich"}   # Weitergabe im Dokument: erbt die Art der übrigen Quellen
 # Angehakte Funde dieser Kategorien zeigen eine Person im Dokument: dann sind auch allgemeine Fachbegriffe
 # („Physiotherapie“ in einer Leistungsabrechnung) vermutlich Angaben über sie – die Meldung ist sicher. Anschrift,
@@ -236,11 +239,31 @@ def _ist_religion(kategorie: str) -> bool:
     return kategorie in getattr(_muster, "RELIGION", ("religion",))
 
 
-def _nur_vermutet(quellen) -> bool:
-    """Beruht eine Stelle/ein Fund nur auf vermuteten Treffern (Quellen-Endung „.vermutet“, dazu höchstens die
-    Weitergabe im Dokument)? Dann sind es z. B. nur Leistungsbegriffe einer Tarifübersicht („Physiotherapie“)."""
+# Klassen einer Gesundheitsstelle nach den Quellen der Detektoren (detektoren/wissen_kontext.py): sicher (Etikett,
+# ICD-Code, Dosierung, Personenbezug) > vermutet (allgemeine Kontextwörter) > ohne (kein Kontext: nur mit
+# Personenbezug im Dokument gemeldet) > allgemein (Tarif- und Leistungsbeschreibung, Bedingungen, Fragetext mit
+# „nein“, Briefkopf: in „Hoch“ angeboten statt geschwärzt). „neutral“: nur Weitergabe im Dokument (erbt die übrigen).
+_GESUNDHEIT_KLASSEN_RANG = {"allgemein": 0, "ohne": 1, "vermutet": 2, "sicher": 3}
+
+
+def _gesundheit_klasse(quellen, arten=None, kategorie="", s=0, e=0) -> str:
+    """Klasse einer Stelle aus ihren eigenen Quellen; eine vermutete Stelle, die nur aus Stellen der Art „allgemein“
+    des Detektors besteht (arten: {(kategorie, start, ende): art} am Dokument), ist „allgemein“."""
     eigene = set(quellen or ()) - _NEUTRALE_QUELLEN
-    return bool(eigene) and all(q.endswith(_VERMUTET) for q in eigene)
+    if not eigene:
+        return "neutral"
+    if not all(q.endswith(_VERMUTET_ENDUNGEN) for q in eigene):
+        return "sicher"
+    if any(q.endswith(_VERMUTET) for q in eigene):
+        teile = [a for (k, a0, e0), a in (arten or {}).items() if k == kategorie and a0 < e and s < e0]
+        return "allgemein" if teile and all(a == "allgemein" for a in teile) else "vermutet"
+    return "ohne"
+
+
+def _fund_klasse(klassen) -> str:
+    """Klasse eines Gesundheitsfunds: die stärkste seiner Stellen (im Zweifel geschwärzt); nur Weitergabe: sicher."""
+    klassen = set(klassen or ()) - {"neutral"}
+    return max(klassen, key=_GESUNDHEIT_KLASSEN_RANG.get) if klassen else "sicher"
 
 
 def _angebots_hinweis(kategorie: str, vermutet: bool = False) -> str:
@@ -1576,14 +1599,17 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
 
     # 5) Funde
     je_fund: dict = {}
+    gesundheit_arten = getattr(dok, _GESUNDHEIT_ARTEN, None)
     for s, e, schl, kategorie, quellen, sicherheit, arten, eigene in stellen:
         eintrag = je_fund.setdefault(schl, {"stellen": [], "quellen": set(), "sicherheit": 0.0, "arten": set(),
-                                            "kategorie": kategorie, "eigene": set()})
+                                            "kategorie": kategorie, "eigene": set(), "klassen": set()})
         eintrag["stellen"].append((s, e))
         eintrag["quellen"] |= quellen
         eintrag["sicherheit"] = max(eintrag["sicherheit"], sicherheit)
         eintrag["arten"] |= arten
         eintrag["eigene"] |= eigene
+        if _ist_gesundheit(kategorie):
+            eintrag["klassen"].add(_gesundheit_klasse(eigene, gesundheit_arten, kategorie, s, e))
     aus_je_fund: dict = {}
     if ausgelassen:
         gesehen_aus = set()
@@ -1600,12 +1626,10 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
         [schl[1] for schl, eintrag in sorted(je_fund.items(), key=lambda x: x[1]["stellen"][0])
          if eintrag["kategorie"] == "namen" and not schl[1].startswith(_TITEL_SCHLUESSEL)])
     angeboten = set()                       # Kategorien nur angebotener Funde (Hinweis-Kategorien)
-    # Schutzstufe „hoch“: Gesundheitsdaten angehakt, nur vermutete Fachbegriffe ohne Personenbezug im Dokument
-    # bleiben angeboten (Option gesundheit_vermutet_anbieten; Entscheidung des Maklers vom 27.11.)
-    vermutet_aktiv = [] if _muster.option(profil, "gesundheit_vermutet_anbieten") else None
-    sicher_angeboten = False                # mindestens ein angebotener Gesundheitsfund, der nicht nur vermutet ist
-    vermutet_beispiel = None                # (Start, Text) des ersten nur vermuteten angebotenen Gesundheitsfunds
-    vermutete = []                          # diese Funde (Hinweis HINWEIS_GESUNDHEIT_VERMUTET)
+    # Schutzstufe „hoch“: Gesundheitsdaten angehakt, nur vermutete Fachbegriffe ohne Personenbezug im Dokument und
+    # Fachbegriffe in allgemeinem Zusammenhang bleiben angeboten (Option gesundheit_vermutet_anbieten; Entscheidung
+    # des Maklers vom 27.11.; Gegenprüfung GU-05 bis GU-09) – eingeordnet nach den Organen (_gesundheit_einordnen)
+    vermutet_anbieten = _muster.option(profil, "gesundheit_vermutet_anbieten")
     for schl, eintrag in je_fund.items():
         kategorie = eintrag["kategorie"]
         hinweis = None
@@ -1621,45 +1645,25 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             anzeige = _anzeige(kategorie)
             ersatz = _platzhalter(kategorie)
         nur_angeboten = kategorie in nur_hinweis
-        vermutet = nur_angeboten and _ist_gesundheit(kategorie) and _nur_vermutet(eintrag["eigene"])
-        if nur_angeboten:
+        gesund = _ist_gesundheit(kategorie)
+        klasse = _fund_klasse(eintrag["klassen"]) if gesund else None
+        vermutet = nur_angeboten and gesund and klasse != "sicher"
+        if nur_angeboten and not gesund:
             angeboten.add(kategorie)
-            if _ist_gesundheit(kategorie) and not vermutet:
-                sicher_angeboten = True
-            elif vermutet:
-                s0, e0 = min(eintrag["stellen"])
-                if vermutet_beispiel is None or s0 < vermutet_beispiel[0]:
-                    vermutet_beispiel = (s0, text[s0:e0])
         hinweis = _hinweise_verbinden(_angebots_hinweis(kategorie, vermutet) if nur_angeboten else None, hinweis,
                                       *_quellen_hinweise(eintrag["eigene"]))
         funde.append(_fund_bauen(dok, schl, kategorie, sorted(eintrag["stellen"]), eintrag["quellen"],
                                  eintrag["sicherheit"], anzeige, ersatz, hinweis, aus_je_fund.get(schl, ()),
                                  an=not nur_angeboten))
-        if vermutet:
-            vermutete.append(funde[-1])
-        elif vermutet_aktiv is not None and not nur_angeboten and _ist_gesundheit(kategorie) \
-                and _nur_vermutet(eintrag["eigene"]):
-            vermutet_aktiv.append(funde[-1])
-    if vermutet_aktiv and not any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st["an"] for st in f["stellen"])
-                                  for f in funde):
-        # kein Personenbezug im Dokument: Leistungsbegriffe einer Tarifübersicht – angeboten statt geschwärzt
-        for f in vermutet_aktiv:
-            for st in f["stellen"]:
-                st["an"] = False
-            f["hinweis"] = _hinweise_verbinden(HINWEIS_GESUNDHEIT_VERMUTET, f.get("hinweis"))
-            angeboten.add(f["kategorie"])
-            st0 = min(f["stellen"], key=lambda st: (st["seite"], st["start"]))
-            if vermutet_beispiel is None:
-                vermutet_beispiel = (st0["start"], f.get("text") or "")
-    if vermutete and any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st["an"] for st in f["stellen"])
-                         for f in funde):
-        # Personenbezug im Dokument: die Fachbegriffe gelten als sichere Gesundheitsdaten (Hinweis und Meldung)
-        for f in vermutete:
-            f["hinweis"] = _hinweise_verbinden(*(HINWEIS_GESUNDHEIT if h == HINWEIS_GESUNDHEIT_VERMUTET else h
-                                                 for h in f["hinweis"].split("; ")))
-        sicher_angeboten = True
+        if gesund:
+            funde[-1]["_klasse"] = klasse
+            funde[-1]["_nur_ohne"] = eintrag["klassen"] - {"neutral"} == {"ohne"}
     if angebote:
-        _organe_lesbar(dok, funde)                   # Entscheidung Nr. 6: Organe in Pflichtangaben lesbar
+        _organe_lesbar(dok, funde)                   # Entscheidung Nr. 6: Organe in Pflichtangaben lesbar – vor dem
+        #                                              Personenbezug der Gesundheitsdaten (Organe zählen nicht, GU-06)
+    funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel = _gesundheit_einordnen(funde, vermutet_anbieten)
+    angeboten |= gesund_angeboten
+    if angebote:
         funde += _firmenanschriften(dok, funde, aktive)
 
     def erste_stelle(f):
@@ -1671,11 +1675,52 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
         f["id"] = f"f{i}"
     gesundheit = {k for k in angeboten if _ist_gesundheit(k)}
     if gesundheit:
-        beispiel = None if sicher_angeboten or vermutet_beispiel is None else vermutet_beispiel[1]
+        beispiel = None if sicher_angeboten or vermutet_beispiel is None else vermutet_beispiel
         _melde(meldungen, hinweise, "hinweis", "GESUNDHEITSDATEN", _gesundheit_meldungstext(gesundheit, beispiel))
     if any(_ist_religion(k) for k in angeboten):
         _melde(meldungen, hinweise, "hinweis", "RELIGION", MELDUNG_RELIGION)
     return funde
+
+
+def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool) -> tuple:
+    """Gesundheitsfunde nach dem Personenbezug des Dokuments einordnen (angehakte Funde von Personen-Kategorien;
+    Organe in Pflichtangaben sind schon abgewählt und zählen nicht – GU-06):
+    - Fachbegriffe ganz ohne Zusammenhang (Klasse „ohne“) nur mit Personenbezug, sonst verworfen (GP-V02);
+    - „Hoch“ (vermutet_anbieten): allgemeiner Zusammenhang und Begriffe ohne Zusammenhang immer, vermutete ohne
+      Personenbezug angeboten statt geschwärzt; sichere und mit Personenbezug vermutete bleiben angehakt;
+    - nur angebotene vermutete Funde („Ausgewogen“) gelten mit Personenbezug als sichere Gesundheitsdaten.
+    Liefert (Funde, Kategorien angebotener Gesundheitsfunde, eine davon sicher?, Text des ersten nur vermuteten)."""
+    person = any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st.get("an", True) for st in f["stellen"])
+                 for f in funde)
+    behalten, kategorien, sicher, beispiele = [], set(), False, []
+    for f in funde:
+        if "_klasse" not in f:
+            behalten.append(f)
+            continue
+        klasse = f.pop("_klasse")
+        if f.pop("_nur_ohne", False) and not person:
+            continue
+        eigene = [st for st in f["stellen"] if not st.get("grund")]
+        angeboten = bool(eigene) and not any(st.get("an", True) for st in eigene)
+        if vermutet_anbieten and not angeboten and klasse != "sicher" and (klasse != "vermutet" or not person):
+            for st in f["stellen"]:
+                st["an"] = False
+            f["hinweis"] = _hinweise_verbinden(HINWEIS_GESUNDHEIT_VERMUTET, f.get("hinweis"))
+            angeboten = True
+        elif angeboten and person and klasse == "vermutet":
+            # Personenbezug im Dokument: die Fachbegriffe gelten als sichere Gesundheitsdaten (Hinweis und Meldung)
+            f["hinweis"] = _hinweise_verbinden(*(HINWEIS_GESUNDHEIT if h == HINWEIS_GESUNDHEIT_VERMUTET else h
+                                                 for h in str(f.get("hinweis") or "").split("; ")))
+        if angeboten:
+            kategorien.add(f["kategorie"])
+            if klasse == "sicher" or (klasse == "vermutet" and person):
+                sicher = True
+            else:
+                st0 = min(f["stellen"], key=lambda st: (st["seite"], st["start"]))
+                beispiele.append(((st0["seite"], st0["start"]), f.get("text") or ""))
+        behalten.append(f)
+    beispiel = min(beispiele)[1] if beispiele else None
+    return behalten, kategorien, sicher, beispiel
 
 
 def _eingebettete_namen(stellen: list, namen: list, zuordnung: dict) -> list:

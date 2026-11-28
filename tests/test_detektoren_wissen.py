@@ -364,8 +364,9 @@ def test_gesundheit_vermutet_nur_bei_allgemeinen_fachbegriffen():
     assert treffer("Ibuprofen bei Rückenschmerzen nach Krankenhausaufenthalt") == {
         ("Ibuprofen", "wissen.gesundheit.vermutet", 0.5),
         ("Rückenschmerzen nach Krankenhausaufenthalt", "wissen.gesundheit.vermutet", 0.5)}
-    # die Schranke bleibt: eine Anrede allein ist kein Gesundheitskontext (nur die Art eines Treffers hängt an ihr)
-    assert treffer("Herr Meier hat Diabetes.") == set()
+    # ein Satz, der den Begriff einer Person zuschreibt, ist Gesundheitskontext (Gegenprüfung GP-V02: die Schranke
+    # hielt „Herr Meier hat Diabetes.“ ganz zurück – ein stilles Leck)
+    assert treffer("Herr Meier hat Diabetes.") == {("Diabetes", "wissen.gesundheit", 0.7)}
     # die Stellen selbst sind dieselben wie die der Text-Schnittstelle
     text = "Leistung bei schweren Erkrankungen wie Krebs, Herzinfarkt und Schlaganfall."
     assert _texte(wk.diagnosen_stellen, text) == ["Krebs", "Herzinfarkt", "Schlaganfall"]

@@ -149,8 +149,13 @@ def auftrag_bauen(ergebnis: dict, zustaende: list, einzelstellen: bool, bereiche
     # die in „Hoch“ nur angebotenen Gesundheits- und Religionsangaben: ein Prüfgrund der Ausgabe (Nachprüfung NP-05)
     art9 = sorted({str(f.get("kategorie")) for f, z in zip(ergebnis["funde"], zustaende, strict=True)
                    if f.get("kategorie") in _muster.ART9 and z != "an"})
+    # Gesundheitsdaten, die (ganz oder teilweise) angehakt geschwärzt werden – z. B. die in „Hoch“ angehakten: ebenfalls
+    # ein Prüfgrund, weil die Erkennung nicht jede Gesundheitsangabe im Umfeld trifft (Gegenprüfung GP-L06/GU-04)
+    gesund = sorted({str(f.get("kategorie")) for f, z in zip(ergebnis["funde"], zustaende, strict=True)
+                     if f.get("kategorie") in _muster.GESUNDHEIT and z != "aus"})
     return {"funde": angehakt + abgewaehlte_bilder,      # abgewählte Bilder gehen mit, zählen aber nicht als Haken
             "art9_abgewaehlt": art9,
+            "gesundheit_geschwaerzt": gesund,
             "ocr_cache": ergebnis.get("ocr_cache"),
             "modell": ergebnis.get("modell") if einzelstellen else None,
             "bereiche": bereiche, "stellen": stellen,
@@ -192,6 +197,8 @@ def schwaerz_parameter(auftrag: dict, freigabe: bool, profil: str, schwaerze_pdf
         kwargs["profil"] = profil
     if auftrag.get("art9_abgewaehlt") and kann(schwaerze_pdf, "art9_abgewaehlt"):
         kwargs["art9_abgewaehlt"] = list(auftrag["art9_abgewaehlt"])
+    if auftrag.get("gesundheit_geschwaerzt") and kann(schwaerze_pdf, "gesundheit_geschwaerzt"):
+        kwargs["gesundheit_geschwaerzt"] = list(auftrag["gesundheit_geschwaerzt"])
     return kwargs
 
 
