@@ -35,7 +35,19 @@ def _flach(text: str) -> str:
     return "".join(str(text).split()).casefold()
 
 
+def _ausgabe_ersetzt_unkodierbares() -> None:
+    """Umgeleitete Ausgabe („KI-testen.bat > ergebnis.txt“, Pipe) schreibt Python unter Windows in der ANSI-Codepage
+    (cp1252): ✓, ✗ und → ließen sich dort nicht kodieren, das Werkzeug brach mit UnicodeEncodeError ab (Befund KI-14).
+    Nicht kodierbare Zeichen werden ersetzt („?“) – der Text bleibt lesbar, der Rückgabewert stimmt."""
+    for strom in (sys.stdout, sys.stderr):
+        try:
+            strom.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass                                        # kein TextIOWrapper (Test, eingebettet): nichts zu tun
+
+
 def main(argv=None) -> int:
+    _ausgabe_ersetzt_unkodierbares()
     parser = argparse.ArgumentParser(description="LM-Studio-Verbindung der KI-Zweitprüfung testen "
                                                  "(nur erfundene Beispieldaten).")
     parser.add_argument("--url", default=None, help="Adresse von LM Studio auf diesem Rechner "

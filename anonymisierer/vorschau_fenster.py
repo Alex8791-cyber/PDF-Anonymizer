@@ -42,6 +42,7 @@ FARBE_VERDACHT = "#ea580c"
 FARBE_HINTERGRUND = "#e5e7eb"
 FARBE_KARTE = "#ffffff"
 FARBE_TEXT_GRAU = "#6b7280"
+FARBE_KI = "#9ca3af"          # grau: von der KI als unbedenklich eingestuft (Nr. 7) – sichtbar, nicht vorausgewählt
 RAND = 12                     # Pixel um das Seitenbild
 ZIEH_SCHWELLE = 6             # Pixel: ab dieser Bewegung ist ein Klick ein Rahmen
 MIN_BEREICH_PT = 3.0          # kleinere Rahmen gelten als Klick
@@ -58,6 +59,18 @@ HINWEIS_FOTO = ("Foto: Lichtbilder auf Ausweisen werden gesucht, andere Gesichte
                 "abgedeckt, Unterschriften und Handschrift NICHT – unter „Geplante Schwärzung“ prüfen und einen Rahmen "
                 "darüber ziehen.")
 GANZE_SEITE_RAND = 3.0        # pt: Rahmen eines Seitenverdachts liegt knapp innerhalb des Seitenrands
+
+
+def _ki_eintrag(verdacht) -> dict:
+    """Eine von der KI als unbedenklich eingestufte Verdachtsstelle für die Liste (dict mit "ki_unbedenklich")."""
+    if isinstance(verdacht, dict):
+        felder = dict(verdacht)
+    elif hasattr(verdacht, "_asdict"):
+        felder = dict(verdacht._asdict())
+    else:
+        felder = {n: getattr(verdacht, n, None) for n in ("seite", "start", "ende", "text", "grund", "rechtecke")}
+    felder["ki_unbedenklich"] = True
+    return felder
 
 
 def _fundname(fund: dict) -> str:
@@ -258,7 +271,8 @@ class VorschauFenster:
             tk.Label(legende, text="■ Verdacht nach dem Schwärzen", font=app.f_normal, fg=FARBE_VERDACHT,
                      bg=FARBE_KARTE),
             tk.Label(legende, text="graue Kästen mit [PLATZHALTER] = geschwärzt", font=app.f_normal,
-                     fg=FARBE_AUS, bg=FARBE_KARTE)]
+                     fg=FARBE_AUS, bg=FARBE_KARTE),
+            tk.Label(legende, text="▭ KI: unbedenklich", font=app.f_normal, fg=FARBE_KI, bg=FARBE_KARTE)]
 
         # unten: Statuszeile + Schließen; darüber (nur nachher) die Verdachtsliste mit den Knöpfen
         unten = tk.Frame(f, bg=FARBE_KARTE, padx=8, pady=6)
@@ -395,8 +409,14 @@ class VorschauFenster:
         return Path(eintrag["pfad"])
 
     def _verdacht(self) -> list:
+        """Verdachtsstellen der Ausgabe, dahinter die von der KI als unbedenklich eingestuften (Nr. 7; Befund KI-05:
+        sie bleiben sichtbar – grau, nicht vorausgewählt, mit einem Klick markiert und nachgeschwärzt)."""
         eintrag = self.app.ausgaben.get(self.pdf) or {}
-        return list(eintrag.get("verdacht") or [])
+        return list(eintrag.get("verdacht") or []) + [_ki_eintrag(v) for v in eintrag.get("ki_unbedenklich") or []]
+
+    @staticmethod
+    def _ist_ki(verdacht) -> bool:
+        return bool(attrappen.verdacht_feld(verdacht, "ki_unbedenklich", False))
 
     def _knoepfe_aktualisieren(self):
         hat_ausgabe = self.app.ausgabe_vorhanden(self.pdf)
@@ -696,8 +716,9 @@ class VorschauFenster:
                 if attrappen.verdacht_feld(v, "seite") != self.seite:
                     continue
                 rechtecke = attrappen.verdacht_feld(v, "rechtecke") or []
+                farbe = FARBE_KI if self._ist_ki(v) else FARBE_VERDACHT
                 for r in rechtecke:
-                    self._rechteck(_vergroessert(r), FARBE_VERDACHT, False, 4 if i in auswahl else 2,
+                    self._rechteck(_vergroessert(r), farbe, False, 4 if i in auswahl else 2,
                                    tags=("verdacht", f"v_{i}"))
                 if not rechtecke:
                     # Seitenverdacht ohne Lage (z. B. „Seite nicht lesbar“): Rahmen um die ganze Seite
@@ -927,20 +948,34 @@ class VorschauFenster:
             seite = attrappen.verdacht_feld(v, "seite")
             text = str(attrappen.verdacht_feld(v, "text", "") or "").replace("\n", " ")
             grund = attrappen.verdacht_feld(v, "grund", "") or ""
-            if seite is not None and not self._hat_lage(v):
+            if self._ist_ki(v):
+                liste.insert("end", f"S. {int(seite) + 1 if seite is not None else '?'}: „{text[:50]}“ – KI: "
+                                    f"unbedenklich ({grund})")
+                liste.itemconfigure("end", foreground=FARBE_KI)
+            elif seite is not None and not self._hat_lage(v):
                 ganze_seiten += 1                      # Seitenverdacht: Rahmen um die ganze Seite, selbst ansehen
                 liste.insert("end", f"S. {int(seite) + 1} (ganze Seite): {grund}")
             else:
                 liste.insert("end", f"S. {int(seite) + 1 if seite is not None else '?'}: „{text[:50]}“ – {grund}")
         if verdacht:
-            # vorausgewählt nur, was „Nachschwärzen“ wirklich erfassen kann (Stellen mit Lage)
+            # vorausgewählt nur, was „Nachschwärzen“ wirklich erfassen kann (Stellen mit Lage) – nie, was die KI als
+            # unbedenklich eingestuft hat (grau, mit einem Klick markiert)
             for i, v in enumerate(verdacht):
-                if self._hat_lage(v):
+                if self._hat_lage(v) and not self._ist_ki(v):
                     liste.selection_set(i)
             zusatz = (f"; {ganze_seiten} {'betrifft' if ganze_seiten == 1 else 'betreffen'} eine ganze Seite – bitte "
                       f"selbst ansehen und ggf. in „Geplante Schwärzung“ einen Rahmen ziehen" if ganze_seiten else "")
-            self.verdacht_titel.config(text=f"{len(verdacht)} Verdachtsstelle(n) in {ausgabe.name if ausgabe else '?'}"
-                                            f" – markierte werden nachgeschwärzt{zusatz}:")
+            ki_zahl = sum(1 for v in verdacht if self._ist_ki(v))
+            echte = len(verdacht) - ki_zahl
+            ki_text = (f"{ki_zahl} Stelle(n) hat die KI als unbedenklich eingestuft (grau) – bitte ansehen, bei Bedarf "
+                       f"markieren und nachschwärzen" if ki_zahl else "")
+            if echte:
+                self.verdacht_titel.config(text=f"{echte} Verdachtsstelle(n) in {ausgabe.name if ausgabe else '?'}"
+                                                f" – markierte werden nachgeschwärzt{zusatz}"
+                                                + (f"; {ki_text}" if ki_text else "") + ":")
+            else:
+                self.verdacht_titel.config(text=f"Keine Verdachtsstelle in {ausgabe.name if ausgabe else '?'} – "
+                                                f"{ki_text}:")
         else:
             liste.insert("end", "Keine Verdachtsstellen gemeldet – bitte die Seiten trotzdem durchsehen.")
             liste.itemconfigure(0, foreground=FARBE_TEXT_GRAU)
@@ -976,9 +1011,10 @@ class VorschauFenster:
         ausgabe = self._ausgabe()
         if ausgabe is None:
             return
-        offen = len(self._verdacht())
-        ganze = sum(1 for v in self._verdacht() if attrappen.verdacht_feld(v, "seite") is not None
-                    and not self._hat_lage(v))
+        echte = [v for v in self._verdacht() if not self._ist_ki(v)]
+        offen = len(echte)
+        ki_zahl = len(self._verdacht()) - offen
+        ganze = sum(1 for v in echte if attrappen.verdacht_feld(v, "seite") is not None and not self._hat_lage(v))
         text = f"„{ausgabe.name}“ zur Weitergabe freigeben? Danach heißt die Datei ohne „_PRUEFEN“."
         if offen:
             text += (f"\n\nEs gibt noch {offen} Verdachtsstelle(n). Nur freigeben, wenn dort nichts Persönliches "
@@ -986,6 +1022,9 @@ class VorschauFenster:
         if ganze:
             text += (f" Davon betreffen {ganze} eine ganze Seite (z. B. nicht lesbar) – diese Seite(n) bitte selbst "
                      f"ganz durchsehen.")
+        if ki_zahl:
+            text += (f"\n\n{ki_zahl} Stelle(n) hat die KI als unbedenklich eingestuft (grau „KI: unbedenklich“) – "
+                     f"bitte vor dem Freigeben ansehen.")
         if not self.app._frage("Ausgabe freigeben", text, warnung=bool(offen), eltern=self.fenster):
             return
         neu = self.app.ausgabe_freigeben(self.pdf)

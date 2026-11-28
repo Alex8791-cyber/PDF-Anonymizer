@@ -1395,6 +1395,10 @@ class AnonymisiererApp:
         ki_zeile = tk.Frame(karte1, bg=FARBE_KARTE)
         ki_zeile.pack(fill="x", pady=(2, 0))
         self.ki_var = tk.BooleanVar(value=False)
+        # In der Oberfläche zählt allein dieser Schalter: eine Umgebungsvariable PDFA_KI=1 (für Werkzeuge) schaltet die
+        # KI hier nicht ein (Befund KI-13: Schalter aus, Statuszeile leer – und trotzdem las das Modell mit)
+        _ki.EINSTELLUNG["nur_schalter"] = True
+        _ki.EINSTELLUNG["aktiv"] = False
         kk = tk.Checkbutton(ki_zeile, text="KI-Zweitprüfung mit LM Studio (nur auf diesem Rechner)",
                             variable=self.ki_var, command=self._ki_umgeschaltet, font=self.f_normal,
                             bg=FARBE_KARTE, activebackground=FARBE_KARTE, anchor="w")
@@ -5014,6 +5018,11 @@ class AnonymisiererApp:
             teile.append("Foto: Gesicht, Unterschrift und Handschrift selbst prüfen")
         if status == "pruefen" and any("Lichtbild" in str(g) for g in ergebnis.get("pruefen_gruende") or ()):
             teile.append("Ausweis: Lichtbild nicht abgedeckt bzw. nicht sicher gefunden – selbst prüfen")
+        ki_entfallen = ergebnis.get("ki_entfallen") or []
+        if ki_entfallen and status in ("pruefen", "fertig") and not any("von der KI" in t for t in teile):
+            # Nr. 7: von der KI entlastete Verdachtsstellen sind kein Verdacht mehr, aber nie verschwiegen (Befund KI-05:
+            # dort stand „keine personenbezogenen Daten gefunden“; die Engine nennt sie auch als Grund)
+            teile.append(f"{len(ki_entfallen)} Stelle(n) von der KI als unbedenklich eingestuft – bitte ansehen")
         # ohne Schwärzung (Runde 3): bereinigte Ausgabe – so klar wie möglich sagen, was das heißt; auch wenn sie nur
         # wegen „Freigabe vor Weitergabe“ (Standard) noch _PRUEFEN heißt (Befund Runde 3: dort stand nur „Freigabe
         # ausstehend“, und die Maklerin sah in der Vorschau keine einzige Schwärzung ohne Erklärung)
@@ -5053,6 +5062,7 @@ class AnonymisiererApp:
                 continue                                  # Nachschwärzen gescheitert: alte Ausgabe bleibt gültig
             verdacht = list(e.get("verdacht") or []) + list(e.get("_reste_verdacht") or [])
             self.ausgaben[pdf] = {"pfad": e["ausgabe"], "status": status, "verdacht": verdacht,
+                                  "ki_unbedenklich": list(e.get("ki_entfallen") or []),
                                   "ergebnis": e, "grund": self._grund(e, status, pdf, auftrag_je_pdf.get(pdf))}
             self._ausgabe_zeile_setzen(pdf)
         geschrieben = [(pdf, e) for pdf, e in ergebnisse
@@ -5089,7 +5099,9 @@ class AnonymisiererApp:
         # ohne Schwärzung und ohne Grund – „fertig“ oder nur noch freizugeben (Befund Runde 3: gezählt wurden nur
         # „fertig“-Ausgaben, mit „Freigabe vor Weitergabe“ (Standard) stand die Zeile also nie da)
         nur_bereinigt = [pdf for pdf, e in geschrieben if not int(e.get("treffer") or 0)
-                         and self._nur_freigabe_offen(e, self.ausgaben.get(pdf, {}).get("status"))]
+                         and self._nur_freigabe_offen(e, self.ausgaben.get(pdf, {}).get("status"))
+                         and not e.get("ki_entfallen")]
+        ki_entlastet = [(pdf, len(e.get("ki_entfallen") or [])) for pdf, e in geschrieben if e.get("ki_entfallen")]
         noch_freizugeben = [pdf for pdf in nur_bereinigt if self.ausgaben.get(pdf, {}).get("status") == "pruefen"]
         zuordnung_warnungen = [m.get("text", "") for _, e in geschrieben for m in e.get("meldungen") or ()
                                if isinstance(m, dict) and m.get("code") == "ZUORDNUNG" and m.get("art") == "warnung"]
@@ -5156,6 +5168,16 @@ class AnonymisiererApp:
                 zeilen.append(f"  • {self._anzeigename(pdf)} → {eintrag['pfad'].name}" + (f" ({grund})" if grund else ""))
             if len(pruefen) > 10:
                 zeilen.append(f"  … und {len(pruefen) - 10} weitere")
+        if ki_entlastet:
+            # Nr. 7: was die KI entlastet hat, steht nicht mehr als Verdacht da – aber nie verschwiegen (Befund KI-05)
+            zeilen.append("")
+            zeilen.append(f"KI-Zweitprüfung: {sum(n for _, n in ki_entlastet)} Verdachtsstelle(n) in "
+                          f"{len(ki_entlastet)} Datei(en) als unbedenklich eingestuft und nicht mehr gemeldet – in der "
+                          f"Vorschau grau („KI: unbedenklich“), bitte ansehen:")
+            for pdf, n in ki_entlastet[:10]:
+                zeilen.append(f"  • {self._anzeigename(pdf)}: {n} Stelle(n)")
+            if len(ki_entlastet) > 10:
+                zeilen.append(f"  … und {len(ki_entlastet) - 10} weitere")
         if self.warnungen_anzahl:
             zeilen.append("")
             zeilen.append(f"{self.warnungen_anzahl} Warnung(en)/Fehler – Details stehen im Protokoll.")
@@ -5370,7 +5392,7 @@ class AnonymisiererApp:
                 eintrag.update(ausgabe=Path(ausgabe).name if ausgabe is not None else None,
                                status=STATUS_TEXT.get(e.get("_status"), e.get("_status") or "?"),
                                stellen=int(e.get("treffer") or 0), verdacht=len(e.get("verdacht") or []),
-                               codes=codes)
+                               ki_entfallen=len(e.get("ki_entfallen") or []), codes=codes)
             dokumente.append(eintrag)
         self.laufprotokoll.append({"art": "Schwärzung", "zeit": datetime.now(), "abgebrochen": abgebrochen,
                                    "kontext": kontext, "dokumente": dokumente})
@@ -5440,6 +5462,8 @@ class AnonymisiererApp:
                         teile.append("– nur Metadaten/Anhänge bereinigt")
                     if d.get("verdacht"):
                         teile.append(f"– {d['verdacht']} Verdachtsstelle(n)")
+                    if d.get("ki_entfallen"):
+                        teile.append(f"– {d['ki_entfallen']} Stelle(n) von der KI als unbedenklich eingestuft")
                     if d["codes"]:
                         teile.append(f"– Meldungen: {', '.join(d['codes'])}")
                     zeilen.append("  " + " ".join(teile))
