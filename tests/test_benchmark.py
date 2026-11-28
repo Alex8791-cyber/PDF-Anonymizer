@@ -158,11 +158,13 @@ def test_korpus_und_wahrheit_sind_schemakonform(ci_korpus):
 
 
 def test_organe_in_pflichtangaben_bleiben_lesbar_erwartet(ci_korpus):
-    """Vorstand und Aufsichtsrat in der Fußzeile des Versicherers bleiben lesbar (Entscheidung Nr. 6)."""
+    """Vorstand und Aufsichtsrat in der vierzeiligen Spaltenfußzeile des Versicherers: Nr. 6 in der engen Form
+    (Nachbesserung 10) lässt sie nicht lesbar – „Vorstand:“ steht zwei Zeilen über „Sitz … HRB“, der
+    Aufsichtsratsname unter seinem Etikett. Erwartet wird daher „schwärzen“ (vorher „behalten“)."""
     _, wahrheiten = ci_korpus
     organe = [e for w in wahrheiten for e in w["eintraege"]
               if e["bemerkung"].startswith(("Fußzeile Vorstand", "Fußzeile Aufsichtsrat"))]
-    assert organe and all(e["kategorie"] == "namen" and e["erwartung"] == "behalten" for e in organe)
+    assert organe and all(e["kategorie"] == "namen" and e["erwartung"] == "schwaerzen" for e in organe)
 
 
 def test_wahrheit_passt_zum_original(ci_korpus):

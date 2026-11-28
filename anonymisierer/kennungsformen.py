@@ -3548,6 +3548,21 @@ def _pin_form(wert: str) -> bool:
 # Gestalt eines Fehler- oder Statuscodes eines Geräts: Buchstaben vorn und höchstens drei Ziffern ("E-04", "F21",
 # "ERR-41", "E125"), ein OBD-Code ("P0300", "U0100") oder eine Hexzahl ("0x12AB")
 _FEHLERCODE_GESTALT_RE = re.compile(r"(?i)[a-z]{1,3}[-‑ ]?\d{1,3}|[pbcu]\d{4}|0x[0-9a-f]+")
+# kurzer Wert aus Buchstaben und Ziffern direkt hinter "Code <Schloss>" ("Code Gartenhaus E75 – seit dem Ausfall der
+# Klingel neu."): zu kurz bzw. in der Gestalt einer Geräteanzeige für die Zugangscode-Form, aber das Schloss steht
+# direkt hinter "Code" – gemeldet, nicht geschwärzt (Nachbesserung 10, Abnahme 7 A7-04)
+_KURZCODE_HINTER_SCHLOSS_RE = re.compile(r"[A-Za-zÄÖÜäöü]{1,3}[-‑]?\d{1,4}")
+
+
+def _kurzcode_hinter_schloss(wert: str, text: str, anfang: int, ende: int, pos: int) -> bool:
+    """Kurzer Wert aus Buchstaben und Ziffern hinter "Code <Schloss>" – außer mit einem Melde-, Anzeige- oder
+    Reparaturwort im Umkreis, ohne dass die Zeile den Code als Zugang benutzt ("Code Garage E75 blinkt, Elektriker
+    beauftragt." bleibt eine Geräteanzeige; "… seit dem Ausfall der Klingel neu." ist ein neu vergebener Code)."""
+    if not _KURZCODE_HINTER_SCHLOSS_RE.fullmatch(wert.rstrip(".,;:!?)")):
+        return False
+    a, e = max(anfang, pos - CODE_BELEG_FENSTER), min(ende, pos + CODE_BELEG_FENSTER)
+    return not ((_CODE_FEHLER_RE.search(text, a, e) or _REPARATUR_RE.search(text, a, e))
+                and not _zugang_genutzt(text, a, e))
 # Schreibweise einer Geräteanzeige ("E-04", "F-21", "ERR-41": Buchstaben, Bindestrich, Ziffern) bzw. Hexzahl und ein Wort
 # der Reparatur im Satz ("Code E-04 an der Türsprechanlage, Elektriker beauftragt."; Abnahme 2 A2-01): ein Fehlercode
 _ANZEIGE_SCHREIBWEISE_RE = re.compile(r"(?i)[a-z]{1,3}[-‑]\d{1,3}|0x[0-9a-f]+")
@@ -3724,8 +3739,10 @@ def _code_mit_gegenstand(text: str, zeilenanfang: int, code_start: int, e: int, 
         w2 = _ZUGANG_WERT_RE.match(text, g.end(), zeilenende) if g.end() > g.end(1) else None
         if w2 is not None and _code_form(w2.group(0), text, zeilenanfang, zeilenende, w2.start()):
             return _zugang_wert(text, w2.start(), zeilenende)
-        if w2 is not None and herab is not None and _nur_ausnahme(w2.group(0), text, zeilenanfang, zeilenende,
-                                                                  w2.start()):
+        if w2 is not None and herab is not None and (_nur_ausnahme(w2.group(0), text, zeilenanfang, zeilenende,
+                                                                   w2.start())
+                                                     or _kurzcode_hinter_schloss(w2.group(0), text, zeilenanfang,
+                                                                                 zeilenende, w2.start())):
             sp = _zugang_wert(text, w2.start(), zeilenende)
             if sp is not None:
                 herab.append(sp)
@@ -3986,7 +4003,7 @@ def _zugangsdaten(text: str, herab: list | None) -> list:
                     aus.append(m.span(2))
     if "larm" in text or "randmelde" in text:
         aus += _ereignis_alarm_codes(text, herab)
-    if "schalt" in text or "uittier" in text or "ntschärf" in text or "ntriegel" in text or "ktivier" in text:
+    if any(k in text for k in _BEDIENUNG_VORFILTER):
         for m in _BEDIENUNG_WERT_RE.finditer(text):
             if _bedienung_wert_sicher(text, m):
                 aus.append(m.span("wert"))
@@ -4077,9 +4094,17 @@ _EREIGNIS_ALARM_CODE_RE = re.compile(r"(?i)(?<![\wäöüß])(?:(?:fehl|feuer|feu
 # "Zum Entriegeln der Tür: 4455" – ein Code, mit dem man etwas bedient (Abnahme 6 A6-13)
 _BEDIENUNG_WERT_RE = re.compile(r"(?i)(?<![\wäöüß])(?:zum|zur|fürs|fuers)[ \t]+(?:ab|aus|ein|frei|scharf|unscharf)?"
                                 r"(?:schalten|quittieren|entschärfen|entschaerfen|entriegeln|deaktivieren|aktivieren|"
-                                r"zurücksetzen|zuruecksetzen|öffnen|oeffnen)"
+                                r"zurücksetzen|zuruecksetzen|öffnen|oeffnen|entsperren|entsperrung|öffnung|oeffnung)"
                                 r"(?:[ \t]+(?:des|der|vom|von|dem|den|die|das)[ \t]+(?P<objekt>[\wäöüß\-]{2,40}))?[ \t]*:?"
+                                # "… der Garage bitte 4455 eingeben", "… den Code 4455" (Nachbesserung 10, GP-V01)
+                                r"(?:[ \t]+(?:bitte|(?:den[ \t]+)?(?:zahlen)?code|(?:die[ \t]+)?pin))?"
                                 r"[ \t]+(?P<wert>[*#]?\d{3,8}(?:[-–./]\d{1,8}){0,3}[*#]?)(?![\d\wäöüß])")
+
+
+# Vorfilter für _BEDIENUNG_WERT_RE: jedes Verb bzw. Hauptwort der Bedienung (Nachbesserung 10, GP-V01: „öffnen“,
+# „zurücksetzen“ und „entsperren“ fehlten – „Zum Öffnen der Garage: 4455“ blieb ohne Schwärzung und Meldung)
+_BEDIENUNG_VORFILTER = ("schalt", "uittier", "ntschärf", "ntschaerf", "ntriegel", "ktivier", "ffnen", "ffnung",
+                        "cksetz", "ntsperr")
 
 
 def _bedienung_wert_sicher(text: str, m) -> bool:
@@ -4874,7 +4899,7 @@ def _einordnung_ohne_schloss(text: str, anfang: int, ende: int) -> bool:
 
 # weitere Auslöser von _zugangsdaten, deren Werte nach herab kommen können ("PIN für Lagerraum 2923 laut Belegungsplan",
 # "Zum Abschalten der Heizung 2024 …"; Nachbesserung 9)
-_ZUGANG_VORFILTER = ("PIN", "Pin", "ugang", "larm", "randmelde", "schalt", "uittier", "ntschärf", "ntriegel", "ktivier")
+_ZUGANG_VORFILTER = ("PIN", "Pin", "ugang", "larm", "randmelde") + _BEDIENUNG_VORFILTER
 
 
 def zugangscode_verdacht(text: str) -> list:

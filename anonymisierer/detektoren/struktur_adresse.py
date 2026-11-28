@@ -429,12 +429,26 @@ def firmen_filter(dok, treffer: list, kategorie: str) -> list:
             continue
         fk = firmenkontext(seite)
         bis = min(t.ende - dok.seiten_start[nr], zeile.ende)
-        if fk.firma(zeile.id, bis):
+        if fk.firma(zeile.id, bis) and not _privat_davor(seite.text, zeile.start, lokal):
             if not _bekannte_organisation(fk, zeile.id):
                 _vorschlag(dok, t.start, t.ende, t.kategorie, "vermutlich Firmenanschrift – nicht geschwärzt")
             continue
         aus.append(t)
     return aus
+
+
+# Anschrift einer Person in einer Zeile mit Firmenkontext (Nachbesserung 10, GP-V03): hinter „wohnhaft“, „privat“ …
+# im selben Abschnitt der Zeile ist sie sicher keine Firmenanschrift – ein normaler Fund. Direkt hinter dem Namen einer
+# Person („Geschäftsführer: Max Bauer, Lindenallee 3“) ist es mehrdeutig (auch die Anschrift des Ausstellers: „Ansprech-
+# partner: Anton Seidl, Fichtenstr. 9“): weiter angeboten, die Selbstkontrolle meldet sie (restrisiko._anschriften)
+_PRIVAT_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:wohnhaft|wohnt|wohnend|privat(?:anschrift|adresse|wohnung)?|"
+                              r"wohnsitz|wohnanschrift|meldeanschrift|heimanschrift)(?![\wäöüß])")
+
+
+def _privat_davor(text: str, zeilen_anfang: int, pos: int) -> bool:
+    """Steht im Abschnitt der Zeile vor der Anschrift (ab dem letzten ·, |, ; oder Tabulator) „wohnhaft“, „privat“,
+    „Wohnsitz“ …?"""
+    return _PRIVAT_DAVOR_RE.search(re.split(r"[·|;\t]", text[zeilen_anfang:pos])[-1]) is not None
 
 
 def _bekannte_organisation(fk: _Firmenkontext, zid: int) -> bool:

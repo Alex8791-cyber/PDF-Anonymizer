@@ -30,11 +30,13 @@ def _an(f) -> bool:
 
 
 @braucht_modell
-@pytest.mark.parametrize("fuss, organe", [
-    (FUSS_AG, ["Bernd Wallner", "Sabine Ortlieb", "Jörg Ziegler", "Ulrich Haberl"]),
-    (FUSS_GMBH, ["Tobias Sonnleitner"]),
+@pytest.mark.parametrize("fuss, organe, geschwaerzt", [
+    # Nachbesserung 10 (enge Form, Bedingung b): der Aufsichtsratsvorsitz in der dritten Zeile hat keine Pflichtangabe
+    # in derselben oder der benachbarten Zeile – geschwärzt wie vor der Entscheidung Nr. 6
+    (FUSS_AG, ["Bernd Wallner", "Sabine Ortlieb", "Jörg Ziegler"], ["Ulrich Haberl"]),
+    (FUSS_GMBH, ["Tobias Sonnleitner"], []),
 ])
-def test_organe_in_pflichtangaben_bleiben_lesbar(fuss, organe):
+def test_organe_in_pflichtangaben_bleiben_lesbar(fuss, organe, geschwaerzt):
     text = "Sehr geehrter Herr Sedlbauer,\nanbei Ihr Versicherungsschein KV-2024-88812.\n\n" + fuss
     namen = _namen(analysiere_text(text, HOCH, [], [], profil="hoch"))
     assert _an(namen["Sedlbauer"])                               # der Kunde bleibt geschwärzt
@@ -42,6 +44,8 @@ def test_organe_in_pflichtangaben_bleiben_lesbar(fuss, organe):
         f = namen[organ]
         assert not _an(f), f
         assert analyse.HINWEIS_ORGAN in f["hinweis"] and analyse.QUELLE_ORGAN in f["quellen"]
+    for name in geschwaerzt:
+        assert _an(namen[name]), namen[name]
 
 
 @braucht_modell
@@ -78,20 +82,29 @@ def test_grenzen_der_organregel(text, name):
 
 
 def test_organ_spannen_enden_an_etikett_spalte_und_pflichtangabe():
+    # Nachbesserung 10 (enge Form): ein einzelner Block mit fremdem Etikett („X:“) ist kein Pflichtangaben-Block
+    # (Formular, Antrag) – keine Organ-Spanne
     text = "Vorstand: A Bertram, C Dorn\t\tSitz der Gesellschaft: München\nAufsichtsrat: E Faber · HRB 1\nX: Y"
-    spannen = personenkontext.organ_spannen(text)
-    teile = [text[a:b] for a, b in spannen]
+    assert personenkontext.organ_spannen(text) == []
+    text = ("Sehr geehrte Damen und Herren,\nanbei die Police.\n\n"
+            "Vorstand: A Bertram, C Dorn\t\tSitz der Gesellschaft: München\nAufsichtsrat: E Faber · HRB 1")
+    teile = [text[a:b] for a, b in personenkontext.organ_spannen(text)]
     assert teile[0].strip() == "A Bertram, C Dorn"
     assert teile[1].strip(" ·") == "E Faber"
 
 
 @braucht_modell
 def test_ansprechpartner_ist_kein_name_hinter_geschaeftsfuehrer():
-    """Nebenbefund: die Liste hinter „Geschäftsführer:“ lief in die nächste Etikettzeile – „Ansprechpartner“ galt als
-    Name."""
+    """Nebenbefund der Entscheidung Nr. 6: die Liste hinter „Geschäftsführer:“ lief in die nächste Etikettzeile –
+    „Ansprechpartner“ galt als Name. Die Fassung zur Entscheidung Nr. 6 beendete die Liste dafür an jeder
+    Etikettzeile und ließ Namen dahinter ohne Meldung stehen (Gegenprüfung KI-16, P0). Nachbesserung 10: das Etikett
+    bleibt wie auf 4925503 am Eintrag davor – geschwärzt (vorher hier „kein Name“ erwartet; Über-Schwärzung nur über
+    „schwärzen -> melden“ abbaubar), die Personen davor und dahinter bleiben geschwärzt."""
     funde = analysiere_text("Geschäftsführer: Tobias Sonnleitner\nAnsprechpartner: Frau Petra Lindner", HOCH, [], [],
                             profil="hoch")
-    assert "Ansprechpartner" not in _namen(funde)
+    namen = _namen(funde)
+    assert _an(namen["Ansprechpartner"]), namen
+    assert _an(namen["Tobias Sonnleitner"]) and _an(namen["Petra Lindner"]), namen
 
 
 @braucht_modell
@@ -119,4 +132,7 @@ def test_pdf_fusszeile_lesbar_ohne_verdacht(tmp_path):
     assert not r.get("verdacht"), r.get("verdacht")
     with fitz.open(r["ausgabe"]) as d:
         text = d[0].get_text()
-    assert "Bernd Wallner" in text and "Ulrich Haberl" in text and "Sedlbauer" not in text
+    assert "Bernd Wallner" in text and "Sedlbauer" not in text
+    # Nachbesserung 10 (enge Form, Bedingung b): Aufsichtsratsvorsitz ohne Pflichtangabe in seiner oder der
+    # benachbarten Zeile – geschwärzt
+    assert "Ulrich Haberl" not in text

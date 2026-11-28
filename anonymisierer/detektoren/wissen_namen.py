@@ -68,10 +68,12 @@ _BOARD_RE = re.compile(
     r"Datenschutzbeauftragte[r]?|Ombudsmann|Ombudsfrau|Vertreten[ \t]+durch)[ \t]*:[ \t]*")
 _BOARD_ENDE_RE = re.compile(r"(?i:\n[ \t]*(?:USt|Ust|Umsatzsteuer|Bank|IBAN|BIC|Sitz|Registergericht|Amtsgericht|HRB|"
                             r"HRA|Handelsregister|Steuer|Telefon|Tel\.|Fax|E-Mail|www|Internet|Vorsitz|Aufsichtsrat|"
-                            r"Vorstand|Geschäftsführ|Gläubiger|Seite)|\n\s*\n"
-                            # eine neue Etikettzeile („Ansprechpartner: …“) beendet die Liste – sonst galt das
-                            # Etikett der Folgezeile als Name hinter dem umbrochenen letzten Namen
-                            r"|\n[ \t]*[^\W\d_][^\W\d_.-]*(?:[ \t]+[^\W\d_][^\W\d_.-]*){0,3}[ \t]*:)")
+                            r"Vorstand|Geschäftsführ|Gläubiger|Seite)|\n\s*\n)")
+# eine neue Etikettzeile („Ansprechpartner: …“, „Verwaltung: …“) beendet die Liste nicht (die Fassung zur Entscheidung
+# Nr. 6 tat das und ließ „Verwaltung: Nussbaum, Sommer“ ohne Meldung stehen; Nachbesserung 10, KI-16): die Liste wird
+# zweimal gelesen (_personenlisten_beide) – mit der Etikettzeile als Trenner (die Werte dahinter sind eigene Einträge)
+# und wie auf 4925503 ohne Trenner (das Etikett hängt dort am Eintrag davor und bleibt geschwärzt; P0)
+_LISTE_ETIKETTZEILE_RE = re.compile(r"\n[ \t]*([^\W\d_][^\W\d_.-]*(?:[ \t]+[^\W\d_][^\W\d_.-]*){0,3})[ \t]*:")
 _FIRMA_KOPF = (r"Werkstatt|Kfz-Werkstatt|Autowerkstatt|Autohaus|Kanzlei|Rechtsanwaltskanzlei|Anwaltskanzlei|Praxis|"
                r"Zahnarztpraxis|Arztpraxis|Tierarztpraxis|Physiotherapie|Ergotherapie|Logopädie|Bäckerei|Metzgerei|"
                r"Fleischerei|Malerbetrieb|Malermeister|Elektro|Elektrotechnik|Sanitär|Heizung|Dachdeckerei|"
@@ -534,13 +536,31 @@ def _name_hinter_amt(wort: str, text: str, ende: int) -> bool:
     if _art(w)[5] or personenkontext.ist_personenwort(w) or wissen.ist_anrede_titel(w) or wissen.ist_beruf(w) \
             or wissen.ist_ort(w) or w in ("Sie", "Ihnen", "Ihr", "Ihre"):
         return False
-    if _art(w)[4] and _OBJEKT_KONTEXT_DAHINTER_RE.match(text, ende):
+    if _amt_objekt_ausnahme(w, text, ende):
         # Nachbesserung 9 (Abnahme 7 A7U-05): ein gewöhnliches Wort mit dem Zusammenhang eines Objekts dahinter – ein
         # weiteres Ding ("Herrn Notar Unterlagen und Vollmacht übersandt"), eine Präposition ("Mit Herrn Notar Termin
         # zur Beurkundung vereinbart") oder ein Verb des Schickens oder Vereinbarens ("Herrn Rechtsanwalt Unterlagen
-        # übermittelt") – nicht geschwärzt, die Selbstkontrolle meldet es (P2: schwärzen -> melden)
+        # übermittelt") – nicht geschwärzt, die Selbstkontrolle meldet es (P2: schwärzen -> melden; restrisiko meldet
+        # jedes lesbare Wort hinter Anrede + Amt, _amt_objekt_ungeschwaerzt)
         return False
     return _OBJEKT_PARTIZIP_DAHINTER_RE.match(text, ende) is None
+
+
+def _amt_objekt_ausnahme(w: str, text: str, ende: int) -> bool:
+    """Die Ausnahme der Nachbesserung 9 (A7U-05): Allerweltswort mit dem Zusammenhang eines Objekts dahinter – nicht für
+    Stopp- und Kalenderwörter der Selbstkontrolle ("Frau Rechtsanwältin Morgen die Vollmacht zugeschickt", "Herrn
+    Notar Kind den Kaufvertrag übersandt"): die blieben sonst ohne Meldung lesbar; sie werden wie vor Nachbesserung 9
+    geschwärzt (Nachbesserung 10, GP-P02/GP-L05)."""
+    return bool(_art(w)[4]) and _OBJEKT_KONTEXT_DAHINTER_RE.match(text, ende) is not None \
+        and not _selbstkontrolle_stoppwort(w)
+
+
+def _selbstkontrolle_stoppwort(wort: str) -> bool:
+    """Übergeht die Selbstkontrolle das Wort als Stopp- oder Kalenderwort (restrisiko._STOPPWOERTER,
+    personenkontext.KALENDERWOERTER)? Eine Liste mit der Selbstkontrolle."""
+    from .. import restrisiko
+    k = wort.rstrip(".,;:").lower()
+    return k in restrisiko._STOPPWOERTER or k in personenkontext.KALENDERWOERTER
 
 
 # Zusammenhang eines Objekts hinter dem Wort (Nachbesserung 9, A7U-05): "und/sowie/oder" + Hauptwort, das keine Anrede und
@@ -748,12 +768,32 @@ _LISTEN_NAME_RE = re.compile(
     rf"(?:-[{_GROSS}][{_KLEIN}{_GROSS}'’]*)*){{0,3}})")
 
 
-def _personenlisten(text: str) -> list:
+def _etikettzeile_als_trenner(m) -> str:
+    """Etikett einer Folgezeile („\\nVerwaltung:“) -> Trenner „;“ gleicher Länge (die Stellen bleiben gleich)."""
+    return ";" + " " * (len(m.group(0)) - 1)
+
+
+def _personenlisten_beide(text: str) -> list:
+    """Personenlisten in beiden Lesarten (Nachbesserung 10, KI-16): mit jeder Etikettzeile als Trenner – die Werte
+    hinter „Verwaltung:“, „Zeugen:“ … sind eigene Einträge – und wie auf 4925503 ohne diesen Trenner – dort hängt das
+    Etikett am Eintrag davor („Florian Tiefenthaler⏎Verwaltung“) und bleibt geschwärzt (P0: nie weniger als auf
+    4925503 und dad88a5). Jede Stelle zählt einmal; eine Etikett-Stelle der zweiten Lesart ist eine eigene Stelle ohne
+    Personengruppe."""
+    getrennt = _personenlisten(text)
+    bekannt = {(t.start, t.ende) for t in getrennt}
+    etiketten = [(m.start(), m.end()) for m in _LISTE_ETIKETTZEILE_RE.finditer(text)]
+    return getrennt + [t._replace(gruppe=None) if any(a <= t.start and t.ende <= b for a, b in etiketten) else t
+                       for t in _personenlisten(text, etikett_trenner=False) if (t.start, t.ende) not in bekannt]
+
+
+def _personenlisten(text: str, etikett_trenner: bool = True) -> list:
     aus = []
     for m in _BOARD_RE.finditer(text):
         ende_m = _BOARD_ENDE_RE.search(text, m.end(), min(len(text), m.end() + 400))
         ende = ende_m.start() if ende_m else min(len(text), m.end() + 400)
         abschnitt = text[m.end():ende]
+        if etikett_trenner:
+            abschnitt = _LISTE_ETIKETTZEILE_RE.sub(_etikettzeile_als_trenner, abschnitt)
         pos = 0
         # Trenner der Aufzählung; der Spaltentrenner "\t\t" beendet einen Namen immer (Nachbarspalte der Fußzeile)
         for teil in re.split(r"(,|;|\bund\b|\bsowie\b|·|\||\t\t)", abschnitt):
@@ -886,7 +926,7 @@ def namen_stellen(text: str) -> list:
     treffer += _rubrum_namen(text)
     treffer += _firmen_namen(text, tokens)
     treffer += _gemeinschaft_namen(text)
-    treffer += _personenlisten(text)
+    treffer += _personenlisten_beide(text)
     treffer += _rollen_namen(text)
     treffer += _wohn_namen(text)
     treffer += _beruf_namen(text)
