@@ -28,8 +28,9 @@ bzw. kennungsformen.einzelkaufmann_block – eine Regel für Erkennung und Selbs
     fachwort_medizin(wort, wissen) -> bool, diagnose(wort, wissen) -> bool
     MODELLCODE_DANACH_RE, modellcode_danach(text, ende, wortgestalt) -> bool,
     sachnamen_stellen(zeile, wissen) -> [(start, ende)]
-    ORGAN_ETIKETT_RE, organ_spannen(text) -> [(start, ende)]   Namenslisten von Vorstand, Aufsichtsrat und
-                                            Geschäftsführung in Pflichtangaben (Entscheidung vom 27.11., Nr. 6)
+    ORGAN_ETIKETT_RE, organ_spannen(text, seite, textmodell) -> [(start, ende)]   Namenslisten von Vorstand,
+                                            Aufsichtsrat und Geschäftsführung in Pflichtangaben (Entscheidung vom
+                                            27.11., Nr. 6; eng: Fuß-/Kopfzone, Pflichtangabe daneben)
     zb1_seite(text) -> bool, zb1_personenfelder(text) -> [(start, ende)], zb1_anschrift_etiketten(text),
     zb1_anschriftfelder(text) -> [(start, ende)], ZB1_FELDCODE_RE
     gemeinschaft_namen(text, sachwort) -> [(start, ende)], personengruppe(wort) -> bool
@@ -2140,9 +2141,11 @@ def hofnamen_kandidaten(text: str, wissen) -> list:
 _HOF_KAM_DAHINTER_RE = re.compile(r"[ \t]+(?:kam|kamen|rief|riefen|meldete|meldeten)(?![\wäöüß])")
 # Schaden in der Zeile eines Hofnamen-Kandidaten ("Beim Gärtnerhof wurden die Gewächshäuser beschädigt."): nur für die
 # Meldung (hofnamen_kandidaten), nicht für das Schwärzen in hofnamen (Nachbesserung 9, Abnahme 7 A7U-03 – auf allen
-# Bezugsständen still)
+# Bezugsständen still); auch Wasser-, Einsturz- und Brandschäden als Partizip ("Beim Bollesen ist der Keller
+# vollgelaufen.", "… ist das Heizöl ausgelaufen.", "… ist die Garage eingestürzt."; Nachbesserung 10, A7-14)
 _HOF_SCHADEN_KANDIDAT_RE = re.compile(r"(?i)(?<![\wäöüß])(?:beschädig|beschaedig|zerstör|zerstoer|demolier|verwüst|"
-                                      r"verwuest|überflut|ueberflut)[a-zäöüß]*")
+                                      r"verwuest|überflut|ueberflut|vollgelauf|ausgelauf|eingestürz|eingestuerz|"
+                                      r"umgestürz|umgestuerz|ausgebrann)[a-zäöüß]*")
 # Rollen- und Orts-Grundwörter, die mit einem gewöhnlichen Bestimmungswort kein Hausname sind ("vom Lohnunternehmer",
 # "vom Nachbarhof", "zum Bauernhof"; Nachbesserung 8, Abnahme 6 Textproben hof_beruf) – "vom Moarhof" bleibt ein
 # möglicher Hofname (unbekanntes Bestimmungswort)
@@ -2344,67 +2347,256 @@ def gemeinschaft_namen(text: str, sachwort) -> list:
 
 # ----------------------------------------------------------------------
 # Organe in den Pflichtangaben eines Unternehmens (Entscheidung des Maklers vom 27.11., Nr. 6) – eine Regel für
-# die Analyse (abgewählt angeboten) und die Selbstkontrolle (kein Verdacht)
+# die Analyse (abgewählt angeboten) und die Selbstkontrolle (kein Verdacht). Eng gefasst nach der Gegenprüfung
+# (Nachbesserung 10, GP-P01/GP-L01…L04, GU-01…03): ein Name ist nur lesbar, wenn ALLE Bedingungen gelten –
+#   (a) Lage: im PDF in einem Block, der ganz in der Fuß- oder Kopfzone der Seite liegt (unterstes bzw. oberstes Band
+#       von ORGAN_ZONE der Seitenhöhe; Zeilen dicht untereinander, ein Unterschriftsblock direkt darüber gehört dazu und
+#       ragt hinaus); im reinen Textmodell im letzten bzw. ersten Block (Leerzeilen trennen; mindestens zwei Blöcke,
+#       höchstens _ORGAN_BLOCK_ZEILEN Zeilen). Der Block enthält kein fremdes Etikett (Formular, Antrag, Notiz,
+#       Protokoll), keine Anrede, Grußformel, Unterschrift, kein Adressfeld und keinen Satz;
+#   (b) eine Pflichtangabe (Registergericht, HRB/HRA/VR, Sitz der Gesellschaft, USt-IdNr. …) steht in derselben oder
+#       der direkt benachbarten Zeile des Blocks (ein weiteres Organ-Etikett genügt nicht);
+#   (c) der Name steht direkt hinter einem echten Organ-Etikett mit Doppelpunkt am Anfang seiner Zelle, in dessen
+#       Aufzählung bis zum Zeilen- bzw. Zellende, zum nächsten Etikett, zur nächsten Pflichtangabe oder zum nächsten
+#       Rollenwort (Prokurist, Ansprechpartner, Betreuer, Herr/Frau …); Fließtext, Ziffern oder Personenmerkmale in der
+#       Zelle hinter dem Etikett -> nichts lesbar.
+# Dieselbe Person anderswo, Kundenliste, Immer-Liste, Formularfelder und Nebenkanäle prüft analyse._organe_lesbar.
 # ----------------------------------------------------------------------
 _SPALTENTRENNER = "\t\t"                # wie seitenmodell.SPALTENTRENNER (kein Import: Seitenmodell braucht fitz)
-# Etikett eines Organs mit Doppelpunkt („Vorstand:“, „Vorsitzender des Aufsichtsrats:“, „Geschäftsführer:“) – nicht
-# Inhaber, Prokura, Ansprechpartner oder Datenschutzbeauftragte (keine Organe; Inhaber ist die Person selbst)
+# Etikett eines echten Organs mit Doppelpunkt („Vorstand:“, „Vorsitzender des Aufsichtsrats:“, „Geschäftsführer:“,
+# „Persönlich haftende Gesellschafterin:“) – nicht Inhaber, Prokura, Ansprechpartner, Datenschutzbeauftragte,
+# Geschäftsleitung oder Verwaltungsrat (keine Organe nach Nr. 6; Inhaber ist die Person selbst)
 ORGAN_ETIKETT_RE = re.compile(
     r"(?<![^\W\d_])(?:Vorstand|Vorstände|Vorstandes|Vorstands|Vorstandsvorsitzende[r]?|Vorstandsvorsitz|"
     r"Vorsitzende[r]?[ \t]+des[ \t]+(?:Vorstands|Vorstandes|Aufsichtsrats|Aufsichtsrates|AR)|"
     r"Vorsitz[ \t]+(?:des[ \t]+)?(?:Aufsichtsrats?|Aufsichtsrates|Vorstands?)|Aufsichtsrat|Aufsichtsrats|"
-    r"Aufsichtsratsvorsitzende[r]?|Aufsichtsratsvorsitz|Geschäftsführer(?:in|innen)?|Geschäftsführende[rn]?|"
-    r"Geschäftsführung|Geschäftsleitung|Verwaltungsrat|Verwaltungsratspräsident(?:in)?)[ \t]*(?:\([^)\n]{0,20}\))?"
-    r"[ \t]*:", re.IGNORECASE)
-# weitere Pflichtangaben im Umfeld (ohne das Organ-Etikett selbst): erst damit ist die Zeile die Pflichtangabe eines
-# Unternehmens und kein Formularfeld („Geschäftsführer: …“ in einem Antrag)
+    r"Aufsichtsratsvorsitzende[r]?|Aufsichtsratsvorsitz|Geschäftsführer(?:in|innen)?|Geschäftsführung|"
+    r"persönlich[ \t]+haftende[r]?[ \t]+Gesellschafter(?:in)?)[ \t]*(?:\([^)\n]{0,20}\))?[ \t]*:", re.IGNORECASE)
+# Pflichtangaben eines Unternehmens (ohne das Organ-Etikett selbst): erst damit ist die Zeile die Pflichtangabe und kein
+# Formularfeld („Geschäftsführer: …“ in einem Antrag)
 _PFLICHTANGABE_RE = re.compile(
     r"(?i)(?<![\w])(?:Registergericht|Handelsregister|Amtsgericht|Sitz[ \t]+(?:der[ \t]+Gesellschaft|und[ \t]+"
     r"Registergericht)|HR[ \t]?[AB](?![a-zäöüß])[ \t.:]{0,2}\d|U[ \t]?St[ \t.-]{0,2}[I1l][dD]|Umsatzsteuer[ \t-]?Id|"
-    r"BaFin|Vermittlerregister|Vereinsregister|Genossenschaftsregister)")
-# Personenmerkmale: dann ist es eine Angabe ÜBER die Person (Antrag, Gesellschafterliste), keine Pflichtangabe
+    r"BaFin|Vermittlerregister|Vereinsregister|Genossenschaftsregister|Partnerschaftsregister|"
+    r"(?:VR|GnR|PR)(?![a-zäöüß])[ \t.:]{0,2}\d)")
+# Personenmerkmale: dann ist es eine Angabe ÜBER die Person (Antrag, Gesellschafterliste, Krankmeldung), keine
+# Pflichtangabe
 _ORGAN_PERSONENMERKMAL_RE = re.compile(
     r"(?i)(?<![\w])(?:geb\.|geboren|Geburtsdatum|Geburtsort|wohnhaft|Wohnort|Privatanschrift|privat|Anschrift|"
-    r"Staatsangehörigkeit|Steuer-?ID|Ausweis|Tel\.|Telefon|Mobil|E-Mail)")
-_ORGAN_UMFELD = 400                     # Zeichen vor und hinter dem Etikett für die weitere Pflichtangabe
-_ORGAN_LAENGE = 300                     # höchstens so lang ist eine Namensliste
-_ORGAN_FOLGEZEILEN = 2                  # so viele umbrochene Folgezeilen gehören noch dazu
-_ZEILEN_ETIKETT_RE = re.compile(r"\n[ \t]*[^\W\d_][^\n:]{0,40}:")
+    r"Staatsangehörigkeit|Steuer-?ID|Ausweis|Tel\.|Telefon|Mobil|E-Mail|arbeitsunfähig\w*|krank\w*|erkrankt\w*|"
+    r"verletzt\w*|verstorben\w*|Diagnose\w*|Unfall\w*|Behandlung\w*)")
+ORGAN_ZONE = 0.15                       # Fuß- bzw. Kopfzone: unterstes bzw. oberstes Band dieses Anteils der Seitenhöhe
+_ORGAN_REIHE_LUECKE = 1.5               # Zeilen eines Blocks: Abstand höchstens so viele Zeilenhöhen (PDF)
+_ORGAN_BLOCK_ZEILEN = 6                 # Textmodell: erster bzw. letzter Block höchstens so viele Zeilen
+# Ende der Aufzählung: Rollenwort (kein Organ) oder Anrede – auch ohne Doppelpunkt und mitten in der Zeile
+_ORGAN_LISTE_ENDE_RE = re.compile(
+    r"(?i)(?<![^\W\d_])(?:herrn?|frau|hr\.|fr\.|ppa\.|pp\.|i\.[ \t]?[av]\.|per[ \t]+pro|"
+    r"[^\W\d_]*(?:prokurist|prokura|inhaber|ansprechp|kontaktp|betreuer|berater|bearbeiter|vertreter|mitarbeiter|"
+    r"beauftragte|bevollmächtigt|leiter|assistent|assistenz|referent|sekretär|sekretariat|direktor|manager|sprecher|"
+    r"durchwahl|hotline|service|zentrale|abteilung|team|telefon|telefax|fax|mobil|e-mail|email)[^\W\d_]*)"
+    r"(?![^\W\d_])")
+# irgendein Etikett „Wort(e):“ (Ende der Aufzählung; im Block nur bekannte Etiketten, _organ_block_etikett)
+_ORGAN_ETIKETT_ALLG_RE = re.compile(r"(?<![^\W\d_])([^\W\d_][^\s:·|•;,]*(?:[ \t]+[^\W\d_][^\s:·|•;,]*){0,3})"
+                                    r"[ \t]*:(?!//)")
+# Etiketten, die im Pflichtangaben-Block eines Unternehmens stehen dürfen (letztes Wort, klein, ohne . und -; kurze
+# Stämme genau, längere auch als Ende eines Kompositums: „Kundenservice“, „Versicherungsaufsicht“): Sitz, Register,
+# Steuer, Kontakt, Bank und Rollen des Unternehmens; jedes andere Etikett (Firma, Versicherungsnehmer, Betriebsart,
+# Beginn, Teilnehmer, Betreff …) macht den Block zu einem Formular oder einer Notiz
+_ORGAN_BLOCK_ETIKETTEN = (
+    "sitz", "gesellschaft", "registergericht", "amtsgericht", "handelsregister", "register", "registernummer",
+    "registernr", "regnr", "hrb", "hra", "vr", "gnr", "ustidnr", "ustid", "ustidnummer", "umsatzsteueridnr",
+    "umsatzsteuerid", "identifikationsnummer", "steuernummer", "steuernr", "stnr", "telefon", "tel", "telefax", "fax",
+    "email", "mail", "internet", "web", "homepage", "hotline", "service", "zentrale", "bankverbindung",
+    "bankverbindungen", "bank", "konto", "kontonummer", "iban", "bic", "blz", "gläubigerid", "glaeubigerid", "bafin",
+    "bafinregnr", "vermittlerregister", "vermittlerregisternr", "registrierungsnummer", "ihk", "aufsichtsbehörde",
+    "aufsicht", "erlaubnis", "gerichtsstand", "anschrift", "postfach", "niederlassung", "geschäftsstelle",
+    "datenschutzbeauftragte", "datenschutzbeauftragter", "datenschutz", "prokurist", "prokuristin", "prokuristen",
+    "prokura", "ansprechpartner", "ansprechpartnerin", "betreuer", "betreuerin", "berater", "beraterin",
+    "sachbearbeiter", "sachbearbeiterin", "ombudsmann", "ombudsfrau", "beschwerdestelle", "schlichtungsstelle")
 
 
-def organ_spannen(text: str) -> list:
-    """[(start, ende)] der Namenslisten hinter Organ-Etiketten in den Pflichtangaben eines Unternehmens: das Etikett
-    hat eine weitere Pflichtangabe (Registergericht, HRB, USt-IdNr., BaFin …) oder ein weiteres Organ-Etikett im Umfeld
-    und die Liste kein Personenmerkmal (geb., wohnhaft, Anschrift, Telefon …). Die Liste endet an einem
-    Spaltentrenner, einem weiteren Etikett oder einer Pflichtangabe, einer Leerzeile oder nach _ORGAN_FOLGEZEILEN
-    umbrochenen Zeilen."""
+def _organ_block_etikett(wort: str) -> bool:
+    """Darf das Etikett (letztes Wort vor dem Doppelpunkt) im Pflichtangaben-Block stehen?"""
+    w = re.sub(r"[.\-]", "", wort).casefold()
+    return any(w == e or (len(e) >= 4 and w.endswith(e)) for e in _ORGAN_BLOCK_ETIKETTEN)
+
+
+# fremder Inhalt im Block: Anrede, Adressfeld, Unterschrift (Grußformeln: ist_gruss_zeile)
+_ORGAN_BLOCK_FREMD_RE = re.compile(
+    r"(?i)(?<![^\W\d_])(?:sehr[ \t]+geehrte[rn]?|hallo|guten[ \t]+tag|z\.[ \t]?hd\.?|"
+    r"zu[ \t]+händen|c/o|unterschrift|gez\.)(?![^\W\d_])")
+# Anschriftzeile des Adressfelds: nur die Anrede („Herrn“, „Frau“, „Firma“, „An“)
+_ORGAN_ADRESSZEILE_RE = re.compile(r"(?i)^[ \t]*(?:herrn?|frau|firma|an|eheleute|familie)[ \t]*$")
+# Wörter, die in einer Namensliste klein geschrieben stehen dürfen (Namenszusätze, Bindewörter)
+_ORGAN_KLEINWOERTER = frozenset({"von", "van", "vom", "zu", "zum", "zur", "de", "del", "della", "der", "den", "di",
+                                 "da", "du", "dos", "das", "ten", "ter", "y", "le", "la", "und", "sowie"})
+_ORGAN_PLATZHALTER_RE = re.compile(r"\[[^\]\n]{1,40}\]")
+
+
+# Trenner der Pflichtangaben, wie die Texterkennung den Mittelpunkt liest: ein Zeichen mit Leerraum davor und dahinter
+# („Isartal Versicherung AG - Vorstand: …", „… Stadlmayr : Vorsitzender des Aufsichtsrats: …") oder ein Strich direkt
+# am letzten Namen („… Vanessa Thalhammer- Sitz: Augsburg": der Strich bleibt beim Namen, wie im Fund der Erkennung)
+_ORGAN_TRENNER_OCR_RE = re.compile(r"[ \t][-–—:+*»«°][ \t]|(?<=[^\W\d_][-–])[ \t]")
+
+
+def _organ_zellen_anfang(text: str, za: int, pos: int) -> int:
+    """Anfang der Zelle, in der pos steht: hinter dem letzten Trenner (Tabulator, ·, |, •, ;, Komma oder ein Zeichen
+    der Texterkennung für den Mittelpunkt, _ORGAN_TRENNER_OCR_RE) seit za."""
+    anfang = za
+    for i in range(pos - 1, za - 1, -1):
+        if text[i] in "\t·|•;," or (text[i] in "-–—:+*»«°" and i > za and text[i - 1] in " \t"
+                                     and i + 1 < len(text) and text[i + 1] in " \t"):
+            anfang = i + 1
+            break
+    return anfang
+
+
+def _organ_aufzaehlung(text: str, start: int, ze: int):
+    """(start, ende) der Namensaufzählung hinter einem Organ-Etikett (start = Ende des Etiketts) bis höchstens ze –
+    oder None, wenn die Zelle hinter dem Etikett Fließtext, Ziffern oder ein Personenmerkmal enthält. Die Zelle endet
+    am Zeilenende, an Tabulator, ·, |, •, ;, am nächsten Etikett und an der nächsten Pflichtangabe; die Aufzählung
+    endet zusätzlich am ersten Rollenwort oder an einer Anrede."""
+    ende = ze
+    for zeichen in "\n\f\t·|•;":
+        i = text.find(zeichen, start, ende)
+        if i >= 0:
+            ende = i
+    for regel in (_ORGAN_TRENNER_OCR_RE, _PFLICHTANGABE_RE, _ORGAN_ETIKETT_ALLG_RE):
+        m = regel.search(text, start, ende)
+        if m:
+            ende = m.start()
+    zelle = _ORGAN_PLATZHALTER_RE.sub(lambda m: "X" * len(m.group(0)), text[start:ende])
+    if _ORGAN_PERSONENMERKMAL_RE.search(zelle) or re.search(r"[\d@/§+=%#*]", zelle):
+        return None
+    ohne_klammern = re.sub(r"\(([^()]*)\)", lambda m: " " * len(m.group(0)), zelle)
+    if "(" in ohne_klammern or ")" in ohne_klammern:
+        return None
+    for klammer in re.findall(r"\(([^()]*)\)", zelle):
+        if re.search(r"[^\w .\-’']", klammer):
+            return None
+    for wort in re.findall(r"\S+", ohne_klammern.replace(",", " ").replace("&", " ")):
+        w = wort.strip("'’\"„“")
+        if not w:
+            continue
+        if w[0].isupper() or w.casefold() in _ORGAN_KLEINWOERTER or w in ("-", "–", "—"):
+            continue
+        if w.endswith(".") and len(w) <= 12 and re.fullmatch(r"[^\W\d_][^\W\d_.\-]*\.", w):
+            continue                                    # Abkürzung, Titel, Initiale („med.“, „h. c.“, „stellv.“)
+        return None                                     # Fließtext („bittet um Rückruf“, „arbeitsunfähig“)
+    rolle = _ORGAN_LISTE_ENDE_RE.search(ohne_klammern)
+    if rolle:
+        ende = start + rolle.start()
+    while ende > start and text[ende - 1] in " , ":
+        ende -= 1
+    return (start, ende) if text[start:ende].strip() else None
+
+
+def _organ_block_fremd(text: str, block: list) -> bool:
+    """Enthält der Block (Reihen von Zeilen) etwas, das keine Pflichtangabe eines Unternehmens ist: ein fremdes
+    Etikett (Formular, Antrag, Notiz, Protokoll), eine Anrede, Grußformel oder Unterschrift, eine Anschriftzeile des
+    Adressfelds oder einen Satz?"""
+    for reihe in block:
+        for zs, ze in reihe:
+            zeile = text[zs:ze]
+            if not zeile.strip():
+                continue
+            if _ORGAN_BLOCK_FREMD_RE.search(zeile) or ist_gruss_zeile(zeile):
+                return True
+            if any(_ORGAN_ADRESSZEILE_RE.match(zelle) for zelle in re.split(r"\t+", zeile)):
+                return True
+            for m in _ORGAN_ETIKETT_ALLG_RE.finditer(zeile):
+                if any(o.end() == m.end() for o in ORGAN_ETIKETT_RE.finditer(zeile, m.start(), m.end())):
+                    continue                            # Organ-Etikett („Isartal AG Vorstand:“)
+                if zeile[m.end() - 2:m.end()].lstrip(" \t") == ":" and zeile[m.end() - 2:m.end() - 1] in " \t" \
+                        and zeile[m.end():m.end() + 1] in (" ", "\t"):
+                    continue                            # „… Stadlmayr : Vorsitzender …“: Mittelpunkt der Texterkennung
+                if not _organ_block_etikett(m.group(1).split()[-1]):
+                    return True
+            woerter = [w for w in re.findall(r"[^\W\d_]+", zeile) if w.islower() and w not in _ORGAN_KLEINWOERTER]
+            if len(woerter) >= 3 and zeile.rstrip().endswith((".", "!", "?")):
+                return True                             # ein Satz („Der Geschäftsführer meldete … .“)
+    return False
+
+
+def _organ_bloecke_text(text: str) -> list:
+    """Textmodell: erster und letzter Block (Leerzeilen trennen), nur bei mindestens zwei Blöcken und höchstens
+    _ORGAN_BLOCK_ZEILEN Zeilen; je Zeile eine Reihe [(start, ende)]."""
+    bloecke, akt, pos = [], [], 0
+    for zeile in text.split("\n"):
+        if zeile.strip() and zeile.strip() != "\f":
+            akt.append([(pos, pos + len(zeile))])
+        elif akt:
+            bloecke.append(akt)
+            akt = []
+        pos += len(zeile) + 1
+    if akt:
+        bloecke.append(akt)
+    if len(bloecke) < 2:
+        return []
+    return [b for b in (bloecke[0], bloecke[-1]) if len(b) <= _ORGAN_BLOCK_ZEILEN]
+
+
+def _organ_bloecke_pdf(text: str, seite) -> list:
+    """PDF-Seite: Blöcke aus Reihen (Zeilen, die sich senkrecht mindestens zur Hälfte überdecken), Reihen eines Blocks
+    höchstens _ORGAN_REIHE_LUECKE Zeilenhöhen voneinander entfernt; nur Blöcke ganz in der Fuß- oder Kopfzone."""
+    rect = getattr(seite, "rect", None)
+    if rect is None:
+        return []
+    y_oben, hoehe = float(rect.y0), float(rect.y1) - float(rect.y0)
+    if hoehe <= 0:
+        return []
+    zeilen = [z for z in getattr(seite, "zeilen", None) or ()
+              if z.rect is not None and z.ende > z.start and text[z.start:z.ende].strip()]
+    zeilen.sort(key=lambda z: ((z.rect.y0 + z.rect.y1) / 2, z.rect.x0))
+    reihen: list = []                                   # [y0, y1, [Zeilen]]
+    for z in zeilen:
+        r = z.rect
+        if reihen:
+            y0, y1, liste = reihen[-1]
+            h = max(min(r.y1 - r.y0, y1 - y0), 0.1)
+            if min(y1, r.y1) - max(y0, r.y0) >= 0.5 * h:
+                reihen[-1] = [min(y0, r.y0), max(y1, r.y1), liste + [z]]
+                continue
+        reihen.append([r.y0, r.y1, [z]])
+    bloecke, akt = [], []
+    for reihe in reihen:
+        if akt:
+            vorher = akt[-1]
+            h = max(min(reihe[1] - reihe[0], vorher[1] - vorher[0]), 2.0)
+            if reihe[0] - vorher[1] > _ORGAN_REIHE_LUECKE * h:
+                bloecke.append(akt)
+                akt = []
+        akt.append(reihe)
+    if akt:
+        bloecke.append(akt)
+    unten, oben = y_oben + (1.0 - ORGAN_ZONE) * hoehe, y_oben + ORGAN_ZONE * hoehe
+    return [[[(z.start, z.ende) for z in sorted(r[2], key=lambda z: z.start)] for r in b] for b in bloecke
+            if all(r[0] >= unten for r in b) or all(r[1] <= oben for r in b)]
+
+
+def organ_spannen(text: str, seite=None, textmodell: bool = False) -> list:
+    """[(start, ende)] der Namensaufzählungen hinter Organ-Etiketten in den Pflichtangaben eines Unternehmens –
+    nur wo die Bedingungen (a) bis (c) gelten (siehe oben). seite: Seite des Seitenmodells zu text (Lage der Zeilen);
+    ohne seite oder mit textmodell=True gilt die Lage im reinen Textmodell (erster bzw. letzter Block)."""
+    if not ORGAN_ETIKETT_RE.search(text or ""):
+        return []
+    bloecke = _organ_bloecke_text(text) if (seite is None or textmodell) else _organ_bloecke_pdf(text, seite)
     aus = []
-    etiketten = list(ORGAN_ETIKETT_RE.finditer(text))
-    for i, m in enumerate(etiketten):
-        a, b = max(0, m.start() - _ORGAN_UMFELD), min(len(text), m.end() + _ORGAN_UMFELD)
-        umfeld = text[a:m.start()] + "\n" + text[m.end():b]
-        if not (_PFLICHTANGABE_RE.search(umfeld) or any(n is not m and a <= n.start() < b for n in etiketten)):
+    for block in bloecke:
+        if not any(ORGAN_ETIKETT_RE.search(text, zs, ze) for reihe in block for zs, ze in reihe) \
+                or _organ_block_fremd(text, block):
             continue
-        ende = min(len(text), m.end() + _ORGAN_LAENGE)
-        for grenze in (text.find(_SPALTENTRENNER, m.end(), ende),
-                       etiketten[i + 1].start() if i + 1 < len(etiketten) else -1):
-            if 0 <= grenze < ende:
-                ende = grenze
-        p = _PFLICHTANGABE_RE.search(text, m.end(), ende)
-        if p:
-            ende = p.start()
-        leer = re.search(r"\n[ \t]*\n", text[m.end():ende])
-        if leer:
-            ende = m.end() + leer.start()
-        z = _ZEILEN_ETIKETT_RE.search(text, m.end(), ende)
-        if z:
-            ende = z.start()
-        zeilen = [i for i, ch in enumerate(text[m.end():ende]) if ch in "\n\f"]
-        if len(zeilen) > _ORGAN_FOLGEZEILEN:
-            ende = m.end() + zeilen[_ORGAN_FOLGEZEILEN]
-        if ende <= m.end() or _ORGAN_PERSONENMERKMAL_RE.search(text, m.end(), ende):
-            continue
-        aus.append((m.end(), ende))
-    return aus
+        for k, reihe in enumerate(block):
+            nachbarn = block[max(0, k - 1):k + 2]
+            if not any(_PFLICHTANGABE_RE.search(text, zs, ze) for r in nachbarn for zs, ze in r):
+                continue                                # (b) keine Pflichtangabe in derselben oder benachbarten Zeile
+            for zs, ze in reihe:
+                for m in ORGAN_ETIKETT_RE.finditer(text, zs, ze):
+                    if text[_organ_zellen_anfang(text, zs, m.start()):m.start()].strip():
+                        continue                        # Etikett nicht am Zellenanfang („z. Hd. …“, „wurde vom …“)
+                    spanne = _organ_aufzaehlung(text, m.end(), ze)
+                    if spanne:
+                        aus.append(spanne)
+    return sorted(set(aus))
 
 

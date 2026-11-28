@@ -451,6 +451,14 @@ def kammfelder_sach_feldname(text: str) -> bool:
 _GESPERRT_RE = re.compile(r"(?<![^\s\t])(?:[A-ZÄÖÜ] ){3,15}[A-ZÄÖÜ](?![^\s.,;:])|(?<=[a-zäöüß])(?:[A-ZÄÖÜ] ){3,15}[A-ZÄÖÜ]"
                           r"(?![^\s.,;:])")
 _SELBSTLAUTE_GROSS = frozenset("AEIOUÄÖÜY")
+# Feldname, der die Buchstaben eines Namens verlangt, mit einem bis drei einzelnen Großbuchstaben bis zum Zeilenende
+# ("Kürzel des Fahrers ⇥⇥ K ⇥⇥ M", "Initialen: A. B."; Nachbesserung 10, A7-18) – nicht "Länderkürzel", "Kfz-Kürzel"
+_NAMENSBUCHSTABEN_FELD_RE = re.compile(
+    r"(?im)(?<![\wäöüß-])(?:k(?:ü|ue)rzel|initialen?|namensk(?:ü|ue)rzel|handzeichen|paraphe|monogramm)"
+    r"(?:[ \t]+(?:des|der|von)[ \t]+[^\W\d_][^\W\d_-]{0,40})?[ \t]*:?((?:[ \t]+[A-ZÄÖÜ]\.?){1,3})[ \t]*$")
+_GROSSBUCHSTABE_RE = re.compile(r"[A-ZÄÖÜ]")
+# Anrede-Pronomen hinter „Herr/Frau + Amt“ sind kein Name („Herrn Notar Ihre Unterlagen …“)
+_ANREDE_PRONOMEN = frozenset({"Sie", "Ihnen", "Ihr", "Ihre", "Ihrem", "Ihren", "Ihrer", "Ihres"})
 _PERSONEN_TAT_RE = re.compile(
     r"(?i)[ \t]+(?:sagt|sagte|meinte|meint|behauptet|behauptete|erzählt|erzählte|erklärt|erklärte|rief|telefonierte|"
     r"meldete|schrieb|bestätigte|bestaetigte)(?![\wäöüß])"
@@ -2386,6 +2394,7 @@ class _Seitenpruefung:
         self._artikel_person()
         self._teil_datum()
         self._gesperrte_folge()
+        self._namensbuchstaben()
         return self.kandidaten
 
     def _gesperrte_folge(self):
@@ -2414,6 +2423,21 @@ class _Seitenpruefung:
                 continue
             if not (self.ist_gesperrt(m.start(), m.end()) or self.ist_platzhalter_bei(m.start(), m.end())):
                 self.neu(m.start(), m.end(), "Wert in Sperrschrift (Name oder Kennung?)", "name")
+
+    def _namensbuchstaben(self):
+        """Einzelne Großbuchstaben am Zeilenende hinter einem Feldnamen, der die Buchstaben eines Namens verlangt
+        ("Kürzel des Fahrers ⇥⇥ K ⇥⇥ M", "Handzeichen des Sachbearbeiters ⇥⇥ R ⇥⇥ T", "Initialen ⇥⇥ A ⇥⇥ B"): Teile
+        eines Namens, die die Erkennung stehen lässt – gemeldet, nie geschwärzt (Nachbesserung 10, Abnahme 7 A7-18).
+        Nicht hinter zusammengesetzten Sach-Kürzeln ("Länderkürzel ⇥⇥ D", "Kfz-Kürzel ⇥⇥ M")."""
+        text = self.text
+        if not any(k in text for k in ("rzel", "nitial", "andzeichen", "araphe", "onogramm")):
+            return
+        for m in _NAMENSBUCHSTABEN_FELD_RE.finditer(text):
+            for b in _GROSSBUCHSTABE_RE.finditer(m.group(1)):
+                s = m.start(1) + b.start()
+                if not (self.ist_gesperrt(s, s + 1) or self.ist_platzhalter_bei(s, s + 1)):
+                    self.neu(s, s + 1, "Buchstabe hinter einem Kürzel-, Initialen- oder Handzeichen-Feld (Teil eines "
+                                       "Namens?)", "name")
 
     def _artikel_person(self):
         """Wort mit Artikel als Person eines Satzes, das die übrigen Regeln als Tier, Marke, Gerät, Rufname oder
@@ -3596,7 +3620,7 @@ class _Seitenpruefung:
             for m in regex.finditer(zeile):
                 s = o + m.start()
                 wort = m.group(1).strip()
-                if not wort[:1].isupper() or self.org_kontext(s):
+                if not wort[:1].isupper() or (self.org_kontext(s) and not _person_vor_anschrift(self.text, o, s)):
                     continue
                 if re.fullmatch(r"(?i)" + _STRASSEN_ENDUNG + r"\.?", wort):
                     continue                                 # "Zeile 5", "Weg 3", "Grund 2" – kein Straßenname
@@ -3753,6 +3777,33 @@ class _Seitenpruefung:
         return (len(wort) == 4 and wort[:1].isupper() and wort[1:].islower() and wort.isalpha()
                 and re.search(r"[aeiouyäöü]", wort[1:]) is not None and wort.lower() not in _ABK_VIER
                 and re.match(r"[ \t]*(?:\n|$)", text[ende:ende + 4]) is not None and not any(self.w.art(wort)))
+
+    def _amt_objekt_ungeschwaerzt(self, text: str, stuecke: list, k: int, s: int, e: int, w: str) -> bool:
+        """Steht das Wort lesbar direkt hinter Anrede + Amt, Beruf, Titel oder Personenwort ("Frau Rechtsanwältin
+        Steuern die Vollmacht zugeschickt", "Frau Steuerberaterin Morgen wegen der Belege angeschrieben", "Herrn Notar
+        Vater den Kaufvertrag übersandt")? An dieser Stelle steht fast immer ein Name; die Erkennung lässt dort
+        gewöhnliche Wörter mit Objekt-Zusammenhang (A7U-05), Stopp-, Kalender- und Personenwörter stehen – gemeldet,
+        nie geschwärzt (Nachbesserung 10, GP-P02/GP-L05: eigene Verdachtsregel ohne Ausnahme für Zeitwörter). Nicht
+        ein weiterer Titel oder Beruf ("Frau Rechtsanwältin Dr. …": der Name folgt; außer er ist auch ein
+        Familienname) und nicht die Anrede-Pronomen."""
+        if k < 2 or k >= len(stuecke) or stuecke[k - 2][2] not in ("Herr", "Herrn", "Frau"):
+            return False
+        if re.fullmatch(r"[ ]{1,2}", text[stuecke[k - 2][1]:stuecke[k - 1][0]] or "x") is None \
+                or re.fullmatch(r"[ ]{1,2}", text[stuecke[k - 1][1]:s] or "x") is None:
+            return False
+        amt = stuecke[k - 1][2]
+        if not (self.w.frage("ist_beruf", amt) or self.w.frage("ist_anrede_titel", amt)
+                or personenkontext.ist_personenwort(amt)):
+            return False
+        if self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e) or "[" in w or "]" in w:
+            return False
+        kern = w.rstrip(".")
+        if len(kern) < 2 or not kern[:1].isupper() or kern in _ANREDE_PRONOMEN or kern.lower() in _TITEL_KURZ:
+            return False
+        if (self.w.art(kern)[5] or self.w.frage("ist_beruf", kern) or self.w.frage("ist_anrede_titel", kern)) \
+                and not self.w.frage("ist_nachname", kern):
+            return False
+        return True
 
     # Namen
     def _namen(self):
@@ -4158,6 +4209,12 @@ class _Seitenpruefung:
             if zusammen and not self.ist_gesperrt(s, e) and all(
                     (a[0] or a[1]) and not (a[4] or a[5] or a[6]) for a in map(self.w.art, zusammen.groups())):
                 self.neu(s, e, "Namen ohne Leerzeichen gelesen", "name")    # OCR: "LukasKrause"
+                continue
+            if self._amt_objekt_ungeschwaerzt(text, stuecke, k, s, e, w):
+                # lesbares Wort direkt hinter Anrede + Amt (die Erkennung lässt dort gewöhnliche Wörter mit
+                # Objekt-Zusammenhang stehen, A7U-05): immer gemeldet, auch wenn die Regeln unten es als Stopp-,
+                # Kalender- oder Personenwort übergehen (Nachbesserung 10, GP-P02/GP-L05)
+                self.neu(s, e, "Wort hinter Anrede und Amt (Name oder Sache)", "name")
                 continue
             if not gross(i) or not namenswort(i) or w.lower() in _STOPPWOERTER or _WOCHENTAGE_KURZ_RE.match(w):
                 continue
@@ -4884,7 +4941,7 @@ def _felder_pruefen(pruefung: _Seitenpruefung, felder) -> None:
 
 def _seite_pruefen(m, wissen: _Wissen, platzhalter=(), nie=(), abgewaehlt=(), profil="hoch", felder=(),
                    schwaerzungen=(), scan_seite=None, ausrichtung=None, aktive=None, kammfelder=(),
-                   personen_schwaerzungen=()) -> list:
+                   personen_schwaerzungen=(), textmodell=False) -> list:
     """Alle Regeln einer Seite. scan_seite: die PDF-Seite einer Scan-Seite (OCR der ganzen Seite) – dann zusätzlich
     die Tinte in Unterschriftsblöcken und neben Personenangaben (_unterschrift_pruefen; deren Verdacht steht vorn)
     und gefüllte Kammfelder (_kammfelder_pruefen; kammfelder: die des Originals, falls bekannt);
@@ -4896,13 +4953,16 @@ def _seite_pruefen(m, wissen: _Wissen, platzhalter=(), nie=(), abgewaehlt=(), pr
     pruefung.pruefen()
     _felder_pruefen(pruefung, felder)
     aus = [Verdacht(m.nr, s, e, m.text[s:e], grund, _rechtecke(m, s, e)) for s, e, grund in _zusammenfassen(pruefung)]
-    organe = personenkontext.organ_spannen(m.text) if personenkontext.ORGAN_ETIKETT_RE.search(m.text) else []
+    organe = (personenkontext.organ_spannen(m.text, seite=m, textmodell=textmodell)
+              if personenkontext.ORGAN_ETIKETT_RE.search(m.text) else [])
     if organe:
         # Entscheidung des Maklers vom 27.11. (Nr. 6): Namen von Vorstand, Aufsichtsrat und Geschäftsführung in den
         # Pflichtangaben eines Unternehmens bleiben lesbar – kein Verdacht (die Analyse bietet sie abgewählt an). Nur
-        # Stellen ohne Ziffern ganz in einer solchen Namensliste.
+        # Stellen ohne Ziffern ganz in einer engen Organ-Aufzählung (Fuß-/Kopfzone, Pflichtangabe daneben; Nachbesserung
+        # 10), deren Familienname nicht auch sonst auf der Seite steht.
         aus = [v for v in aus if not (v.start >= 0 and not any(ch.isdigit() for ch in v.text)
-                                      and any(a <= v.start and v.ende <= b for a, b in organe))]
+                                      and any(a <= v.start and v.ende <= b for a, b in organe)
+                                      and not _organ_name_sonst(m.text, v.text, organe))]
     if scan_seite is not None:
         aus = _unterschrift_pruefen(scan_seite, m, schwaerzungen, pruefung, aus, ausrichtung) + aus
         frei: list = []
@@ -4914,6 +4974,60 @@ def _seite_pruefen(m, wissen: _Wissen, platzhalter=(), nie=(), abgewaehlt=(), pr
             aus = [v for v in aus if not _im_freien_kammfeld(v, frei)]
         aus = kamm + aus
     return aus
+
+
+# Anschrift direkt hinter einer Person – Personen-Platzhalter, Name hinter Anrede oder Rolle, „wohnhaft“/„privat“ – im
+# selben Abschnitt der Zeile: auch in einem Organisationsbereich ein Verdacht („Geschäftsführer: [PERSON A], Lindenallee
+# 3, 80331 München“; die Erkennung bietet sie dort nur als Firmenanschrift an; Nachbesserung 10, GP-V03)
+_PERSON_VOR_ANSCHRIFT_RE = re.compile(r"(?:\[(?:PERSON|P|FAMILIE|F|NAME|NAMEN)\b[^\]\n]{0,20}\]|[A-ZÄÖÜ][\wäöüß'’\-]*\.?"
+                                      r"(?:[ \t]+[A-ZÄÖÜ][\wäöüß'’\-]*\.?){0,3})[ \t]*,[ \t]*$")
+_ROLLE_VOR_PERSON_RE = re.compile(r"(?i)(?<![\wäöüß])(?:herrn?|frau|hr\.|fr\.|vorstand\w*|vorsitzende[rn]?|"
+                                  r"aufsichtsrat\w*|geschäftsführ\w*|inhaber\w*|prokurist\w*|gesellschafter\w*|"
+                                  r"ansprechpartner\w*|bevollmächtigt\w*)(?![\wäöüß])")
+# Rolle bzw. Anrede mit Doppelpunkt oder Personen-Platzhalter am Ende des Texts vor dem Komma einer Anschrift (der Name
+# dazwischen ist geschwärzt)
+_ROLLE_DAVOR_ENDE_RE = re.compile(r"(?i)(?:\[[^\]\n]{1,30}\]|(?<![\wäöüß])(?:herrn?|frau|hr\.|fr\.|vorstand\w*|"
+                                  r"vorsitzende[rn]?|aufsichtsrat\w*|geschäftsführ\w*|inhaber\w*|prokurist\w*|"
+                                  r"gesellschafter\w*|ansprechpartner\w*|bevollmächtigt\w*)(?:[ \t]*\([^)\n]{0,20}\))?"
+                                  r"[ \t]*:?)$")
+_PRIVAT_VOR_ANSCHRIFT_RE = re.compile(r"(?i)(?<![\wäöüß])(?:wohnhaft|wohnt|wohnend|privat(?:anschrift|adresse|wohnung)?|"
+                                      r"wohnsitz|wohnanschrift|meldeanschrift|heimanschrift)(?![\wäöüß])")
+
+
+def _person_vor_anschrift(text: str, zeilen_anfang: int, pos: int) -> bool:
+    """Steht im Abschnitt der Zeile vor pos (ab dem letzten ·, |, ; oder Tabulator) „wohnhaft“/„privat“ oder direkt
+    davor, durch Komma getrennt, eine Person: ein Personen-Platzhalter oder ein Name hinter Anrede bzw. Rolle – auch
+    ein geschwärzter Name, dessen Platzhalter nicht in der Zeile steht ("Geschäftsführer: ⇥⇥, Lindenallee 3" in der
+    Ausgabe, auf Scans "Geschäftsführer: , Lindenallee 3")?"""
+    vorher = text[zeilen_anfang:pos]
+    teile = re.split(r"[·|;\t]", vorher)
+    abschnitt = teile[-1]
+    if _PRIVAT_VOR_ANSCHRIFT_RE.search(abschnitt):
+        return True
+    # geschwärzter Name direkt vor der Anschrift: Rolle mit Doppelpunkt bzw. Platzhalter, dann nur noch ein Komma
+    # oder nichts – auch über die Lücke des Platzhalters hinweg ("Geschäftsführer: ⇥⇥, Lindenallee 3",
+    # "Geschäftsführer:⇥⇥Lindenallee 3", "Geschäftsführer: , Lindenallee 3")
+    rest = re.sub(r"[ \t]*,[ \t]*$", "", abschnitt)
+    kandidat = vorher[:len(vorher) - len(abschnitt)] if not rest.strip() and len(teile) >= 2 else rest
+    kandidat = kandidat.rstrip("\t ·|;")
+    if (rest != abschnitt or kandidat.endswith(":")) and _ROLLE_DAVOR_ENDE_RE.search(kandidat):
+        return True
+    m = _PERSON_VOR_ANSCHRIFT_RE.search(abschnitt)
+    if not m:
+        return False
+    return m.group(0).startswith("[") or _ROLLE_VOR_PERSON_RE.search(abschnitt[:m.end()]) is not None
+
+
+def _organ_name_sonst(text: str, wert: str, organe: list) -> bool:
+    """Steht das letzte Wort (Familienname) einer Verdachtsstelle aus einer Organ-Aufzählung auch außerhalb der
+    Organ-Aufzählungen auf der Seite (Kunde, Unterzeichner)? Dann bleibt der Verdacht."""
+    woerter = re.findall(r"[^\W\d_]{2,}", wert or "")
+    if not woerter:
+        return False
+    for t in re.finditer(rf"(?<![^\W\d_]){re.escape(woerter[-1])}(?![^\W\d_])", text, re.IGNORECASE):
+        if not any(a <= t.start() and t.end() <= b for a, b in organe):
+            return True
+    return False
 
 
 def _im_freien_kammfeld(v, frei: list) -> bool:
@@ -4935,7 +5049,7 @@ def pruefe_text(text: str, platzhalter=None, nie=None, wissen=None, profil: str 
     und Werkzeuge."""
     m = sm.dokument_aus_text(text or "").seiten[0]
     w = _Wissen(wissen if wissen is not None else _wissen_laden())
-    return _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt or (), profil, aktive=aktive)
+    return _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt or (), profil, aktive=aktive, textmodell=True)
 
 
 # ----------------------------------------------------------------------

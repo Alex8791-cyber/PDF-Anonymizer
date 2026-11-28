@@ -1157,16 +1157,94 @@ def _firmenanschriften(dok, funde: list, aktive: set) -> list:
 HINWEIS_ORGAN = ("Organ eines Unternehmens (Vorstand, Aufsichtsrat, Geschäftsführung) in dessen Pflichtangaben – "
                  "öffentliche Angabe, lesbar gelassen; bei Bedarf anhaken")
 QUELLE_ORGAN = "struktur.organ"
+_ORGAN_NIE_QUELLEN = frozenset({"kundenliste", "immer"})   # Treffer der Kundenliste bzw. Immer-Liste: nie lesbar
+_ORGAN_VERLESEN_MIN = 5          # Familiennamen ab dieser Länge: auf OCR-Seiten auch mit Editierabstand 1 gesucht
+_ORGAN_TITEL = frozenset(t.rstrip(".") for t in TITEL) | {"vors", "vorsitzender", "vorsitzende", "stellv"}
+
+
+def _organ_namensteile(text: str) -> tuple:
+    """({Familienname und seine Doppelnamen-Teile}, {Vornamen}) eines Namens – ohne Titel, Initialen, Namenszusätze
+    und Klammerzusatz („Dr. Hans-Jürgen Meier-Lindner (Vors.)“ -> {Meier-Lindner, Meier, Lindner}, {Hans-Jürgen})."""
+    woerter = []
+    for w in re.sub(r"\([^)]*\)", " ", text or "").split():
+        w = w.strip(".,;:'’\"„“")
+        if len(w) < 2 or w.casefold() in _ORGAN_TITEL or w.casefold() in PARTIKEL or not w[0].isalpha():
+            continue
+        woerter.append(w)
+    if not woerter:
+        return set(), set()
+    familie = woerter[-1]
+    teile = {familie} | {t for t in familie.split("-") if len(t) >= 2}
+    return teile, set(woerter[:-1])
+
+
+def _organ_person_anderswo(dok, gruppe: list, spannen: list) -> bool:
+    """Steht dieselbe Person irgendwo im Dokument außerhalb der gültigen Organ-Aufzählungen (spannen: global) – in
+    irgendeiner Schreibweise: Familienname (auch als Teil eines Doppelnamens, im Genitiv, in Versalien, über einen
+    Zeilenumbruch, hinter einer Initiale, „Nachname, Vorname“), Vorname mit der Initiale des Familiennamens („Max B.“)
+    und auf OCR-Seiten bzw. im Textmodell auch leicht verlesen („Baucr“)? Ohne erkennbaren Familiennamen: ja."""
+    text = dok.text
+
+    def in_spanne(a: int, b: int) -> bool:
+        return any(s <= a and b <= e for s, e in spannen)
+    teile, vornamen = set(), set()
+    for f in gruppe:
+        for t in {f.get("text") or ""} | {st.get("text") or "" for st in f.get("stellen") or ()}:
+            n, v = _organ_namensteile(t)
+            teile |= n
+            vornamen |= v
+    if not teile:
+        return True
+    for teil in teile:
+        for m in re.finditer(rf"(?<![^\W\d_]){re.escape(teil)}(?:s|'s|’s)?(?![^\W\d_])", text, re.IGNORECASE):
+            if not in_spanne(m.start(), m.end()):
+                return True
+    for vorname in vornamen:
+        for teil in teile:
+            for m in re.finditer(rf"(?<![^\W\d_]){re.escape(vorname)}\s+{re.escape(teil[0])}\.", text, re.IGNORECASE):
+                if not in_spanne(m.start(), m.end()):
+                    return True
+    lange = [t.casefold() for t in teile if len(t) >= _ORGAN_VERLESEN_MIN]
+    if not lange:
+        return False
+    for nr, seite in enumerate(dok.seiten):
+        if not (dok.aus_text or getattr(seite, "quelle", "text") != "text"
+                or any(getattr(b, "quelle", "text") != "text" for b in getattr(seite, "bloecke", None) or ())):
+            continue                                    # Textebene: keine OCR-Verleser
+        basis = dok.seiten_start[nr]
+        for m in re.finditer(r"[^\W\d_]{4,}", seite.text):
+            w = m.group(0).casefold()
+            if not m.group(0)[0].isupper() or in_spanne(basis + m.start(), basis + m.end()):
+                continue
+            if any(abs(len(w) - len(t)) <= 1 and w != t and _abstand(w, t, 1) <= 1 for t in lange):
+                return True
+    return False
+
+
 def _organe_lesbar(dok, funde: list) -> None:
-    """Entscheidung Nr. 6: Namen von Vorstand, Aufsichtsrat und Geschäftsführung in den Pflichtangaben eines
-    Unternehmens bleiben lesbar – als abgewählt angebotene Funde (HINWEIS_ORGAN, Quelle struktur.organ; die Nutzerin
-    kann sie anhaken), ohne Meldung. Nur Personen, deren Stellen ALLE in solchen Listen stehen: steht derselbe Mensch
-    auch anderswo (Kunde, Ansprechpartner im Brieftext), bleibt er überall geschwärzt."""
-    spannen = {nr: personenkontext.organ_spannen(s.text) for nr, s in enumerate(dok.seiten)
-               if personenkontext.ORGAN_ETIKETT_RE.search(s.text or "")}
-    spannen = {nr: sp for nr, sp in spannen.items() if sp}
+    """Entscheidung Nr. 6 (eng, Nachbesserung 10): Namen von Vorstand, Aufsichtsrat und Geschäftsführung in den
+    Pflichtangaben eines Unternehmens bleiben lesbar – als abgewählt angebotene Funde (HINWEIS_ORGAN, Quelle
+    struktur.organ; die Nutzerin kann sie anhaken), ohne Meldung. Nur wenn ALLES gilt: jede Stelle der Person steht in
+    einer Organ-Aufzählung nach personenkontext.organ_spannen (Fuß-/Kopfzone, Pflichtangabe daneben, echtes
+    Organ-Etikett), nicht in einem Formularfeld und nicht in einem Nebenkanal; kein Treffer der Kundenliste oder der
+    Immer-Liste; dieselbe Person steht in keiner Schreibweise anderswo im Dokument (_organ_person_anderswo). Sonst
+    bleibt der Name angehakt geschwärzt."""
+    if getattr(dok, "nebenkanal", False):
+        return
+    textmodell = bool(getattr(dok, "aus_text", False))
+    spannen: dict = {}
+    for nr, s in enumerate(dok.seiten):
+        if not personenkontext.ORGAN_ETIKETT_RE.search(s.text or ""):
+            continue
+        felder = [(f.start, f.ende) for f in getattr(dok, "felder", None) or ()
+                  if getattr(f, "seite", None) == nr and getattr(f, "start", -1) >= 0]
+        sp = [(a, b) for a, b in personenkontext.organ_spannen(s.text, seite=s, textmodell=textmodell)
+              if not any(fa < b and a < fb for fa, fb in felder)]          # Wert eines Formularfelds: nie
+        if sp:
+            spannen[nr] = sp
     if not spannen:
         return
+    global_spannen = [(dok.global_(nr, a), dok.global_(nr, b)) for nr, sp in spannen.items() for a, b in sp]
 
     def im_organ(st) -> bool:
         return any(a <= st["start"] and st["ende"] <= b for a, b in spannen.get(st["seite"], ()))
@@ -1175,10 +1253,17 @@ def _organe_lesbar(dok, funde: list) -> None:
     for f in funde:
         if f.get("kategorie") == "namen" and f.get("stellen"):
             personen.setdefault(f.get("ersatz") or f.get("text"), []).append(f)
+    nie = [(st["seite"], st["start"], st["ende"]) for f in funde
+           if _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()) for st in f.get("stellen") or ()]
     for gruppe in personen.values():
         stellen = [st for f in gruppe for st in f["stellen"]]
         if not stellen or not all(im_organ(st) for st in stellen):
             continue
+        if any(_ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()) for f in gruppe) or any(
+                n == st["seite"] and a < st["ende"] and st["start"] < b for n, a, b in nie for st in stellen):
+            continue                                    # Kundenliste bzw. Immer-Liste: nie lesbar
+        if _organ_person_anderswo(dok, gruppe, global_spannen):
+            continue                                    # dieselbe Person auch anderswo: überall geschwärzt
         for f in gruppe:
             for st in f["stellen"]:
                 st["an"] = False
@@ -2447,6 +2532,7 @@ def _nebenkanal_funde(pruefbar: list, aktive, whitelist, immer_schwaerzen, profi
             pos += len(t) + 2
         text = "\n\n".join(teile)
         dok = dokument_aus_text(text)
+        dok.nebenkanal = True               # Organe nach Nr. 6 nie im Nebenkanal lesbar (_organe_lesbar)
         funde = _analysiere_dokument(dok, set(aktive), list(whitelist or ()), list(immer_schwaerzen or ()),
                                      profil=profil, kundenliste=kundenliste, hinweise=[], warnungen=[],
                                      meldungen=[])
