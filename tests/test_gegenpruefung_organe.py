@@ -281,9 +281,11 @@ def test_gleicher_familienname_einer_kundin_macht_das_organ_nicht_lesbar():
 # ----------------------------------------------------------------------
 @braucht_modell
 def test_kundenliste_macht_organ_nie_lesbar(tmp_path):
+    """Nachbesserung 10, Runde 2 (Torverletzung V-NR6-01): steht die Kundin selbst in der Organ-Aufzählung, gibt Nr. 6
+    im ganzen Dokument keinen Organnamen frei – auch „Linke“ bleibt geschwärzt (vorher hier „frei“ erwartet)."""
     liste = _kundenliste(tmp_path, [("Renate", "Kolbe")])
     z = _zustaende(_vers("Vorstand: Dr. Uwe Linke, Renate Kolbe"), ["Kolbe", "Linke"], kundenliste=liste)
-    assert z == {"Kolbe": "weg", "Linke": "frei"}, z
+    assert z == {"Kolbe": "weg", "Linke": "weg"}, z
 
 
 @braucht_modell
@@ -296,8 +298,10 @@ def test_kundenliste_geschaeftsfuehrer_der_kunden_gmbh(tmp_path):
 @braucht_modell
 @pytest.mark.parametrize("immer", [["Renate Kolbe"], ["Kolbe"], ["KOLBE"]])
 def test_immer_liste_macht_organ_nie_lesbar(immer):
+    # Nachbesserung 10, Runde 2 (V-NR6-01): Treffer der Immer-Liste in der Organ-Aufzählung – im ganzen Dokument keine
+    # Freigabe, „Linke“ bleibt geschwärzt (vorher hier „frei“ erwartet)
     z = _zustaende(_vers("Vorstand: Dr. Uwe Linke, Renate Kolbe"), ["Kolbe", "Linke"], immer=immer)
-    assert z["Kolbe"] == "weg" and z["Linke"] == "frei", z
+    assert z["Kolbe"] == "weg" and z["Linke"] == "weg", z
 
 
 # ----------------------------------------------------------------------

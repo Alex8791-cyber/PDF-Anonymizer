@@ -427,6 +427,46 @@ def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
     return aus
 
 
+# Nachbesserung 10, Runde 2 (Torverletzung V-T8-04): Die Schutzregel von zerlegen() verwirft Wörter, die als Alltags-,
+# Sach-, Kalender- oder Rollenwort „kein geheimer Wert“ sein sollen, auch wenn das Modell sie als Wert nennt („Am Steuer
+# saß die Morgen.“: „Morgen.“ als Telefonnummer; „Verwalter“ als Telefonnummer). Groß geschrieben kann ein solches Wort
+# zugleich ein Familienname sein (P3: nie frei; P2: mehrdeutig -> melden). Es wird deshalb nicht verworfen, sondern als
+# Name ANGEBOTEN (QUELLE_ANGEBOT: abgewählt, Prüfgrund KI_ANGEBOTEN, „Maximal“ schwärzt) – schwärzen -> melden
+# gegenüber dem Stand vor der Gestaltprüfung, der solche Wörter überall schwärzte.
+_ANGEBOT_WORT_RE = re.compile(r"[^\W\d_]{3,}(?:[-'’][^\W\d_]+)*")
+_ANGEBOT_RAND = ",;:.!?()[]{}„“‚‘\"'«»"
+
+
+def _name_moeglich(wort: str) -> bool:
+    """Kann das groß geschriebene Wort zugleich ein Familienname sein? Nein bei Anrede oder Titel, Rechtsform, Währung,
+    Etikett („Kundennr.“), Organisation der Erlaubnisliste, kurzem Versalkürzel („EUR“) und Wörtern unter 3 Buchstaben."""
+    if not _ANGEBOT_WORT_RE.fullmatch(wort) or not wort[0].isupper() or (wort.isupper() and len(wort) <= 3):
+        return False
+    return not (wissen.ist_anrede_titel(wort) or _RECHTSFORM_RE.match(wort) or _WAEHRUNG_RE.match(wort)
+                or _ETIKETT_WORT_RE.match(wort) or wissen.ist_allowlist(wort))
+
+
+def nie_frei_anbieten(wert: str, teile: list) -> list:
+    """[("namen", wort, wort)]: die groß geschriebenen Wörter eines KI-Funds, die zerlegen() verwirft und die zugleich
+    ein Familienname sein können (_name_moeglich) – nur anbieten, nie schwärzen (V-T8-04). Verworfen heißt: kein Wort
+    eines Teils, den zerlegen() aus dem Wert selbst behält (teile; „Herr Wald“ vom Modell: nur dort). Ergänzt die
+    Schutzregel nur die Anrede („Herr Regen“ für „Regen“), gilt das Wort allein als verworfen. Abkürzungen („Tel.“,
+    „Nr.“) zählen nicht."""
+    roh_wert = " ".join(str(wert or "").split())
+    behalten = set()
+    for _, w, s in teile:
+        if s and s in roh_wert:
+            behalten |= {x.casefold() for x in re.findall(r"[^\W\d_]+", f"{w} {s}")}
+    aus = []
+    for roh in roh_wert.split():
+        w = roh.strip(_ANGEBOT_RAND)
+        if roh.rstrip(_ANGEBOT_RAND.replace(".", "")).endswith(".") and len(w) <= 4:
+            continue                                      # Abkürzung „Tel.“, „Nr.“, „Str.“
+        if w and w.casefold() not in behalten and _name_moeglich(w) and ("namen", w, w) not in aus:
+            aus.append(("namen", w, w))
+    return aus
+
+
 def nur_anbieten(art: str, kategorie: str, such: str, roh: str) -> bool:
     """Ist der Wert ein ganzer Satz oder eine ganze Seite, die das Modell als Gesundheitsangabe (mehr als 8 Wörter oder
     80 Zeichen) bzw. als Kennung (mehr als 9 Wörter oder 45 Zeichen) meldet – und behält ihn nur die Schutzregel von
@@ -507,8 +547,10 @@ def ki_zweitpruefung(dok, kontext):
             # ein unpassender Wert (ganzer Satz bzw. ganze Seite, V-T8-03): auch seine Teile nur anbieten – eine
             # unpassende Antwort schwärzt nichts, was die Regeln nicht schwärzen (q11b ganze_seite_kennung)
             unpassend = any(nur_anbieten(art, k, s, roh) for k, _w, s in teile)
-            for kategorie, wert, such in teile:
-                angebot = unpassend or nur_anbieten(art, kategorie, such, roh)
+            # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04)
+            angebote = nie_frei_anbieten(roh, teile)
+            for kategorie, wert, such in teile + angebote:
+                angebot = unpassend or (kategorie, wert, such) in angebote or nur_anbieten(art, kategorie, such, roh)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
                     je_such = gesucht.setdefault(modus_fuer(kategorie), {})

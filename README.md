@@ -197,9 +197,11 @@ Weitere Regeln:
   bleibt ein solcher Name, wenn dieselbe Person auch anderswo im Dokument steht, auch in anderer Schreibweise
   (z. B. als Kunde oder Ansprechpartner), wenn sie in der Kundenliste oder unter „IMMER schwärzen“ steht, wenn
   das Etikett ohne Pflichtangabe steht (Formularfeld „Geschäftsführer:“ in einem Antrag), in Anhängen und
-  Metadaten oder wenn die Zeile Personenmerkmale nennt (geb., wohnhaft, Telefon). Ebenso geschwärzt werden Namen
-  in mehrspaltigen Fußzeilen (Name unter dem Etikett), hinter einem Etikett ohne Doppelpunkt, in Kopfspalten und
-  im selben Textblock wie anderer Inhalt – diese lassen sich in der Fundliste abwählen. Geschäftsleitung,
+  Metadaten oder wenn die Zeile Personenmerkmale nennt (geb., wohnhaft, Telefon). Steht ein Treffer der Kundenliste
+  oder von „IMMER schwärzen“ selbst in einer Organzeile, bleiben alle Organnamen dieses Dokuments geschwärzt. Ebenso
+  geschwärzt werden Namen in mehrspaltigen Fußzeilen (Name unter dem Etikett), hinter einem Etikett ohne
+  Doppelpunkt, in Kopfspalten, im selben Textblock wie anderer Inhalt und auf Scans (Zeilen der Texterkennung) –
+  diese lassen sich in der Fundliste abwählen. Geschäftsleitung,
   Inhaber, Prokura, Ansprechpartner und Datenschutzbeauftragte sind keine Organe und werden geschwärzt.
 - **Versteckte Teile** der Datei – Dateieigenschaften, Lesezeichen, Anhänge, Formulardaten,
   Skripte – prüft die Analyse mit denselben Regeln. Die Ausgabe enthält sie nicht mehr.
@@ -502,7 +504,10 @@ Was die KI tut:
   Nennt das Modell einen ganzen Satz oder eine ganze Seite als Gesundheitsangabe oder Kennung (auch die Teile daraus)
   oder als Namen ein Wort, das hinter „ein“ oder „im“ als Hauptwort steht und kein bekannter Name ist („ein
   Hagelschauer“, „im Innendienst“), bietet das Programm es nur an (nicht angehakt; Prüfgrund „KI-Fund nur angeboten,
-  nicht geschwärzt“) – die Regeln schwärzen darin weiter, was sie finden; „Maximal“ schwärzt. Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
+  nicht geschwärzt“) – die Regeln schwärzen darin weiter, was sie finden; „Maximal“ schwärzt. Ebenso angeboten statt
+  verworfen wird ein groß geschriebenes Alltags-, Kalender- oder Rollenwort, das das Modell als Wert nennt („Am
+  Steuer saß die Morgen.“) – es könnte ein Familienname sein.
+  Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
   Kategorie einer Schwärzung der Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“
   abgewählt, „Medikamente“ angehakt).
 - **Weniger, aber genauere Meldungen:** Das Modell beurteilt nur Verdachtsstellen echter Mehrdeutigkeit eines

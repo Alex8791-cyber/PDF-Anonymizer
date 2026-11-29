@@ -30,6 +30,13 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
   Liste „IMMER schwärzen“, Namen mitten im Text oder neben Anrede, Gruß oder Anschrift. „Geschäftsleitung“,
   „Verwaltungsrat“ und „Geschäftsführende Gesellschafter“ gelten nicht mehr als Organ. Ist dieselbe Person auch
   Kunde, wird sie überall geschwärzt.
+- **Steht ein Kunde selbst im Organblock** (Treffer der Kundenliste oder der Liste „IMMER schwärzen“ in einer Zeile
+  mit Organ-Etikett oder deren Folgezeile), bleiben alle Organnamen dieses Dokuments geschwärzt – mit den übrigen
+  Organen und der Firma ließe sich die Kundin sonst wiederfinden. Steht der Kunde nur im Anschriftfeld oder im
+  Brieftext, gilt Nr. 6 unverändert.
+- **Auf Scans bleiben Organnamen geschwärzt:** In Zeilen, die die Texterkennung gelesen hat (Scan-Seite oder
+  Bildbereich einer Textseite), ist die enge Form nicht nachweisbar – mehrspaltige Fußzeilen werden zeilenweise über
+  die Spalten gelesen, Namen verlesen. Dieselbe Fußzeile als Textebene bleibt lesbar.
 
 #### Namen, Anschriften und Zugangscodes
 
@@ -100,8 +107,12 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
 - **Zweite Erkennung nach Gestalt:** Ein Wert der KI zählt nur, wenn seine Gestalt zur Art passt (Telefonnummer mit
   genug Ziffern, E-Mail mit @, IBAN mit gültiger Prüfziffer, Geburtsdatum als Datum, Kennung mit Ziffern), und bekommt
   den passenden Platzhalter. Reine Alltags-, Kalender- und Etikettwörter schwärzt die KI nicht mehr, Wörter, die auch
-  ein Name sein können, weiter. Sie ersetzt nie die Kategorie einer Schwärzung der Regeln und verschiebt nichts in eine
-  abgewählte Kategorie.
+  ein Name sein können, weiter. Nennt das Modell ein groß geschriebenes Alltags-, Sach-, Kalender- oder Rollenwort als
+  Wert („Am Steuer saß die Morgen.“: „Morgen.“ als Telefonnummer; „Verwalter“), verwirft das Programm es nicht,
+  sondern bietet es als Name an (nicht angehakt, Prüfgrund „KI-Fund nur angeboten“) – es könnte ein Familienname
+  sein; Anreden, Rechtsformen, Währungen, Abkürzungen und Etiketten bleiben verworfen. Schwärzen die Regeln denselben
+  Namen in einer anderen Datei des Laufs, schwärzt die Weitergabe ihn auch dort, wo die KI ihn nur anbietet. Die KI
+  ersetzt nie die Kategorie einer Schwärzung der Regeln und verschiebt nichts in eine abgewählte Kategorie.
 - **Zuverlässiger:** Eine Antwort mit unvollständiger oder doppelter Nummerierung oder falschem Aufbau gilt als
   Ausfall – alle Stellen bleiben gemeldet. „Abbrechen“ wirkt sofort, auch während das Modell rechnet und während die
   Namenserkennung lädt. Nach einem Ausfall fragt das Programm im selben Dokument nicht mehr nach und bei den
@@ -132,16 +143,18 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
 - **Mehr Meldungen und Prüfaufwand bei Gesundheitsdokumenten:** Jede Ausgabe mit geschwärzten Gesundheitsangaben heißt
   „_PRUEFEN“, und angebotene Gesundheitsbegriffe (⚕) bleiben lesbar, bis Sie sie anhaken – bitte vor der Weitergabe
   ansehen. Die Erkennung trifft nicht jede Angabe im Umfeld (Hilfsmittel, Zahnbefunde, Körperteile).
-- **Organnamen in mehrspaltigen Fußzeilen bleiben geschwärzt:** Steht der Name unter dem Etikett (mehrspaltige
-  Fußzeile), fehlt der Doppelpunkt, steht das Organ in einer Kopfspalte oder im selben Textblock wie anderer Inhalt,
-  wird er geschwärzt; in der Fundliste lässt er sich abwählen. In einem solchen Dokument zählt der Name als
+- **Organnamen in mehrspaltigen Fußzeilen und auf Scans bleiben geschwärzt:** Steht der Name unter dem Etikett
+  (mehrspaltige Fußzeile), fehlt der Doppelpunkt, steht das Organ in einer Kopfspalte oder im selben Textblock wie
+  anderer Inhalt, steht die Fußzeile auf einem Scan oder steht ein Kunde selbst im Organblock, wird er geschwärzt; in
+  der Fundliste lässt er sich abwählen. In einem solchen Dokument zählt der Name als
   Personenbezug; Gesundheitsbegriffe etwa einer Tarifübersicht können dann geschwärzt statt angeboten werden.
 - **Mehr Meldungen der Selbstkontrolle** durch die neuen Regeln (Wort hinter Anrede und Amt, Namen mit dem Anfang
   eines Platzhalters, Hausnamen mit Schadenwort, Wort hinter einer Rolle im Vorgang, Tätigkeit hinter „arbeitet als“
   mit einer Sache, Gerät als Täter) – auch auf Wörtern, die nicht geheim sind („Der Heizlüfter verursachte den
   Kurzschluss.“ wird gemeldet).
 - **Mit KI:** Eine Stelle, die das Modell als unbedenklich einstuft, wird nicht mehr gemeldet, aber weiter angezeigt;
-  ob sie geheim ist, zeigt erst der Blick in die Vorschau.
+  ob sie geheim ist, zeigt erst der Blick in die Vorschau. Nennt das Modell Alltagswörter als Werte, stehen sie als
+  angebotene Funde in der Liste und die Ausgabe heißt „_PRUEFEN“ – mehr Prüfaufwand, keine Schwärzung.
 - **Scans:** Manche Werte findet die Erkennung auf Scans nicht (etwa eine Postleitzahl in einem eigenen Formularfeld
   oder eine Nummer in einer Tabelle ohne Spaltenkopf), und die Selbstkontrolle meldet sie nicht immer. Liest ihre
   zweite Texterkennung auf einer geänderten Scan-Seite ein Wort nicht mehr, das die erste außerhalb der Schwärzungen
@@ -152,7 +165,8 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
 - Version 0.9.1 (Programm, EXE-Versionsinfo, CHANGELOG).
 - Neue Tests: tests/test_gegenpruefung_organe.py, tests/test_gegenpruefung_gesundheit.py,
   tests/test_gegenpruefung_ki.py, tests/test_integration_n10.py, tests/test_nachtrag_n10_laufzeit.py,
-  tests/test_nachtrag_gesundheit.py, tests/test_n10_tore_r1.py (Torprüfung, Runde 1).
+  tests/test_nachtrag_gesundheit.py, tests/test_n10_tore_r1.py und tests/test_n10_tore_r2.py (Torprüfung, Runden 1
+  und 2).
 - `ki.lauf_beginnen()` hebt die Sperre nach einer Zeitüberschreitung auf; die Oberfläche ruft es zu Beginn jedes
   Laufs. `restrisiko_pruefen(…, analyse_woerter=…)` nimmt die Wörter der ersten Texterkennung geänderter
   Scan-Seiten für das Sicherheitsnetz; `schwaerze_pdf(…, ki_angeboten=…)` setzt den Prüfgrund „KI_ANGEBOTEN“.

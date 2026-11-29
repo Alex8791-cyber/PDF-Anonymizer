@@ -2269,8 +2269,8 @@ _GRUND_TEXTE = {"KAUM_LESBAR": "Scan kaum lesbar", "OCR_UNPLAUSIBEL": "Texterken
                 "GESUNDHEIT_GESCHWAERZT": "Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im "
                                           "Dokument prüfen",
                 "SEITE_NICHT_SCHWAERZBAR": "Seite ließ sich nicht schwärzen",
-                "KI_ANGEBOTEN": "KI-Fund nur angeboten, nicht geschwärzt (ganzer Satz, ganze Seite oder Hauptwort "
-                                "statt Name) – lesbar"}
+                "KI_ANGEBOTEN": "KI-Fund nur angeboten, nicht geschwärzt (ganzer Satz, ganze Seite, Hauptwort "
+                                "oder Alltagswort statt Name) – lesbar"}
 
 
 class _Grund(NamedTuple):

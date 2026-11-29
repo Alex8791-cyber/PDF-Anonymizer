@@ -112,7 +112,9 @@ def test_a_organ_ist_auch_kunde_laut_kundenliste(tmp_path):
     pfad = tmp_path / "kunden.csv"
     pfad.write_text("Vorname;Nachname;Kundennummer\nHenrike;Stadlmayr;KD-901\n", encoding="utf-8")
     funde = _funde(TARIF + FUSS + VORSTAND, kundenliste=Kundenliste.importieren(str(pfad)))
-    assert _zustand(funde, "Stadlmayr") == "geschwaerzt" and _zustand(funde, "Waldhäusl") == "angeboten"
+    # Nachbesserung 10, Runde 2 (V-NR6-01): die Kundin steht selbst in der Organ-Aufzählung – im ganzen Dokument keine
+    # Freigabe nach Nr. 6, auch „Waldhäusl“ bleibt geschwärzt (vorher hier „angeboten“ erwartet)
+    assert _zustand(funde, "Stadlmayr") == "geschwaerzt" and _zustand(funde, "Waldhäusl") == "geschwaerzt"
     assert _zustand(funde, "Physiotherapie") == "geschwaerzt"
 
 

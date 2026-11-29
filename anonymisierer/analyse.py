@@ -206,8 +206,9 @@ MELDUNG_RELIGION = ("Das Dokument enthält Angaben zur Religion bzw. Konfession 
                     "sind nach Art. 9 DSGVO besonders geschützt. Sie stehen in der Fundliste, sind aber nicht angehakt "
                     "und bleiben deshalb lesbar. Zum Schwärzen bitte anhaken – oder die Schutzstufe „Maximal“ wählen.")
 HINWEIS_ANGEBOTEN = "angeboten, nicht angehakt"
-HINWEIS_KI_ANGEBOT = ("KI-Fund nur angeboten: die Gestalt passt nicht zur genannten Art (ganzer Satz, ganze Seite "
-                      "oder Hauptwort statt Name) – bitte ansehen und bei Bedarf anhaken")
+HINWEIS_KI_ANGEBOT = ("KI-Fund nur angeboten: die Gestalt passt nicht zur genannten Art (ganzer Satz, ganze Seite, "
+                      "Hauptwort statt Name oder Alltagswort, das auch ein Name sein kann) – bitte ansehen und bei "
+                      "Bedarf anhaken")
 HINWEIS_BESTANDTEIL = "nur als Namensbestandteil erkannt"
 HINWEIS_WEITERGABE = "aus einem anderen Dokument dieses Laufs übernommen"
 _GESUNDHEIT_ANZEIGE = {"diagnose": "Diagnosen", "medikament": "Medikamente"}
@@ -355,6 +356,14 @@ def _geerbte_hinweise(fund: dict) -> list:
 def _alle_abgewaehlt(fund: dict) -> bool:
     stellen = fund.get("stellen") or []
     return bool(stellen) and not any(st.get("an", True) for st in stellen)
+
+
+def _nur_ki_angebot(fund: dict) -> bool:
+    """Ein Fund, den nur die KI-Zweitprüfung angeboten hat (Quelle ki.zweitpruefung.angebot, sonst höchstens die
+    Weitergabe im Dokument) und der ganz abgewählt ist – keine Entscheidung der Nutzerin (V-T8-03/V-T8-04)."""
+    quellen = set(fund.get("quellen") or ())
+    return (_QUELLE_KI_ANGEBOT in quellen and quellen - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}
+            and _alle_abgewaehlt(fund))
 
 
 # ein Kartennummer-Etikett direkt vor einer kurzen Nummer ("Karten-Nr.: 1234", "Kartennummer 1234"): die (gekürzte)
@@ -1192,6 +1201,34 @@ _ORGAN_VERLESEN_MIN = 5          # Familiennamen ab dieser Länge: auf OCR-Seite
 _ORGAN_TITEL = frozenset(t.rstrip(".") for t in TITEL) | {"vors", "vorsitzender", "vorsitzende", "stellv"}
 
 
+def _organ_zeilen(text: str) -> list:
+    """[(start, ende)] jeder Zeile mit einem Organ-Etikett („Vorstand:“, „Aufsichtsrat:“ …) samt ihrer Folgezeile (eine
+    Aufzählung, die umbricht) – auch dort, wo die enge Form nicht gilt (Torverletzung V-NR6-01)."""
+    text = text or ""
+    anfaenge = [0] + [m.end() for m in re.finditer("\n", text)]        # Zeilenanfänge (einmal, linear)
+    enden = [a - 1 for a in anfaenge[1:]] + [len(text)]
+    nummern = sorted({bisect_right(anfaenge, m.start()) - 1 for m in personenkontext.ORGAN_ETIKETT_RE.finditer(text)})
+    return [(anfaenge[i], enden[min(i + 1, len(enden) - 1)]) for i in nummern]
+
+
+def _organ_ocr_zeilen(seite) -> list | None:
+    """[(start, ende)] der Zeilen der Seite (Offsets in seite.text), die die Texterkennung gelesen hat – Scan-Seite
+    oder Bildbereich einer Textseite; None: die ganze Seite stammt aus der Texterkennung.
+
+    Nachbesserung 10, Runde 2 (Torverletzung V-T6-01): Auf solchen Zeilen gibt Nr. 6 keinen Organnamen frei. Die
+    enge Form ist dort nicht nachweisbar: die Texterkennung liest mehrspaltige Fußzeilen zeilenweise über die Spalten
+    (die Pflichtangabe steht dann nicht mehr neben dem Etikett) und verliest Namen („Ayse Gakır“, „Joäo“) – ob
+    dieselbe Person anderswo im Dokument steht, lässt sich so nicht sicher prüfen. Die Namen bleiben geschwärzt wie
+    vor der Entscheidung Nr. 6 (Rücknahme einer Freigabe, nur Verschärfung)."""
+    if getattr(seite, "quelle", "text") == "ocr":
+        return None
+    ids = {zid for b in getattr(seite, "bloecke", None) or () if getattr(b, "quelle", "text") != "text"
+           for zid in getattr(b, "zeilen", ()) or ()}
+    if not ids:
+        return []
+    return [(z.start, z.ende) for z in getattr(seite, "zeilen", None) or () if z.id in ids]
+
+
 def _organ_namensteile(text: str) -> tuple:
     """({Familienname und seine Doppelnamen-Teile}, {Vornamen}) eines Namens – ohne Titel, Initialen, Namenszusätze
     und Klammerzusatz („Dr. Hans-Jürgen Meier-Lindner (Vors.)“ -> {Meier-Lindner, Meier, Lindner}, {Hans-Jürgen})."""
@@ -1256,20 +1293,31 @@ def _organe_lesbar(dok, funde: list) -> None:
     Pflichtangaben eines Unternehmens bleiben lesbar – als abgewählt angebotene Funde (HINWEIS_ORGAN, Quelle
     struktur.organ; die Nutzerin kann sie anhaken), ohne Meldung. Nur wenn ALLES gilt: jede Stelle der Person steht in
     einer Organ-Aufzählung nach personenkontext.organ_spannen (Fuß-/Kopfzone, Pflichtangabe daneben, echtes
-    Organ-Etikett), nicht in einem Formularfeld und nicht in einem Nebenkanal; kein Treffer der Kundenliste oder der
-    Immer-Liste; dieselbe Person steht in keiner Schreibweise anderswo im Dokument (_organ_person_anderswo). Sonst
+    Organ-Etikett), nicht in einem Formularfeld, nicht in einem Nebenkanal und nicht in einer Zeile der
+    Texterkennung (_organ_ocr_zeilen); kein Treffer der Kundenliste oder der Immer-Liste; dieselbe Person steht in
+    keiner Schreibweise anderswo im Dokument (_organ_person_anderswo). Steht ein Treffer der Kunden- oder Immer-Liste
+    selbst in einer Organzeile des Dokuments (_organ_zeilen), gibt die Regel im ganzen Dokument nichts frei. Sonst
     bleibt der Name angehakt geschwärzt."""
     if getattr(dok, "nebenkanal", False):
         return
     textmodell = bool(getattr(dok, "aus_text", False))
-    spannen: dict = {}
+    organ_zeilen: dict = {}                     # Zeilen mit Organ-Etikett und ihre Folgezeile, je Seite (V-NR6-01)
+    spannen: dict = {}                          # freigebbare Organ-Aufzählungen
     for nr, s in enumerate(dok.seiten):
         if not personenkontext.ORGAN_ETIKETT_RE.search(s.text or ""):
             continue
+        organ_zeilen[nr] = _organ_zeilen(s.text)
+        roh = personenkontext.organ_spannen(s.text, seite=s, textmodell=textmodell)
+        if not roh:
+            continue
+        ocr_zeilen = _organ_ocr_zeilen(s)
+        if ocr_zeilen is None:
+            continue                                    # Scan-Seite: enge Form nicht nachweisbar (V-T6-01)
         felder = [(f.start, f.ende) for f in getattr(dok, "felder", None) or ()
                   if getattr(f, "seite", None) == nr and getattr(f, "start", -1) >= 0]
-        sp = [(a, b) for a, b in personenkontext.organ_spannen(s.text, seite=s, textmodell=textmodell)
-              if not any(fa < b and a < fb for fa, fb in felder)]          # Wert eines Formularfelds: nie
+        sp = [(a, b) for a, b in roh
+              if not any(fa < b and a < fb for fa, fb in felder)               # Wert eines Formularfelds: nie
+              and not any(za < b and a < ze for za, ze in ocr_zeilen)]          # Bildbereich der Texterkennung: nie
         if sp:
             spannen[nr] = sp
     if not spannen:
@@ -1285,6 +1333,12 @@ def _organe_lesbar(dok, funde: list) -> None:
             personen.setdefault(f.get("ersatz") or f.get("text"), []).append(f)
     nie = [(st["seite"], st["start"], st["ende"]) for f in funde
            if _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()) for st in f.get("stellen") or ()]
+    # Nachbesserung 10, Runde 2 (Torverletzung V-NR6-01): Steht ein Kunde (Kundenliste) oder ein Wert der Immer-Liste
+    # selbst in einer Organzeile, betrifft der Organblock einen Kunden – mit den übrigen Organen und der Firma ließe er
+    # sich wiederfinden. Dann gibt Nr. 6 im ganzen Dokument keinen Organnamen frei (Rücknahme der Freigabe, nur
+    # Verschärfung); die Kundin selbst ist ohnehin überall geschwärzt (Nr. 6 Satz 2).
+    if any(a < e and s < b for n, s, e in nie for a, b in organ_zeilen.get(n, ())):
+        return
     for gruppe in personen.values():
         stellen = [st for f in gruppe for st in f["stellen"]]
         if not stellen or not all(im_organ(st) for st in stellen):
@@ -3015,6 +3069,18 @@ def weitergabe_anwenden(ergebnisse: list) -> int:
                 schl = (kategorie, fund_schluessel(fund["text"], modus))
                 ziel_fund = vorhandene.get(schl)
                 angebot = kategorie in nur_hinweis
+                if (ziel_fund is not None and not angebot and _nur_ki_angebot(ziel_fund)
+                        and not _nur_ki_angebot(fund) and any(st.get("an", True) for st in fund.get("stellen", []))):
+                    # Nachbesserung 10, Runde 2 (V-T8-04): ein bloßes KI-Angebot im Ziel (abgewählt, Entscheidung des
+                    # Programms, nicht der Nutzerin) sperrt die Weitergabe eines geschwärzten Werts nicht – sonst
+                    # bliebe der Name dort lesbar, den die Weitergabe ohne die KI-Zweitprüfung geschwärzt hätte
+                    for st in ziel_fund.get("stellen", []):
+                        st["an"] = True
+                    ziel_fund["quellen"] = sorted(set(ziel_fund.get("quellen") or ()) | {"weitergabe"})
+                    ziel_fund["hinweis"] = _hinweise_verbinden(
+                        *[t for t in str(ziel_fund.get("hinweis") or "").split("; ") if t != HINWEIS_KI_ANGEBOT],
+                        HINWEIS_WEITERGABE)
+                    neu_gesamt += len(ziel_fund.get("stellen", []))
                 an = not angebot and not (ziel_fund is not None and _alle_abgewaehlt(ziel_fund))
                 ziel_belegt = (belegt_angebot if kategorie in getrennt
                                else belegt_namen if kategorie == "namen" else belegt)
