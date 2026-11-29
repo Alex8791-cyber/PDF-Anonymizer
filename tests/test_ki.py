@@ -447,13 +447,21 @@ def _v(seite, start, text, grund="möglicher Name"):
     return Verdacht(seite, start, start + max(len(text), 1) if start >= 0 else -1, text, grund, [])
 
 
+# Gegenprüfung KI-01 (Nachbesserung 10): entfallen darf nur ein Grund der geschlossenen Liste ki.KI_MEHRDEUTIG – die
+# Probe nutzt deshalb einen solchen Grund statt des Platzhalters „möglicher Name“ (der bleibt jetzt immer gemeldet) und
+# Wörter ohne Anrede davor („Herr Wald“ bleibt jetzt immer gemeldet)
+_GRUND_ALLTAG = "möglicher Name hinter einem Personenwort (zugleich gewöhnliches Wort)"
+
+
 def test_verdacht_entfaellt_nur_mit_urteil_nein(lmstudio):
     lmstudio.urteile = [{"nr": 1, "urteil": "nein"}, {"nr": 2, "urteil": "unsicher"}, {"nr": 3, "urteil": "ja"}]
-    verdacht = [_v(0, 10, "Regen"), _v(0, 40, "Wald"), _v(0, 60, "Kranich"), _v(1, -1, "", "Seite kaum lesbar")]
-    texte = {0: "Bei starkem Regen lief Wasser ein. Herr Wald meldet den Schaden. Kranich", 1: ""}
+    verdacht = [_v(0, 10, "Regen", _GRUND_ALLTAG), _v(0, 40, "Wald", _GRUND_ALLTAG),
+                _v(0, 75, "Specht", _GRUND_ALLTAG), _v(1, -1, "", "Seite kaum lesbar")]
+    texte = {0: "Bei starkem Regen lief Wasser ein. Nachbar Wald meldet den Schaden. Laut Zeuge Specht war es laut.",
+             1: ""}
     bleibt, weg = ki.verdacht_filtern(verdacht, texte)
     assert [v.text for v in weg] == ["Regen"]
-    assert [v.text for v in bleibt] == ["Wald", "Kranich", ""]       # ganze Seite bleibt immer
+    assert [v.text for v in bleibt] == ["Wald", "Specht", ""]        # ganze Seite bleibt immer
     auftrag = lmstudio.anfragen[0]["messages"][-1]["content"]
     assert "Bei starkem Regen lief Wasser ein" in auftrag            # mit Zusammenhang gefragt
 
@@ -489,7 +497,12 @@ def test_schwaerzung_meldet_entfallene_verdachtsstellen(lmstudio):
 
     lmstudio.urteile = [{"nr": 1, "urteil": "nein"}]
     lauf = Lauf()
-    bleibt = schwaerzung._ki_verdacht_filtern(lauf, [_v(0, 10, "Regen"), _v(2, -1, "", "Seite ungelesen")])
+    # Gegenprüfung KI-03 (Nachbesserung 10): ohne Seitentext gibt es keinen Zusammenhang an der Stelle – dann bleibt
+    # die Stelle gemeldet; die Probe gibt deshalb das Seitenmodell des Originals mit
+    from types import SimpleNamespace
+    lauf.modell = SimpleNamespace(seiten=[SimpleNamespace(text="Bei starkem Regen lief Wasser in den Keller.")])
+    bleibt = schwaerzung._ki_verdacht_filtern(lauf, [_v(0, 10, "Regen", _GRUND_ALLTAG),
+                                                     _v(2, -1, "", "Seite ungelesen")])
     assert [v.text for v in bleibt] == [""]
     assert lauf.meldungen[0]["code"] == "KI_ZWEITPRUEFUNG" and "„Regen“" in lauf.meldungen[0]["text"]
 

@@ -163,6 +163,9 @@ def _rang(kategorie: str) -> int:
     return _PRIORITAET.get(kategorie, len(_PRIORITAET))
 
 
+_QUELLE_KI = "ki.zweitpruefung"        # Quelle der KI-Zweitprüfung (detektoren/ki_zweitpruefung.QUELLE)
+
+
 def _wissen_modul():
     try:
         from . import wissen  # Agent "regeln" (Listen der Wissensbasis)
@@ -1591,7 +1594,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
         m = max(m, e1)
         max_ende.append(m)
     if getrennt:
-        for st in _zusammenfuehren([k for k in kandidaten if k.kategorie in getrennt]):
+        for st in _zusammenfuehren([k for k in kandidaten if k.kategorie in getrennt], angehakt=aktive):
             i = bisect_right(anfaenge, st[0])
             if i and belegte[i - 1][1] >= st[1]:
                 continue                  # ganz in einer angehakten Stelle: wird ohnehin geschwärzt
@@ -1750,18 +1753,23 @@ def _eingebettete_namen(stellen: list, namen: list, zuordnung: dict) -> list:
     return _zusammenfuehren(eingebettet) if eingebettet else []
 
 
-def _zusammenfuehren(kandidaten: list) -> list:
+def _zusammenfuehren(kandidaten: list, angehakt=None) -> list:
     """Überlappende Kandidaten zu Stellen zusammenführen: die umfassende Stelle gewinnt, bei gleicher Spanne die
     Kategorie-Priorität. Liefert (start, ende, schluessel, kategorie, quellen, sicherheit, arten, eigene_quellen);
     eigene_quellen sind die Quellen der Kandidaten des Siegers (für Hinweise wie „Prüfziffer ungültig“ – ein
-    unterlegenes Telefon-Bruchstück soll der IBAN keinen Hinweis vererben)."""
+    unterlegenes Telefon-Bruchstück soll der IBAN keinen Hinweis vererben).
+    Vor allem anderen (Befund KI-17, „nur verschärfen“): eine angehakte Kategorie (angehakt: Menge der angehakten
+    Kategorien; None = alle) vor einer nur angebotenen – sonst verdrängte eine abgewählte Diagnose das angehakte
+    Medikament derselben Stelle –, dann ein Fund der Regeln vor einem Fund der KI-Zweitprüfung: die KI ersetzt nie die
+    Kategorie einer Schwärzung der Regeln, sie verlängert sie höchstens."""
     stellen = []
     gruppe, ende = [], -1
 
     def abschliessen(gruppe):
         u_s = min(k.start for k in gruppe)
         u_e = max(k.ende for k in gruppe)
-        sieger = max(gruppe, key=lambda k: (k.start == u_s and k.ende == u_e, -_rang(k.kategorie),
+        sieger = max(gruppe, key=lambda k: (angehakt is None or k.kategorie in angehakt, k.quelle != _QUELLE_KI,
+                                           k.start == u_s and k.ende == u_e, -_rang(k.kategorie),
                                            k.ende - k.start, k.art == 0, k.sicherheit))
         eigene = [k for k in gruppe if k.schluessel == sieger.schluessel]
         stellen.append((u_s, u_e, sieger.schluessel, sieger.kategorie, {k.quelle for k in gruppe},
@@ -2677,6 +2685,7 @@ def analysiere_pdf(pdf_pfad: Path, aktive: set[str], whitelist: list[str], immer
                 "immer": list(immer_schwaerzen or []), "aktive": sorted(aktive),
                 "nebenkanaele": dict(NEBENKANAELE_LEER)}
     warnungen, hinweise, meldungen = ergebnis["warnungen"], ergebnis["hinweise"], ergebnis["meldungen"]
+    _ki.abbruch_merken(abbruch)            # auch eine Anfrage des KI-Detektors (Nebenkanäle) bricht sofort ab (KI-06)
 
     def abgebrochen():
         ergebnis["fehler"] = "Abgebrochen"

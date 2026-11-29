@@ -18,18 +18,22 @@ for %%v in (312 313 314 315 311 310) do (
 )
 if defined PY goto start
 
+REM Rueckgabewert von ki_test.py (0 = einsatzbereit, 1 = nicht erreichbar, 2 = Modell unbrauchbar) bleibt
+REM erhalten - auch fuer Aufrufe aus anderen Skripten (Befund KI-14).
 where py >nul 2>&1
-if not errorlevel 1 (
-    py -3 "%~dp0werkzeuge\ki_test.py"
-    pause
-    exit /b 0
-)
+if errorlevel 1 goto ohne_python
+py -3 "%~dp0werkzeuge\ki_test.py"
+set "RC=%errorlevel%"
+pause
+exit /b %RC%
 
+:ohne_python
 echo Python wurde nicht gefunden. Bitte zuerst "Installieren.bat" ausfuehren.
 pause
 exit /b 1
 
 :start
 "%PY%" "%~dp0werkzeuge\ki_test.py"
+set "RC=%errorlevel%"
 pause
-exit /b 0
+exit /b %RC%

@@ -2425,6 +2425,11 @@ def _status_gruende(lauf: _Lauf, reste: list, verdacht: list, unauffindbar: list
         dazu(_Grund("RESTE", None, f"{len(reste)} Fundtext(e) noch auffindbar"))
     if verdacht:
         dazu(_Grund("VERDACHT", None, f"{len(verdacht)} Verdachtsstelle(n)"))
+    if getattr(lauf, "ki_entfallen", None):
+        # Nr. 7: von der KI entlastete Verdachtsstellen sind kein Verdacht mehr, die Ausgabe bleibt aber zu prüfen –
+        # mit eigenem, ehrlichem Grund (Befund KI-05: sonst stand dort nur „Freigabe ausstehend“)
+        dazu(_Grund("KI_UNBEDENKLICH", None, f"{len(lauf.ki_entfallen)} Stelle(n) von der KI als unbedenklich "
+                                             f"eingestuft – bitte ansehen"))
     if unauffindbar:
         eindeutig = list(dict.fromkeys(" ".join(str(t).split()) for t in unauffindbar if str(t).strip()))
         beispiele = ", ".join(f"»{t}«" for t in eindeutig[:3]) + (f" (+{len(eindeutig) - 3} weitere)"
@@ -2508,14 +2513,19 @@ def _nebenkanal_bezug(pfad, nebenkanaele=None, modell=None, profil: str = "hoch"
 
 
 def _ki_verdacht_filtern(lauf, verdacht: list) -> list:
-    """KI-Zweitprüfung der Verdachtsstellen (Entscheidung vom 27.11.: weniger, aber präzisere Meldungen): Stellen, die
-    das lokale Sprachmodell im Zusammenhang sicher als „kein Personenbezug“ einstuft, werden nicht mehr gemeldet;
-    ganze Seiten und Stellen ohne Text bleiben immer. Was entfällt, nennt das Protokoll – nichts verschwindet still.
-    Jeder Fehler der KI lässt alle Stellen stehen. Zusammenhang: Seitentext des Originals (auch OCR-Text)."""
+    """KI-Zweitprüfung der Verdachtsstellen (Entscheidung vom 27.11.: weniger, aber präzisere Meldungen): Stellen
+    echter Mehrdeutigkeit (ki.KI_MEHRDEUTIG), die das lokale Sprachmodell im Zusammenhang an genau dieser Stelle sicher
+    als „kein Personenbezug“ einstuft, werden nicht mehr als Verdacht gemeldet – sie stehen in lauf.ki_entfallen
+    (Ergebnis "ki_entfallen": die Oberfläche zeigt sie als „KI: unbedenklich“) und alle im Protokoll; nichts
+    verschwindet still. Jeder Fehler der KI und jede Anweisung an eine KI im Dokument lassen alle Stellen stehen (mit
+    Hinweis). Zusammenhang: Seitentext des Originals (auch OCR-Text, auch unsichtbarer Text)."""
     modell = lauf.modell or lauf.analyse_modell
-    seitentexte = {nr: getattr(s, "text", "") for nr, s in enumerate(getattr(modell, "seiten", None) or [])}
+    seiten = list(getattr(modell, "seiten", None) or [])
+    seitentexte = {nr: getattr(s, "text", "") for nr, s in enumerate(seiten)}
+    schluessel = _ki.dokument_schluessel(lauf.analyse_modell or lauf.modell)
     try:
-        bleibt, entfallen = _ki.verdacht_filtern(verdacht, seitentexte, abbruch=lauf.abbruch)
+        pruefung = _ki.verdacht_pruefen(verdacht, seitentexte, abbruch=lauf.abbruch, seiten=seiten,
+                                        dokument=schluessel)
     except _ki.KiAbbruch:
         lauf.abbruch_pruefen()
         return verdacht
@@ -2523,12 +2533,18 @@ def _ki_verdacht_filtern(lauf, verdacht: list) -> list:
         lauf.melden("hinweis", "KI_ZWEITPRUEFUNG", f"KI-Zweitprüfung der Verdachtsstellen ausgefallen ({e}) – alle "
                                                    f"Stellen bleiben gemeldet.")
         return verdacht
+    for hinweis in pruefung.hinweise:
+        lauf.melden("hinweis", "KI_ZWEITPRUEFUNG", hinweis)
+    entfallen = list(pruefung.entfallen)
+    lauf.ki_entfallen = entfallen
     if entfallen:
-        beispiele = ", ".join(f"„{' '.join(str(_verdacht_feld(v, 'text') or '').split())[:40]}“" for v in entfallen[:8])
+        stellen = ", ".join(f"„{' '.join(str(_verdacht_feld(v, 'text') or '').split())[:40]}“ (S. "
+                            f"{int(_verdacht_feld(v, 'seite', 0) or 0) + 1})" for v in entfallen)
         lauf.melden("hinweis", "KI_ZWEITPRUEFUNG",
                     f"KI-Zweitprüfung: {len(entfallen)} Verdachtsstelle(n) der Selbstkontrolle im Zusammenhang als "
-                    f"unbedenklich eingestuft und nicht mehr gemeldet: {beispiele}{' …' if len(entfallen) > 8 else ''}")
-    return bleibt
+                    f"unbedenklich eingestuft und nicht mehr gemeldet – in der Vorschau grau „KI: unbedenklich“, bitte "
+                    f"ansehen: {stellen}")
+    return pruefung.bleibt
 
 
 def _gesundheit_geschwaerzt(funde) -> bool:
@@ -2754,6 +2770,7 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
         ocr = eigener_dienst = OcrDienst()
     lauf = _Lauf(pdf_pfad, funde, melde, fortschritt, abbruch, ocr, ocr_cache, ziel, zwischen_ordner)
     lauf.bildauftrag = bildauftrag
+    _ki.abbruch_merken(abbruch)                   # auch eine Anfrage des KI-Detektors (Nebenkanäle) bricht ab (KI-06)
     lauf.analyse_modell = modell
     lauf.nebenkanal_bezug = nebenkanal_bezug
     lauf.art9_abgewaehlt = sorted(set(art9_abgewaehlt or ()))
@@ -3065,6 +3082,7 @@ def _schwaerzen(lauf: _Lauf, ergebnis: dict, bereiche: dict, stellen_manuell: di
         ergebnis["dauer_restrisiko_s"] = round(_zeit.perf_counter() - beginn, 3)
     if verdacht and _ki.aktiv():
         verdacht = _ki_verdacht_filtern(lauf, verdacht)
+    ergebnis["ki_entfallen"] = list(getattr(lauf, "ki_entfallen", None) or [])
     ergebnis["verdacht"] = verdacht
     if verdacht:
         lauf.melden("warnung", "VERDACHT",
