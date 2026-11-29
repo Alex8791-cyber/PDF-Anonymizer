@@ -896,6 +896,28 @@ Werkzeuge in `werkzeuge/`:
   `programmsymbol.py` – erzeugt `icon.ico`; `verknuepfung.py` – legt die Desktop-Verknüpfung an
   (wird von `Installieren.bat` aufgerufen).
 
+Messstand der Version 0.9.1 (Torprüfung des Stands 579f8e2 unter Linux, Vorgabe-Stufe „Hoch“, ohne KI
+außer in den KI-Proben; alle Proben synthetisch – Regressionsproben, an denen die Regeln verbessert wurden, keine
+Blindprüfung; Bezug 0.9.0 = dad88a5 und Nachbesserung 9 = 4925503; Einzelheiten im CHANGELOG unter 0.9.1,
+„Gemessen“):
+
+- Testsuite: 8 889 Tests bestanden, 3 übersprungen (zwei nur unter Windows, ein bewusst ausgelassener Fall).
+- Differenzprobe (28 953 Texte, 17 445 geheime Werte): weg / gemeldet / lesbar 11 972 / 4 669 / 804
+  (dad88a5 11 969 / 4 656 / 820, 4925503 11 967 / 4 656 / 822), kein Wert schlechter als dort.
+- Ende zu Ende (33 Falldateien, Textebene und Scans, 2 796 geheime Werte; gemessen auf 728af92): weg 2 022,
+  sichtbar mit Meldung 729, STILL 45 (dad88a5 und 4925503 je 2 022 / 725 / 49), kein Wert schlechter.
+- Domänen-Probe (41 Falldateien, 2 261 Werte): weg 2 223, sichtbar 36, STILL 2 – wie dad88a5 und 4925503.
+- Bewusst weniger geschützt (jeder Wert einzeln in den Listen der Torprüfung): in den Proben der Gegenprüfung
+  86 Gesundheitsbegriffe und Codes ohne Personenbezug, die „Hoch“ nach Nr. 2 nur anbietet (gegenüber dad88a5),
+  und 20 Organnamen in der engen Form von Nr. 6 (gegenüber 4925503); mit eingeschalteter KI 9 Werte, die das
+  Modell als Fund nennt und das Programm nur anbietet (gegenüber dad88a5).
+- Mehr entfernt (Über-Schwärzung): in denselben Proben 127 nicht geheime Wörter mehr als dad88a5, meist Namen
+  aus Kopf- und Fußzeilen, die die enge Form von Nr. 6 nicht freigibt; im CI-Korpus 21 von 237 (dad88a5 0).
+- Laufzeit (CPU-Zeit je Scan-Seite einschließlich Texterkennung, gepaart gemessen): +0,7 % bis +0,8 % gegenüber
+  dad88a5; gegenüber 818990e +13,3 % ohne Kammfeld, +69,1 % mit Kammfeldern, +27,6 % bei 30 Seiten.
+- KI-Proben (nachgebautes LM Studio, kein echtes Sprachmodell; 16 Prüfungen bestanden): Hält das Modell jede
+  Stelle für unbedenklich, wird kein geheimer Wert still (0.9.0: 439); „Abbrechen“ wirkt innerhalb von 1 s.
+
 Versionsnummer: `anonymisierer/__init__.py` (`__version__`), gespiegelt in
 `werkzeuge/version_info.txt` und `CHANGELOG.md`.
 

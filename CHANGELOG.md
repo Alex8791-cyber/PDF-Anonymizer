@@ -160,6 +160,72 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
   zweite Texterkennung auf einer geänderten Scan-Seite ein Wort nicht mehr, das die erste außerhalb der Schwärzungen
   las, prüft sie dieses Wort jetzt mit (Sicherheitsnetz). Scans bitte besonders sorgfältig in der Vorschau ansehen.
 
+#### Gemessen (Torprüfung des Stands 579f8e2)
+
+Alle Proben sind synthetisch (frei erfundene Werte) und stammen aus den Abnahmen und der Gegenprüfung, an denen die
+Regeln verbessert wurden – Regressionsproben, keine Blindprüfung; über unbekannte Unterlagen sagen die Zahlen nichts.
+Gemessen unter Linux in der Vorgabe-Stufe „Hoch“ (einzelne Proben zusätzlich in anderen Stufen), ohne KI außer in
+den KI-Proben. Bezug sind 0.9.0 (dad88a5) und der Stand der Nachbesserung 9 (4925503); „schlechter“ heißt: Ein
+geheimer Wert ist weniger geschützt als dort (geschwärzt vor gemeldet vor lesbar).
+
+- **Differenzprobe** (Erkennung, Platzhalter und Selbstkontrolle auf 28 953 Texten mit 17 445 geheimen Werten):
+  weg / gemeldet / lesbar 11 972 / 4 669 / 804 (dad88a5 11 969 / 4 656 / 820, 4925503 11 967 / 4 656 / 822); kein
+  Wert schlechter als auf dad88a5 oder 4925503, 17 bzw. 19 besser. Texte der Gegenprüfung (1 578 Texte mit
+  1 730 Werten): 1 093 / 541 / 96 (dad88a5 998 / 484 / 248, 4925503 1 018 / 492 / 220), kein Wert schlechter. Nicht
+  geheime Prüfwörter, die eine angehakte Stelle berührt: 314 (dad88a5 312, 4925503 305).
+- **Ende zu Ende** (33 Falldateien über den Weg der Oberfläche, Textebene und Scans mit 150, 200 und 300 dpi;
+  2 796 geheime Werte): weg 2 022, sichtbar mit eigener Meldung 710, sichtbar nur mit einem Prüfgrund des Dokuments
+  19, STILL 45 (dad88a5 und 4925503 je 2 022 / 706 / 19 / 49); kein Wert schlechter, 4 besser. Gemessen auf 728af92
+  und übernommen: Die letzte Änderung (579f8e2) wirkt ohne KI nur auf Seiten mit Organ-Etikett, und die Falldateien
+  haben keins.
+- **Proben der Gegenprüfung** (97 Proben, Text und Ende zu Ende): Gegenüber dad88a5 werden 86 Werte nicht mehr
+  entfernt (83 bleiben lesbar, 3 werden gemeldet) – Gesundheitsbegriffe in Tarif-, Frage- und Briefkopftexten ohne
+  Personenbezug und Codes in Klammern ohne Gesundheitsbezug, die „Hoch“ nach Nr. 2 nur anbietet (⚕, nicht angehakt;
+  „Maximal“ schwärzt sie). Gegenüber 4925503 sind 20 Organnamen in der engen Form von Nr. 6 lesbar (gewollt), dazu
+  zählt die Probe zweimal einen Namen, der unter „Endmessung“ erklärt ist. Die 86 Werte stehen einzeln in der
+  Tauschliste, die 20 Organnamen in der Nr.-6-Liste der Torprüfung. Über-Schwärzung: 127 nicht geheime Prüfwörter
+  werden entfernt, die dad88a5 stehen ließ – 105 Namen aus Kopf- und Fußzeilen von Unternehmen (meist Organe, auch
+  Prokura und Datenschutzbeauftragte; 78 davon auf Scans), 17 Gesundheitsbegriffe in Dokumenten mit einem solchen
+  Namen und 5 andere Wörter.
+- **Endmessung** (Entwicklungskorpora s1, s7, s3x und s9x, ohne die Organnamen der Fußzeilen, die Nr. 6 betrifft):
+  Kernwerte erkannt 2 097 von 2 108, 1 987 von 2 066, 3 295 von 3 395 und 3 258 von 3 444, stille Kernlecks 0, 2, 4
+  und 1 – je wie auf dad88a5; Fehlalarme 50, 102, 120 und 129 (dad88a5 44, 97, 120 und 129). Gegenüber 4925503 zählt
+  die Bewertung in s7 einen Namen zweimal als lesbar (Kontoinhaber eines Formular-Scans und Inhalt seines Anhangs),
+  obwohl er an beiden Stellen entfernt ist: Vor- und Nachname stehen in den Feldern „Vorname“ und „Nachname“
+  desselben Scans lesbar – auf 4925503, dad88a5 und 579f8e2 gleich (ein vorbestehendes Leck, als eigene Werte
+  gezählt, der Nachname ohne Meldung); erst seit dad88a5 liest die zweite Texterkennung der Bewertung die beiden
+  Felder als ganzen Namen. In s9x wird ein nicht geheimes Datum im Faxkopf entfernt, wie auf dad88a5. CI-Korpus:
+  349 von 351 Kernwerten erkannt, keine stillen Lecks; entfernt werden 21 von 237 nicht geheimen Werten (dad88a5 0) –
+  Organnamen der Fußzeilen, die die enge Form von Nr. 6 nicht freigibt; Fehlalarme 26 (dad88a5 7).
+- **Domänen-Probe** (41 Falldateien, 2 261 Werte; `werkzeuge/domaenenprobe/referenz.json` jetzt auf 579f8e2
+  gemessen): weg 2 223 (98,3 %), sichtbar 36, STILL 2 – kein Eintrag anders als auf dad88a5 und 4925503. Die zwei
+  STILL sind bekannte Messartefakte (README der Probe).
+- **Kammfelder und Über-Probe der Abnahmen** (gemessen auf 728af92, aus demselben Grund übernommen): kein geheimes
+  Kammfeld schlechter, kein nicht geheimes neu entfernt; nicht geheime Prüfwörter der Über-Probe entfernt 82
+  (dad88a5 82, 4925503 78), gemeldet 323 (dad88a5 321, 4925503 317), neu gemeldet „Montagehilfe“ (Text und Scan).
+- **Laufzeit** (CPU-Zeit je Scan-Seite einschließlich Texterkennung, gepaart gemessen, Mittel zweier Runden;
+  Prozente auf eine Stelle aufgerundet): 55 Seiten ohne Kammfeld 2,18 s gegen 2,165 s auf dad88a5 (+0,7 %) und
+  2,215 s gegen 1,955 s auf 818990e (+13,3 %); 42 Kammfeld-Seiten 3,83 s gegen 3,80 s (+0,8 %) und 3,845 s gegen
+  2,275 s (+69,1 %); ein Dokument mit 30 Seiten 2,94 s gegen 2,92 s (+0,7 %) und 2,915 s gegen 2,285 s (+27,6 %).
+  Von 132 Formen sehr langer Texte wächst keine schlechter als auf dad88a5 (zwei Verdachtsfälle waren in der
+  gepaarten Nachmessung Rauschen); jede der 9 eingebauten Regressionen macht die Laufzeittests rot, die Kontrollen
+  bleiben grün.
+- **KI-Proben** (16 Prüfungen mit einem nachgebauten LM Studio, kein echtes Sprachmodell; alle bestanden): Hält das
+  Modell jede Stelle für unbedenklich, entfallen 358 Verdachtsstellen (dad88a5 607), nur aus den erlaubten Arten
+  (Hof- oder Familienname 160, hinter Präposition und Artikel 95, Marke oder Gerät 64, Alltagswort 27, Beruf oder
+  Rolle 12) und keine mit Ziffern oder einer nicht freigegebenen Art (dad88a5 167); kein geheimer Wert wird dadurch
+  still (dad88a5 439), von 1 855 Werten ist keiner schlechter als auf dad88a5, 443 sind besser. Liefert das Modell
+  absichtlich unpassende Funde (613 Werte), wird kein Wert still; 9 Werte, die dad88a5 schwärzte, stehen jetzt
+  als angebotener Fund in der Liste („Morgen“ 4, „Regen“ 1, „Verwalter“ 4; je ein Eintrag in der Tauschliste),
+  12 sind besser. „Abbrechen“ wirkt innerhalb von 1 s (gemessen 0,2 bis 0,9 s; die Antwort des Modells hätte 20 s
+  gedauert); eine Antwort von 100 MB hebt den Spitzenspeicher nicht über die 488 MB einer kleinen; 170 Läufe mit
+  fünf Modellverhalten lassen nichts lesbar, was ohne KI entfernt war; `KI-testen.bat` läuft auch mit der
+  Windows-Kodierung cp1252 ohne Absturz.
+- **Robustheit:** 20 000 zufällige Texte (10 688 073 Zeichen) ohne Ausnahme und ohne Zeitüberschreitung; längste
+  Analyse 2,63 s, längste Selbstkontrolle 2,21 s.
+- **Testsuite:** 8 889 Tests bestanden, 3 übersprungen (zwei laufen nur unter Windows, einer ist ein bewusst
+  ausgelassener Fall).
+
 #### Für Entwickler
 
 - Version 0.9.1 (Programm, EXE-Versionsinfo, CHANGELOG).
