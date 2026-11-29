@@ -5,6 +5,8 @@ V-T7-02  Sicherheitsnetz der Selbstkontrolle: was die Analyse-OCR auf einer geä
          Schwärzungen las, die Kontroll-OCR der Ausgabe aber nicht („14467“ im eigenen PLZ-Feld), wird mitgeprüft.
 V-T8-01  „Abbrechen“ wirkt auch nach einem schnellen KI-Ausfall, während das Sprachmodell lädt und zwischen den Regeln.
 V-T8-02  Nach einer Zeitüberschreitung der KI fragt derselbe Lauf nicht mehr an (keine weitere volle Wartezeit).
+V-T8-03  Unpassende KI-Funde (ganzer Satz oder ganze Seite als Gesundheitsangabe/Kennung samt ihren Teilen, ein
+         Hauptwort hinter „ein“/„im“ als Name) werden nur angeboten, nicht geschwärzt; „Maximal“ schwärzt.
 V-T5-01  Lange Zeilen: Briefkopf- und Antwortprüfung der Gesundheitsangaben je Zeile einmal (linear statt quadratisch).
 V-T1-01  Satz G: A Rolle im Vorgang (Fahrer, Versicherungsnehmer …) vor einem Wort, das ein Name sein kann;
          B Tätigkeit einer Person hinter „arbeitet als“ mit einer Sache als Satzgegenstand; C Geräte-Kompositum als
@@ -328,6 +330,164 @@ def test_v_t8_02_andere_ausfaelle_sperren_den_lauf_nicht(monkeypatch):
     with pytest.raises(ki.KiFehler):
         d._chat_json("x", {}, dokument="F:1")
     assert d.zeitueberschreitung() is None
+
+
+# ----------------------------------------------------------------------
+# V-T8-03: unpassende KI-Funde nur anbieten (schwärzen -> melden)
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("art, kategorie, text, soll", [
+    ("gesundheit", "diagnose", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.", True),
+    ("gesundheit", "medikament", "Der Gutachter Quastelmeier hat den Schaden am Freitag besichtigt, Rückfragen bitte.",
+     True),
+    ("gesundheit", "diagnose", "Diabetes mellitus Typ 2", False),
+    ("gesundheit", "medikament", "Ibuprofen 600", False),
+    ("kennung", "vertrag", "Schadenmeldung Wohngebäude, Vorgang WG-2027-30418, Versicherungsnehmerin Gschwendtner",
+     True),
+    ("kennung", "vertrag", "WG-2027-30418", False),
+    ("name", "namen", "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.", False),
+])
+def test_v_t8_03_nur_anbieten(art, kategorie, text, soll):
+    from anonymisierer.detektoren import ki_zweitpruefung as kz
+    assert kz.nur_anbieten(art, kategorie, text, text) is soll
+    assert kz.nur_anbieten(art, kategorie, text, text + " und mehr") is False      # nur der ganze Modellwert
+
+
+@pytest.mark.parametrize("satz, wort, soll", [
+    ("Am Dienstag zog ein Hagelschauer über den Ort.", "Hagelschauer", True),
+    ("Rückfragen bitte an Huberbauer im Innendienst.", "Innendienst", True),
+    ("Die Akte liegt am Empfang.", "Empfang", True),
+    ("Rückfragen bitte an Huberbauer im Innendienst.", "Huberbauer", False),       # kein Artikel davor
+    ("Der Gutachter Quastelmeier hat besichtigt.", "Quastelmeier", False),
+    ("Wir trafen einen Gschwendtner auf dem Hof.", "Gschwendtner", False),         # Familienname der Wissensbasis
+    ("Es war ein Pfnürl dabei.", "Pfnürl", False),                                 # mundartlich „-l“
+    ("Wir trafen einen Huberbauer am Tor.", "Huberbauer", False),                  # Gestalt eines Familiennamens
+    ("Beim Grebl ist der Keller voll.", "Grebl", False),                           # beim/vom/zum zählen nicht
+])
+def test_v_t8_03_hauptwort_an_der_stelle(satz, wort, soll):
+    from anonymisierer.detektoren import ki_zweitpruefung as kz
+    assert kz.hauptwort_an_der_stelle(satz, satz.index(wort), wort) is soll
+
+
+class _FundServer(ThreadingHTTPServer):
+    """LM Studio mit festen Funden des Modells (Urteile: alle „ja“ – die Verdachtsstellen bleiben gemeldet)."""
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), _FundHandler)
+        self.funde = []
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class _FundHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _senden(self, daten: dict):
+        import json
+        roh = json.dumps(daten).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(roh)))
+        self.end_headers()
+        self.wfile.write(roh)
+
+    def do_GET(self):
+        self._senden({"models": [{"type": "llm", "key": "probe-llm", "loaded_instances": [{"id": "probe-llm"}]}]})
+
+    def do_POST(self):
+        import json
+        daten = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        auftrag = (daten.get("messages") or [{}])[-1].get("content", "")
+        if "Beurteile jede Stelle" in auftrag:
+            nummern = [int(n) for n in re.findall(r"(?m)^(\d+)\. Text:", auftrag)]
+            inhalt = json.dumps({"urteile": [{"nr": n, "urteil": "ja"} for n in nummern]})
+        else:
+            inhalt = json.dumps({"funde": self.server.funde})
+        self._senden({"choices": [{"message": {"role": "assistant", "content": inhalt}}]})
+
+
+@pytest.fixture
+def ki_funde(monkeypatch):
+    server = _FundServer()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("PDFA_KI_URL", server.url)
+    monkeypatch.setitem(ki.EINSTELLUNG, "aktiv", True)
+    monkeypatch.setitem(ki.EINSTELLUNG, "nur_schalter", False)
+    ki.zuruecksetzen()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        ki.zuruecksetzen()
+
+
+DOK_KI = ["Schadenmeldung Wohngebäude, Vorgang WG-2027-30418",
+          "Versicherungsnehmerin: Hiltrud Gschwendtner, Mühlbachstraße 7, 83109 Großkarolinenfeld",
+          "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.",
+          "Der Gutachter Quastelmeier hat den Schaden am Freitag besichtigt.",
+          "Interne Ablage laut Bestand 66-1093-27 bitte im System nachtragen.",
+          "Rückfragen bitte an Huberbauer im Innendienst."]
+
+
+def _stellen_ki(erg) -> list:
+    return [(st["text"], f["kategorie"], st.get("an", True), f.get("hinweis") or "")
+            for f in erg["funde"] for st in f["stellen"]]
+
+
+def _lauf_ki(server, funde, pdf, profil="hoch"):
+    server.funde = funde
+    ki.zuruecksetzen()
+    return analyse.analysiere_pdf(pdf, AKT, [], [], profil=profil)
+
+
+@pytest.mark.parametrize("fall", ["satz_gesundheit", "ganze_seite_kennung", "alltag"])
+def test_v_t8_03_unpassender_ki_fund_wird_nur_angeboten(ki_funde, tmp_path, fall):
+    """Torverletzung V-T8-03 (T8 q11b): unpassende Funde eines Modells schwärzten ganze Sätze, Seiten oder Hauptwörter.
+    Jetzt nur angeboten (nicht angehakt, Hinweis), die Schwärzungen der Regeln bleiben, nichts wird zusätzlich
+    geschwärzt; „Maximal“ schwärzt."""
+    pdf = _text_pdf(tmp_path / f"{fall}.pdf", DOK_KI)
+    ohne = analyse.analysiere_pdf(pdf, AKT, [], [], profil="hoch")
+    an_ohne = {(t, k) for t, k, an, _ in _stellen_ki(ohne) if an}
+    funde = {"satz_gesundheit": [{"text": DOK_KI[2], "art": "gesundheit", "sicher": True}],
+             "ganze_seite_kennung": [{"text": " ".join(DOK_KI), "art": "kennung", "sicher": True}],
+             "alltag": [{"text": "Hagelschauer", "art": "name", "sicher": True},
+                        {"text": "Innendienst", "art": "name", "sicher": True}]}[fall]
+    erg = _lauf_ki(ki_funde, funde, pdf)
+    stellen = _stellen_ki(erg)
+    an_mit = {(t, k) for t, k, an, _ in stellen if an}
+    assert an_mit == an_ohne, (an_mit - an_ohne, an_ohne - an_mit)                 # nichts zusätzlich geschwärzt
+    angeboten = [(t, k, h) for t, k, an, h in stellen if not an and (t, k) not in an_ohne]
+    assert angeboten and all("KI-Fund nur angeboten" in h for *_, h in angeboten), angeboten
+    assert any("Gschwendtner" in t for t, _k in an_mit)                            # Regeln schwärzen weiter
+    erg_max = _lauf_ki(ki_funde, funde, pdf, profil="maximal")
+    offen = [s for s in _stellen_ki(erg_max) if not s[2] and "KI-Fund nur angeboten" in s[3]]
+    assert not offen, offen
+
+
+def test_v_t8_03_passender_ki_fund_wird_weiter_geschwaerzt(ki_funde, tmp_path):
+    """Gegenprobe: ein Wert mit passender Gestalt (Kennung, Name ohne Artikel davor) bleibt angehakt."""
+    pdf = _text_pdf(tmp_path / "korrekt.pdf", DOK_KI)
+    erg = _lauf_ki(ki_funde, [{"text": "66-1093-27", "art": "kennung", "sicher": True},
+                              {"text": "Quastelmeier", "art": "name", "sicher": True}], pdf)
+    stellen = _stellen_ki(erg)
+    assert any(t == "66-1093-27" and an for t, _k, an, _h in stellen), stellen
+    assert any("Quastelmeier" in t and an for t, _k, an, _h in stellen), stellen
+
+
+def test_v_t8_03_pruefgrund_in_der_ausgabe(ki_funde, tmp_path):
+    from anonymisierer import schwaerzung
+    pdf = _text_pdf(tmp_path / "grund.pdf", DOK_KI)
+    erg = _lauf_ki(ki_funde, [{"text": DOK_KI[2], "art": "gesundheit", "sicher": True}], pdf)
+    auftrag, _ = A.standard_auftrag(dict(erg, funde=list(erg["funde"])), schwaerzung.schwaerze_pdf)
+    assert auftrag["ki_angeboten"] == ["diagnose"], auftrag["ki_angeboten"]
+    kw = A.schwaerz_parameter(auftrag, False, "hoch", schwaerzung.schwaerze_pdf)
+    aus = schwaerzung.schwaerze_pdf(pdf, auftrag["funde"], ziel_ordner=tmp_path / "aus", **kw)
+    gruende = " ".join(str(g) for g in aus.get("pruefen_gruende") or [])
+    assert "KI-Fund nur angeboten" in gruende, aus.get("pruefen_gruende")
 
 
 # ----------------------------------------------------------------------

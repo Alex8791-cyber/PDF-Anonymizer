@@ -499,9 +499,10 @@ Was die KI tut:
   Kategorien und mit dem passenden Platzhalter (Steuer-ID, SV-Nummer, Ausweis, IP-Adresse, Kennzeichen …; Medikament
   oder Diagnose). Reine Alltags-, Kalender- und Etikettwörter („Dienstag“, „Nr.“) schwärzt die KI nicht mehr. Wörter,
   die auch Vor- oder Familienname sein können, Gesundheitsangaben und lange Werte schon – lieber zu viel als zu wenig.
-  Nennt das Modell einen ganzen Satz oder eine ganze Seite als Gesundheitsangabe oder Kennung, bietet das Programm
-  ihn nur an (nicht angehakt; Prüfgrund „KI-Fund nur angeboten, nicht geschwärzt“) – die Regeln schwärzen darin
-  weiter, was sie finden. Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
+  Nennt das Modell einen ganzen Satz oder eine ganze Seite als Gesundheitsangabe oder Kennung (auch die Teile daraus)
+  oder als Namen ein Wort, das hinter „ein“ oder „im“ als Hauptwort steht und kein bekannter Name ist („ein
+  Hagelschauer“, „im Innendienst“), bietet das Programm es nur an (nicht angehakt; Prüfgrund „KI-Fund nur angeboten,
+  nicht geschwärzt“) – die Regeln schwärzen darin weiter, was sie finden; „Maximal“ schwärzt. Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
   Kategorie einer Schwärzung der Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“
   abgewählt, „Medikamente“ angehakt).
 - **Weniger, aber genauere Meldungen:** Das Modell beurteilt nur Verdachtsstellen echter Mehrdeutigkeit eines

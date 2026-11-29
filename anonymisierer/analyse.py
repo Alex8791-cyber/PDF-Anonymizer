@@ -165,7 +165,7 @@ def _rang(kategorie: str) -> int:
 
 
 _QUELLE_KI = "ki.zweitpruefung"        # Quelle der KI-Zweitprüfung (detektoren/ki_zweitpruefung.QUELLE)
-_QUELLE_KI_ANGEBOT = "ki.zweitpruefung.angebot"   # ganzer Satz / ganze Seite: nur angeboten (V-T8-03)
+_QUELLE_KI_ANGEBOT = "ki.zweitpruefung.angebot"   # ganzer Satz, ganze Seite, Hauptwort als Name: angeboten (V-T8-03)
 
 
 def _wissen_modul():
@@ -206,8 +206,8 @@ MELDUNG_RELIGION = ("Das Dokument enthält Angaben zur Religion bzw. Konfession 
                     "sind nach Art. 9 DSGVO besonders geschützt. Sie stehen in der Fundliste, sind aber nicht angehakt "
                     "und bleiben deshalb lesbar. Zum Schwärzen bitte anhaken – oder die Schutzstufe „Maximal“ wählen.")
 HINWEIS_ANGEBOTEN = "angeboten, nicht angehakt"
-HINWEIS_KI_ANGEBOT = ("KI-Fund nur angeboten: ein ganzer Satz bzw. eine ganze Seite passt nicht zur genannten Art – "
-                      "bitte ansehen und bei Bedarf anhaken")
+HINWEIS_KI_ANGEBOT = ("KI-Fund nur angeboten: die Gestalt passt nicht zur genannten Art (ganzer Satz, ganze Seite "
+                      "oder Hauptwort statt Name) – bitte ansehen und bei Bedarf anhaken")
 HINWEIS_BESTANDTEIL = "nur als Namensbestandteil erkannt"
 HINWEIS_WEITERGABE = "aus einem anderen Dokument dieses Laufs übernommen"
 _GESUNDHEIT_ANZEIGE = {"diagnose": "Diagnosen", "medikament": "Medikamente"}
@@ -1644,9 +1644,30 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             gesehen_aus.add((s, e))
             aus_je_fund.setdefault(schl, []).append((s, e, grund))
     funde = []
-    namens_ersatz = personen.pseudonyme(
-        [schl[1] for schl, eintrag in sorted(je_fund.items(), key=lambda x: x[1]["stellen"][0])
-         if eintrag["kategorie"] == "namen" and not schl[1].startswith(_TITEL_SCHLUESSEL)])
+    reihenfolge = [schl[1] for schl, eintrag in sorted(je_fund.items(), key=lambda x: x[1]["stellen"][0])
+                   if eintrag["kategorie"] == "namen" and not schl[1].startswith(_TITEL_SCHLUESSEL)]
+    # nur angebotene KI-Namen (V-T8-03: Hauptwort statt Name, ganzer Satz) bekommen ihre Buchstaben hinter allen
+    # anderen – ein nicht geschwärztes Wort verschiebt so nicht die Buchstaben der geschwärzten Namen (q11b „alltag“)
+    ki_nur = {schl[1] for schl, eintrag in je_fund.items() if eintrag["kategorie"] == "namen" and profil != "maximal"
+              and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}}
+    namens_ersatz = personen.pseudonyme([k for k in reihenfolge if k not in ki_nur])
+    if ki_nur:
+        je_person = {personen.zuordnung.get(k): v for k, v in namens_ersatz.items() if personen.zuordnung.get(k)}
+        belegt = set(namens_ersatz.values())
+        for k in reihenfolge:
+            if k not in ki_nur or k in namens_ersatz:
+                continue
+            person = personen.zuordnung.get(k)
+            if person is not None and person in je_person:
+                namens_ersatz[k] = je_person[person]
+                continue
+            i = 0
+            while _pseudonym(i) in belegt:
+                i += 1
+            namens_ersatz[k] = _pseudonym(i)
+            belegt.add(namens_ersatz[k])
+            if person is not None:
+                je_person[person] = namens_ersatz[k]
     angeboten = set()                       # Kategorien nur angebotener Funde (Hinweis-Kategorien)
     # Schutzstufe „hoch“: Gesundheitsdaten angehakt, nur vermutete Fachbegriffe ohne Personenbezug im Dokument und
     # Fachbegriffe in allgemeinem Zusammenhang bleiben angeboten (Option gesundheit_vermutet_anbieten; Entscheidung

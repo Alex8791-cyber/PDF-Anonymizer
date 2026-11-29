@@ -442,6 +442,29 @@ def nur_anbieten(art: str, kategorie: str, such: str, roh: str) -> bool:
     return False
 
 
+# Nachbesserung 10, Runde 1 (Torverletzung V-T8-03, q11b „alltag“): ein einzelnes Wort, das das Modell als Namen
+# nennt, steht direkt hinter einem unbestimmten Artikel oder „im/am/ins/ans“ („ein Hagelschauer“, „im Innendienst“) –
+# dort ein Hauptwort. Ohne Vor- oder Familiennamen der Wissensbasis und ohne Gestalt eines Familiennamens (Endung,
+# mundartlich „-l“) nur anbieten wie ein ganzer Satz (schwärzen -> melden); „beim/vom/zum“ (Hausnamen) zählen nicht
+_HAUPTWORT_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:ein|eine|einen|einem|einer|eines|im|am|ins|ans)[ \t]+$")
+_MUNDART_L_RE = re.compile(r"(?:[bcdfgkmnprstwxzß]|ch)l$")
+
+
+def hauptwort_an_der_stelle(text: str, start: int, wert: str) -> bool:
+    """Steht der Einzelwort-Name wert bei start als Hauptwort im Satz (_HAUPTWORT_DAVOR_RE) und ist er weder ein Vor-
+    oder Familienname der Wissensbasis noch von der Gestalt eines Familiennamens?"""
+    w = (wert or "").strip()
+    if not w or " " in w or not _HAUPTWORT_DAVOR_RE.search(text, max(0, start - 12), start):
+        return False
+    if wissen.ist_vorname(w) or wissen.ist_nachname(w) or _MUNDART_L_RE.search(w):
+        return False
+    try:
+        from .. import personenkontext
+        return not personenkontext.namensgestalt(w, wissen)
+    except Exception:  # pragma: no cover - Wissensbasis beschädigt: im Zweifel schwärzen
+        return False
+
+
 def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
     """Die Kategorie nach Gestalt, wenn sie angehakt ist – sonst die bisherige der Art (Kennung: Vertrag, Gesundheit:
     Diagnose, Telefon …, auch wenn der Wert als Name umgedeutet wurde), wenn diese angehakt ist (nie weniger Schutz als
@@ -480,11 +503,17 @@ def ki_zweitpruefung(dok, kontext):
             if not f.get("sicher"):
                 continue
             art, roh = f.get("art", ""), f.get("text", "")
-            for kategorie, wert, such in zerlegen(art, roh, _umfeld(dok.text, " ".join(str(roh).split()))):
-                angebot = nur_anbieten(art, kategorie, such, roh)
+            teile = zerlegen(art, roh, _umfeld(dok.text, " ".join(str(roh).split())))
+            # ein unpassender Wert (ganzer Satz bzw. ganze Seite, V-T8-03): auch seine Teile nur anbieten – eine
+            # unpassende Antwort schwärzt nichts, was die Regeln nicht schwärzen (q11b ganze_seite_kennung)
+            unpassend = any(nur_anbieten(art, k, s, roh) for k, _w, s in teile)
+            for kategorie, wert, such in teile:
+                angebot = unpassend or nur_anbieten(art, kategorie, such, roh)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
-                    gesucht.setdefault(modus_fuer(kategorie), {}).setdefault(such, (kategorie, wert, angebot))
+                    je_such = gesucht.setdefault(modus_fuer(kategorie), {})
+                    if such not in je_such or (je_such[such][2] and not angebot):
+                        je_such[such] = (kategorie, wert, angebot)     # ein passender Fund desselben Texts gewinnt
     treffer = []
     for modus, je_such in gesucht.items():
         for such, stellen in ganzwort_stellen_viele(dok, list(je_such), modus).items():
@@ -495,5 +524,6 @@ def ki_zweitpruefung(dok, kontext):
                     if i < 0:
                         continue
                     s, e = s + i, s + i + len(wert)
-                treffer.append(Treffer(s, e, kategorie, QUELLE_ANGEBOT if angebot else QUELLE, SICHERHEIT))
+                hier = angebot or (kategorie == "namen" and hauptwort_an_der_stelle(dok.text, s, wert))
+                treffer.append(Treffer(s, e, kategorie, QUELLE_ANGEBOT if hier else QUELLE, SICHERHEIT))
     return treffer

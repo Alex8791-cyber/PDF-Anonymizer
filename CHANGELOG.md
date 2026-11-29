@@ -107,8 +107,10 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
   Namenserkennung lädt. Nach einem Ausfall fragt das Programm im selben Dokument nicht mehr nach und bei den
   folgenden erst wieder, wenn LM Studio ein geladenes Modell meldet; nach einer Zeitüberschreitung fragt es im ganzen
   Lauf nicht mehr (keine weitere volle Wartezeit je Dokument), erst der nächste Lauf wieder. Einen ganzen Satz oder
-  eine ganze Seite als Gesundheitsangabe oder Kennung bietet es nur an (nicht angehakt, Prüfgrund „KI-Fund nur
-  angeboten“) statt den Satz zu schwärzen; die Regeln schwärzen darin weiter. Eine Antwort darf insgesamt höchstens
+  eine ganze Seite als Gesundheitsangabe oder Kennung (samt den Teilen daraus) und ein Wort, das das Modell als Namen
+  nennt, das aber hinter „ein“ oder „im“ als Hauptwort steht und kein bekannter Name ist („ein Hagelschauer“, „im
+  Innendienst“), bietet es nur an (nicht angehakt, Prüfgrund „KI-Fund nur angeboten“), statt zu schwärzen; die
+  Regeln schwärzen darin weiter, „Maximal“ schwärzt. Eine Antwort darf insgesamt höchstens
   4 Minuten dauern und höchstens 2 MB groß sein.
   Weiterleitungen gelten als Ausfall, Adressen mit Benutzername, Pfad oder Abfrage lehnt das Programm ab; ein nur
   angebotenes Modell oder ein Einbettungsmodell nimmt es nie.
