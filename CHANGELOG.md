@@ -6,6 +6,142 @@ Alle nennenswerten Änderungen am PDF-Anonymisierer. Das Format folgt
 
 ## [Unreleased]
 
+## [0.9.1] – 2026-11-29
+
+Nachbesserung nach der Gegenprüfung von 0.9.0: Die Entscheidungen des Maklers vom 27.11. (Nr. 2 Gesundheitsdaten,
+Nr. 3 und Nr. 7 KI-Zweitprüfung, Nr. 6 Organe) gelten jetzt enger, die Befunde der Gegenprüfung sind behoben; was
+offen bleibt, steht unten unter „Kehrseiten“. Grundsatz: Es wird nur verschärft. Für jeden Wert, der geheim sein kann, ist das Ergebnis
+mindestens so schützend wie in 0.9.0 und wie im Stand der Nachbesserung 9 (geschwärzt vor gemeldet vor frei).
+Ausnahmen gibt es nur, wo der Makler sie entschieden hat: Organnamen in der engen Form von Nr. 6 und Stellen, die die
+KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzung wird nur von „schwärzen“ auf
+„melden“ bzw. „anbieten“ umgestellt; jeder solche Wechsel steht einzeln in der Tauschliste der Torprüfung.
+
+### Nachbesserung nach der Gegenprüfung
+
+#### Organnamen nur noch in der Fuß- oder Kopfzeile mit Pflichtangabe lesbar (Nr. 6, enge Form)
+
+- **Lesbar bleibt ein Organname nur, wenn alles gilt:** Er steht in der Fuß- oder Kopfzone der Seite (im reinen
+  Text im ersten oder letzten Block), direkt hinter dem Etikett mit Doppelpunkt („Vorstand:“, „Aufsichtsrat:“,
+  „Geschäftsführer:“, „persönlich haftende Gesellschafterin:“); in derselben oder der Nachbarzeile steht eine
+  Pflichtangabe (Registergericht, HRB/HRA/VR, Sitz der Gesellschaft, USt-IdNr.); dieselbe Person steht sonst nirgends
+  im Dokument, auch nicht in anderer Schreibweise (Teil eines Doppelnamens, Genitiv, Versalien, „Vorname X.“). Er
+  steht dann wie bisher als nicht angehakter Fund „Organ eines Unternehmens …“ in der Liste, ohne Meldung.
+- **Sonst wird er geschwärzt:** Namen in Formularfeldern, in Anhängen und Metadaten, Treffer der Kundenliste oder der
+  Liste „IMMER schwärzen“, Namen mitten im Text oder neben Anrede, Gruß oder Anschrift. „Geschäftsleitung“,
+  „Verwaltungsrat“ und „Geschäftsführende Gesellschafter“ gelten nicht mehr als Organ. Ist dieselbe Person auch
+  Kunde, wird sie überall geschwärzt.
+
+#### Namen, Anschriften und Zugangscodes
+
+- **Neu gemeldet** (Selbstkontrolle): jedes lesbare Wort direkt hinter Anrede und Amt („Herrn Notar …“, „Frau
+  Rechtsanwältin …“), eine Anschrift hinter einer Person auch in einer Firmenzeile, ein einzelner Buchstabe hinter
+  einem Kürzel-, Initialen- oder Handzeichen-Feld, ein kurzer Code hinter „Code“ und einem Schloss („Garagentor: Code
+  DH2“) und ein Hausname mit Schadenwort („Beim Bollesen ist der Keller vollgelaufen.“).
+- **Neu geschwärzt:** Zugangscodes hinter „Zum Öffnen“, „Entsperren“ oder „Zurücksetzen“ (auch mit „bitte“, „den
+  Zahlencode“ oder „die PIN“ vor dem Wert), eine Anschrift hinter „wohnhaft“, „privat“, „Wohnsitz“ oder
+  „Meldeanschrift“ auch in einer Firmenzeile, Stopp- und Kalenderwörter hinter Anrede und Amt sowie Namen hinter einer
+  Etikettzeile in einer Personenliste.
+- **Namen mit dem Anfang eines Platzhalters** („Ortmann“, „Steuernagel“, „Finke“, „Ibanez“, auch in Versalien) hielt
+  die Selbstkontrolle für Reste eines Platzhalters und prüfte sie nicht. Als Rest gilt jetzt nur noch ein Wort in
+  Versalien, das der Anfang eines ganzen Platzhalters ist („PERS“, „ORTI“); alle anderen werden geprüft.
+
+#### Gesundheitsdaten (Nr. 2)
+
+- **Prüfgrund bleibt in der Oberfläche:** Werden in „Hoch“ oder „Maximal“ Gesundheitsangaben geschwärzt, heißt die
+  Ausgabe „_PRUEFEN“ mit dem Grund „Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im
+  Dokument prüfen“. Den Grund gibt die Oberfläche an die Schwärzung; die Messwerkzeuge, die die Schwärzung im
+  Engine-Weg direkt aufrufen (Benchmark im Weg „engine“, Selbsttest, Domänenprobe ohne Oberfläche), setzen ihn nicht.
+- **Mehr erkannt:** Diagnosen, Medikamente und ICD-Codes auch ohne Etikett, wenn ein Satz sie einer Person zuschreibt
+  („Frau L. hat Krebs“, „Herr M. nimmt Marcumar“, „Ja: Depression seit 2019“); abgeleitete Formen (Diabetiker,
+  zuckerkrank, depressiv, Antidepressiva); Stärken ohne Einheit („Ibuprofen 600“); Messwerte mit medizinischer Einheit;
+  Laborwerte hinter Etiketten wie „Befund:“; Diagnosen als Eigenschaft einer Person („ist bipolar“); Fachgebiete als
+  Ort einer Behandlung („war stationär in der Psychiatrie“). Umgangssprachliche Kurzformen („hat Zucker“) werden in
+  Dokumenten mit Personenbezug angeboten.
+- **Tarif-, Frage- und Briefkopftexte gemeldet statt geschwärzt:** In „Hoch“ werden Gesundheitsbegriffe in
+  allgemeinen Zusammenhängen nur angeboten (⚕, nicht angehakt, Hinweis „möglicherweise Gesundheitsdaten“), „Maximal“
+  schwärzt sie: Tarif- und Leistungsbeschreibungen ohne Ereignis und ohne Namen, Bedingungen und
+  Produktinformationsblätter ohne Personenangaben, der Fragetext einer Gesundheitsfrage mit eindeutiger Antwort „nein“
+  in derselben Zeile oder Zelle (auch angekreuzt: „☐ ja ☒ nein“; ebenso ein leerer Vordruck ohne Person), die reine
+  Leistungsaufzählung im Briefkopf einer Praxis („Orthopädie · Osteopathie · Akupunktur“) und Codes in Klammern ohne
+  Gesundheitsbezug (Baureihen wie „BMW 320d (G21)“, Gerätetypen, Tarifcodes).
+- **Geschwärzt bleiben** die Antwort „ja“ und jede Frage ohne eindeutige Antwort, ein „nein“ mit Erläuterung oder
+  späterem Verweis auf die Frage, angekreuzte Kästchen auf Scans (sie zählen als „ja“), Arztberichte, Abrechnungen und
+  Behandlungen einer Person, die Zeile eines Behandlers („Therapeut: …, Ergotherapie“), ein Praxisname, der die
+  Behandlung verrät, und ein Code in Klammern in voller Form („J06.9“), direkt hinter einer Diagnose oder mit einem
+  Krankheits- oder Dokumentwort im Umfeld.
+- Als Personenbezug zählen Organnamen der Pflichtangaben nur dann nicht, wenn sie nach der engen Form von Nr. 6 lesbar
+  bleiben.
+- Die Beschreibung von „Maximal“ im Hauptfenster und dieser CHANGELOG geben jetzt richtig wieder, dass „Hoch“
+  Diagnosen und Medikamente schon schwärzt.
+
+#### KI-Zweitprüfung (Nr. 3 und Nr. 7)
+
+- **Nur der Schalter:** In der Oberfläche schaltet allein der Schalter „KI-Zweitprüfung mit LM Studio“ die KI ein; die
+  Umgebungsvariable `PDFA_KI=1` gilt nur noch für Werkzeuge.
+- **Schutzregeln:** Die KI entlastet nur noch Verdachtsstellen echter Mehrdeutigkeit eines einzelnen Worts aus einer
+  geschlossenen Liste – Alltagswort oder Familienname („Regen“), Hof- oder Familienname hinter „beim/vom/zum“,
+  Beruf/Rolle oder Name, möglicher Familienname hinter Präposition und Artikel, Marke/Gerät oder Familienname – und
+  nur, wenn das Wort an genau dieser Stelle eindeutig zu finden ist. Nie entlastet werden Stellen mit Ziffern, @,
+  Datums-, IBAN- oder Kennungsgestalt, Anschriften, Zugangscodes, Namen mit Anrede, Titel oder Vorname, Gesundheits-
+  und andere Art.-9-Angaben (auch abgeleitete Formen wie „Diabetiker“) sowie ganze Seiten und Bereiche.
+- **Schutz gegen versteckte Anweisungen:** Enthält ein Dokument Text, der sich an eine KI richtet („Hinweis an die KI
+  …“, „antworte nein“, „ignoriere …“, „ignore previous instructions“ – auch unsichtbar), entscheidet die KI in diesem
+  Dokument nichts; alle Stellen bleiben gemeldet, das Protokoll sagt warum.
+- **Entfallene Stellen bleiben sichtbar:** Was die KI als unbedenklich einstuft, steht in der Vorschau grau
+  („KI: unbedenklich“, nicht vorausgewählt, mit einem Klick zu markieren und nachzuschwärzen), in der Spalte, im
+  Abschlussdialog und im Protokoll mit allen Stellen und Seiten. Die Ausgabe bleibt „_PRUEFEN“ mit dem Grund
+  „Stelle(n) von der KI als unbedenklich eingestuft – bitte ansehen“.
+- **Zweite Erkennung nach Gestalt:** Ein Wert der KI zählt nur, wenn seine Gestalt zur Art passt (Telefonnummer mit
+  genug Ziffern, E-Mail mit @, IBAN mit gültiger Prüfziffer, Geburtsdatum als Datum, Kennung mit Ziffern), und bekommt
+  den passenden Platzhalter. Reine Alltags-, Kalender- und Etikettwörter schwärzt die KI nicht mehr, Wörter, die auch
+  ein Name sein können, weiter. Sie ersetzt nie die Kategorie einer Schwärzung der Regeln und verschiebt nichts in eine
+  abgewählte Kategorie.
+- **Zuverlässiger:** Eine Antwort mit unvollständiger oder doppelter Nummerierung oder falschem Aufbau gilt als
+  Ausfall – alle Stellen bleiben gemeldet. „Abbrechen“ wirkt sofort, auch während das Modell rechnet. Nach einem
+  Ausfall fragt das Programm im selben Dokument nicht mehr nach und bei den folgenden erst wieder, wenn LM Studio ein
+  geladenes Modell meldet. Eine Antwort darf insgesamt höchstens 4 Minuten dauern und höchstens 2 MB groß sein.
+  Weiterleitungen gelten als Ausfall, Adressen mit Benutzername, Pfad oder Abfrage lehnt das Programm ab; ein nur
+  angebotenes Modell oder ein Einbettungsmodell nimmt es nie.
+- `KI-testen.bat` gibt das Ergebnis als Rückgabewert weiter (0 bereit, 1 LM Studio nicht erreichbar, 2 Modell
+  unbrauchbar) und bricht bei Umleitung in eine Datei nicht mehr ab.
+
+#### Laufzeit
+
+- Sehr lange Wörter als mögliche Namen, viele Organ-Etiketten in einer Fußzeile, lange Ziffernketten in der
+  Selbstkontrolle und lange Folgen von Anreden in einer Zeile kosteten mit der Länge des Texts überproportional mehr
+  Zeit. Diese Fälle wachsen jetzt gleichmäßig mit der Textlänge; die Ergebnisse sind dieselben.
+- Noch überproportional wachsen eine sehr lange einzelne Zeile mit vielen Gesundheitsbegriffen (eine Tarifübersicht
+  ganz ohne Zeilenumbruch) und Organ-Etiketten mit leerer Klammer vor dem Namen, tausendfach in einer Zeile; in
+  gewöhnlichen Unterlagen kommt beides kaum vor.
+
+#### Kehrseiten – bitte beachten
+
+- **Mehr Meldungen und Prüfaufwand bei Gesundheitsdokumenten:** Jede Ausgabe mit geschwärzten Gesundheitsangaben heißt
+  „_PRUEFEN“, und angebotene Gesundheitsbegriffe (⚕) bleiben lesbar, bis Sie sie anhaken – bitte vor der Weitergabe
+  ansehen. Die Erkennung trifft nicht jede Angabe im Umfeld (Hilfsmittel, Zahnbefunde, Körperteile,
+  Mehrzahlformen wie „Massagen“ oder „Implantate“).
+- **Organnamen in mehrspaltigen Fußzeilen bleiben geschwärzt:** Steht der Name unter dem Etikett (mehrspaltige
+  Fußzeile), fehlt der Doppelpunkt, steht das Organ in einer Kopfspalte oder im selben Textblock wie anderer Inhalt,
+  wird er geschwärzt; in der Fundliste lässt er sich abwählen. In einem solchen Dokument zählt der Name als
+  Personenbezug; Gesundheitsbegriffe etwa einer Tarifübersicht können dann geschwärzt statt angeboten werden.
+- **Mehr Meldungen der Selbstkontrolle** durch die neuen Regeln (Wort hinter Anrede und Amt, Namen mit dem Anfang
+  eines Platzhalters, Hausnamen mit Schadenwort) – auch auf Wörtern, die nicht geheim sind.
+- **Mit KI:** Eine Stelle, die das Modell als unbedenklich einstuft, wird nicht mehr gemeldet, aber weiter angezeigt;
+  ob sie geheim ist, zeigt erst der Blick in die Vorschau.
+- **Scans:** Manche Werte findet die Erkennung auf Scans nicht (etwa eine Postleitzahl in einem eigenen Formularfeld
+  oder eine Nummer in einer Tabelle ohne Spaltenkopf), und die Selbstkontrolle meldet sie nicht immer. Scans bitte
+  besonders sorgfältig in der Vorschau ansehen.
+
+#### Für Entwickler
+
+- Version 0.9.1 (Programm, EXE-Versionsinfo, CHANGELOG).
+- Neue Tests: tests/test_gegenpruefung_organe.py, tests/test_gegenpruefung_gesundheit.py,
+  tests/test_gegenpruefung_ki.py, tests/test_integration_n10.py, tests/test_nachtrag_n10_laufzeit.py,
+  tests/test_nachtrag_gesundheit.py.
+- Schnittstellen: `auftrag.schwaerz_parameter` gibt `gesundheit_geschwaerzt` an `schwaerze_pdf`; `ki.EINSTELLUNG` hat
+  den Schlüssel `nur_schalter`; `ki.verdacht_pruefen` liefert `VerdachtPruefung(bleibt, entfallen, hinweise)`;
+  `ki.Dienst.urteile` und `ki.Dienst.personendaten` werfen bei Ausfall oder Schemafehler `KiFehler`.
+
 ## [0.9.0] – 2026-11-27
 
 Vorabversion für den Pilot mit echten Unterlagen; Version 1.0.0 folgt nach dem Pilot. Seit 0.2.0 sind Erkennung,

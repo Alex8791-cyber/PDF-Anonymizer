@@ -82,17 +82,24 @@ die Wahl wird gespeichert.
 |---|---|
 | Ausgewogen | Direkte Kennungen: Namen, Anschriften, Geburtsdaten, IBAN, BIC, E-Mail, Telefon, Vertrags-, Steuer-, Sozialversicherungs-, Krankenversicherten-, Ausweis- und Fahrzeugnummern, Kennzeichen, IP-Adressen, Zugangsdaten, Profilnamen, Standort-Koordinaten … – mehr Zusammenhang für die KI. |
 | **Hoch (Standard, empfohlen)** | Zusätzlich Beruf, Arbeitgeber, ausländische Anschriften, Orte ohne PLZ und Gesundheitsdaten (Diagnosen, Medikamente). |
-| Maximal | Zusätzlich Konfession, Daten wie „02.09.1983“, die mindestens 14 Jahre zurückliegen (außer kurz hinter Wörtern wie „am“, „vom“ oder „Beginn“), unbekannte Eigennamen bei Personen – und Bilder sowie erkannte Fotos werden abgedeckt (siehe [unten](#bilder-fotos-und-lichtbilder)). Größter Schutz, am wenigsten Zusammenhang für die KI. |
+| Maximal | Zusätzlich Konfession, Gesundheitsbegriffe, die „Hoch“ nur anbietet (allgemeine Fachbegriffe ohne Personenbezug), Daten wie „02.09.1983“, die mindestens 14 Jahre zurückliegen (außer kurz hinter Wörtern wie „am“, „vom“ oder „Beginn“), unbekannte Eigennamen bei Personen – und Bilder sowie erkannte Fotos werden abgedeckt (siehe [unten](#bilder-fotos-und-lichtbilder)). Größter Schutz, am wenigsten Zusammenhang für die KI. |
 | Benutzerdefiniert | Erscheint, sobald Ihre Häkchen zu keiner Stufe passen, die mindestens so streng ist wie die zuletzt gewählte. Es gelten dann weiter deren Erkennungsregeln – wer in „Maximal“ die Diagnosen abwählt, behält also z. B. das Abdecken der Bilder. |
 
 **Gesundheitsdaten** (Diagnosen, Medikamente) sucht das Programm in jeder Stufe. In „Hoch“
-und „Maximal“ sind sie angehakt und werden geschwärzt. In „Hoch“ bleiben nur allgemeine
-Fachbegriffe ohne Etikett in Dokumenten ohne jeden Personenbezug (z. B. „Physiotherapie“ in
-einer Tarifübersicht) nicht angehakt (Zeichen ⚕). In „Ausgewogen“ stehen alle Gesundheitsdaten
-**nicht angehakt** in der Fundliste und bleiben lesbar, solange Sie sie nicht anhaken – der
-Abschlussdialog der Analyse weist darauf hin. Die **Konfession** (Religion, Kirchensteuermerkmal
-„rk“, „ev“ – eine besondere Kategorie nach Art. 9 DSGVO) ist in „Ausgewogen“ und „Hoch“ nur
-angeboten, in „Maximal“ angehakt.
+und „Maximal“ sind sie angehakt und werden geschwärzt; die Ausgabe heißt dann „_PRUEFEN“ mit
+dem Grund „Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im Dokument
+prüfen“, denn nicht jede Angabe im Umfeld wird erkannt. In „Hoch“ bleiben Gesundheitsbegriffe in
+allgemeinen Zusammenhängen nicht angehakt (Zeichen ⚕, Hinweis „möglicherweise Gesundheitsdaten“):
+in Tarif- und Leistungsbeschreibungen ohne Ereignis und ohne Namen, in Bedingungen und
+Produktinformationsblättern ohne Personenangaben, im Fragetext einer Gesundheitsfrage mit
+eindeutiger Antwort „nein“, in der reinen Leistungsaufzählung im Briefkopf einer Praxis und als
+Code in Klammern ohne Gesundheitsbezug (z. B. „BMW 320d (G21)“). Ebenso bleiben allgemeine
+Fachbegriffe ohne Etikett in Dokumenten ohne jeden Personenbezug (z. B. „Physiotherapie“ in einer
+Tarifübersicht) und Begriffe ganz ohne Gesundheitszusammenhang nicht angehakt. „Maximal“ schwärzt
+auch diese. In „Ausgewogen“ stehen alle Gesundheitsdaten **nicht angehakt** in der Fundliste und
+bleiben lesbar, solange Sie sie nicht anhaken – der Abschlussdialog der Analyse weist darauf hin.
+Die **Konfession** (Religion, Kirchensteuermerkmal „rk“, „ev“ – eine besondere Kategorie nach
+Art. 9 DSGVO) ist in „Ausgewogen“ und „Hoch“ nur angeboten, in „Maximal“ angehakt.
 
 Ändern Sie nach der Analyse die Schutzstufe, ein Häkchen, eine Liste oder die Kundenliste,
 wird die Fundliste zurückgesetzt: Dann bitte erneut analysieren. In der Vorschau gesetzte
@@ -135,8 +142,8 @@ steht unter [Was NICHT erkannt wird](#was-nicht-erkannt-wird).
 | Orte ohne PLZ (Ort-Datum-Zeile, Geburtsort) | Musterstadt, 03.04.2025 | `[ORT]` | Hoch | Ort-Datum-Zeile, „geboren in …“, „wohnhaft in …“ |
 | Beruf (bei Personen) | Beruf: Elektriker | `[BERUF]` | Hoch | hinter „Beruf:“, im Satz („arbeitet als …“, „ist als … tätig“, „verdient ihr Geld als …“, „übt den Beruf der … aus“, auch gebeugt „des Schreiners“, „seit sie Lehrerin ist“, „Ihr Mann, der Polizist ist, …“, Tätigkeiten wie „arbeitet als Putzfrau“), in der Spalte „Beruf“/„Tätigkeit“ einer Personenliste, im Beruf-Feld eines Kastenformulars (Wert unter dem Feldbezeichner, auch unter „Beruf des Ehepartners“) und auf Scans rechts neben dem Feldnamen „Beruf“ – nicht die Rolle des Maklers, einer Firma oder eines Vereins („Wir sind als Versicherungsmakler für Sie tätig“), Vertretungs- und Ehrenämter („als Betreuer seiner Mutter“, „ehrenamtlich als Trainer“) und Ausfüllhinweise („bitte genau angeben“) |
 | Arbeitgeber (bei Personen) | Arbeitgeber: Muster Bau GmbH | `[ARBEITGEBER]` | Hoch | hinter „Arbeitgeber:“ oder im Satz; bekannte Versicherer, Banken und Behörden bleiben stehen |
-| Diagnosen, ICD-Codes (Gesundheitsdaten) | Diagnose: Diabetes mellitus (E11.9) | `[DIAGNOSE]` | Hoch | nur bekannte Begriffe und ICD-Codes mit Gesundheitsbezug; in „Ausgewogen“ nur angeboten (⚕, nicht angehakt), in „Hoch“ nur ohne Personenbezug im Dokument angeboten |
-| Medikamente (Gesundheitsdaten) | Medikation: Metformin 500 mg | `[MEDIKAMENT]` | Hoch | nur bekannte Begriffe mit Gesundheitsbezug; in „Ausgewogen“ nur angeboten (⚕, nicht angehakt), in „Hoch“ nur ohne Personenbezug im Dokument angeboten |
+| Diagnosen, ICD-Codes (Gesundheitsdaten) | Diagnose: Diabetes mellitus (E11.9) | `[DIAGNOSE]` | Hoch | nur bekannte Begriffe (auch Ableitungen wie „Diabetiker“) und ICD-Codes mit Gesundheitsbezug; in „Ausgewogen“ nur angeboten (⚕, nicht angehakt), in „Hoch“ nur in allgemeinen Zusammenhängen (Tarif- und Bedingungstexte, Gesundheitsfrage mit Antwort „nein“, Briefkopf einer Praxis, Code ohne Gesundheitsbezug) oder ohne Personenbezug im Dokument angeboten |
+| Medikamente (Gesundheitsdaten) | Medikation: Metformin 500 mg | `[MEDIKAMENT]` | Hoch | nur bekannte Begriffe mit Gesundheitsbezug, auch mit Stärke ohne Einheit („Ibuprofen 600“); in „Ausgewogen“ nur angeboten (⚕, nicht angehakt), in „Hoch“ nur in allgemeinen Zusammenhängen oder ohne Personenbezug im Dokument angeboten |
 | Religion/Konfession (Art. 9 DSGVO) | Konfession: römisch-katholisch | `[RELIGION]` | Maximal | Konfession bzw. Kirchensteuermerkmal („rk“, „ev“) hinter ihrem Etikett oder unter einem Spaltenkopf „Konf.“; besondere Kategorie nach Art. 9 DSGVO – in „Ausgewogen“ und „Hoch“ nur angeboten (nicht angehakt) |
 | ALLE Datumsangaben (Vorsicht!) | 15.03.2024 | `[DATUM]` | – (nur von Hand) | Vorsicht: auch Vertrags- und Briefdaten |
 <!-- TABELLE-ENDE -->
@@ -181,12 +188,18 @@ Weitere Regeln:
   Name und Anschrift steht). Sonst steht auch sie nicht angehakt als „vermutlich
   Firmenanschrift“ in der Liste. Bei Selbständigen deshalb jeden solchen Fund prüfen und
   anhaken, wenn es ihre Anschrift ist – auch wenn ihr Name davorsteht.
-- **Vorstand, Aufsichtsrat und Geschäftsführung** in den Pflichtangaben eines Unternehmens (Fuß- oder
-  Kopfzeile mit Registergericht, HRB, USt-IdNr. o. Ä.) bleiben lesbar und werden nicht gemeldet: Sie stehen
-  als nicht angehakter Fund „Organ eines Unternehmens … lesbar gelassen“ in der Liste und lassen sich
-  anhaken. Geschwärzt bleibt ein solcher Name, wenn dieselbe Person auch anderswo im Dokument steht (z. B.
-  als Kunde oder Ansprechpartner), wenn das Etikett ohne weitere Pflichtangabe steht (Formularfeld
-  „Geschäftsführer:“ in einem Antrag) oder wenn die Zeile Personenmerkmale nennt (geb., wohnhaft, Telefon).
+- **Vorstand, Aufsichtsrat und Geschäftsführung** (auch persönlich haftende Gesellschafter) in den
+  Pflichtangaben eines Unternehmens bleiben lesbar und werden nicht gemeldet – aber nur in der engen Form: Der
+  Name steht in der Fuß- oder Kopfzeile der Seite (im reinen Text im ersten oder letzten Block), direkt hinter
+  dem Organ-Etikett mit Doppelpunkt („Vorstand: …“), und in derselben oder der Nachbarzeile steht eine
+  Pflichtangabe (Registergericht, HRB, HRA oder VR, Sitz der Gesellschaft, USt-IdNr.). Dann steht er als nicht
+  angehakter Fund „Organ eines Unternehmens … lesbar gelassen“ in der Liste und lässt sich anhaken. Geschwärzt
+  bleibt ein solcher Name, wenn dieselbe Person auch anderswo im Dokument steht, auch in anderer Schreibweise
+  (z. B. als Kunde oder Ansprechpartner), wenn sie in der Kundenliste oder unter „IMMER schwärzen“ steht, wenn
+  das Etikett ohne Pflichtangabe steht (Formularfeld „Geschäftsführer:“ in einem Antrag), in Anhängen und
+  Metadaten oder wenn die Zeile Personenmerkmale nennt (geb., wohnhaft, Telefon). Ebenso geschwärzt werden Namen
+  in mehrspaltigen Fußzeilen (Name unter dem Etikett), hinter einem Etikett ohne Doppelpunkt, in Kopfspalten und
+  im selben Textblock wie anderer Inhalt – diese lassen sich in der Fundliste abwählen. Geschäftsleitung,
   Inhaber, Prokura, Ansprechpartner und Datenschutzbeauftragte sind keine Organe und werden geschwärzt.
 - **Versteckte Teile** der Datei – Dateieigenschaften, Lesezeichen, Anhänge, Formulardaten,
   Skripte – prüft die Analyse mit denselben Regeln. Die Ausgabe enthält sie nicht mehr.
@@ -248,9 +261,12 @@ Bitte vor dem Einsatz lesen – das sind die Grenzen des Werkzeugs:
   bleiben winzige Bilder, Bilder über mindestens die halbe Seite (nur die Fotos darin werden
   abgedeckt), gezeichnete Grafiken sowie Fotos, die die Fotoerkennung nicht als Foto erkennt.
 - **Diagnosen, Krankheiten, Medikamente** – erkannt werden nur bekannte Begriffe aus den
-  Wortlisten des Programms und ICD-10-Codes, und nur mit Gesundheitsbezug (z. B. hinter
-  „Diagnose:“ oder „leidet an“). In „Ausgewogen“ sind sie nur angeboten (⚕, nicht angehakt)
-  und bleiben lesbar, wenn Sie sie nicht anhaken; ab „Hoch“ werden sie geschwärzt.
+  Wortlisten des Programms (auch abgeleitete Formen wie „Diabetiker“ oder „depressiv“) und ICD-10-Codes,
+  und nur mit Gesundheitsbezug (z. B. hinter „Diagnose:“, „leidet an“ oder in einem Satz über eine
+  Person). Hilfsmittel, Zahnbefunde und Körperteile ohne Diagnose sowie Mehrzahlformen („Massagen“,
+  „Implantate“) erkennt es oft nicht. In „Ausgewogen“ sind sie nur angeboten (⚕, nicht angehakt) und
+  bleiben lesbar, wenn Sie sie nicht anhaken; ab „Hoch“ werden sie geschwärzt – in „Hoch“ außer in
+  allgemeinen Zusammenhängen (siehe [Schutzstufen](#schutzstufen)).
 - **Beruf und Arbeitgeber** – nur mit Etikett („Beruf:“, „Arbeitgeber:“) oder im Satz
   („arbeitet als …“) und erst ab „Hoch“. **Familienstand und Einkommen** werden nicht erkannt.
 - **Namen hinter Personenwörtern** – „Nachbar Zettl hat den Brand gemeldet.“, „Monteur Grohe kam
@@ -458,29 +474,61 @@ Wer [LM Studio](https://lmstudio.ai) auf demselben Rechner nutzt, kann ein lokal
    Port 1234).
 2. Im Anonymisierer in Schritt 1 „KI-Zweitprüfung mit LM Studio“ anhaken. Daneben steht das geladene Modell: Das
    Programm nutzt immer das Modell, das gerade in LM Studio geladen ist – ein Modellwechsel braucht keine Einstellung.
+   Ist kein Sprachmodell geladen, steht dort „LM Studio nicht erreichbar oder kein Modell geladen“. Ein nur angebotenes
+   (nicht geladenes) Modell oder ein Einbettungsmodell nimmt das Programm nie.
 3. Wie gewohnt analysieren und schwärzen.
 
-Ob alles bereit ist, zeigt `KI-testen.bat` (Skript-Version, Doppelklick): geladenes Modell, Antwortzeit und ob es
-erfundene Beispielwerte (Name, Vertragsnummer, IBAN) erkennt und „Regen“ im Wettersatz nicht für einen Namen hält.
-In der EXE-Version steht das geladene Modell neben dem Schalter.
+Nur dieser Schalter schaltet die KI ein. Die Umgebungsvariable `PDFA_KI=1` gilt nur für Werkzeuge (Skripte), nicht für
+die Oberfläche.
+
+Ob alles bereit ist, zeigt `KI-testen.bat` (Skript-Version, Doppelklick): geladenes Modell, Antwortzeit und ob das
+Modell erfundene Beispielwerte (Name, Vertragsnummer, IBAN) erkennt und „Regen“ im Wettersatz nicht für einen Namen
+hält. Die Ausgabe lässt sich in eine Datei umleiten (`KI-testen.bat > ergebnis.txt`). Der Rückgabewert ist 0 (bereit),
+1 (LM Studio nicht erreichbar) oder 2 (Modell unbrauchbar). In der EXE-Version steht das geladene Modell neben dem
+Schalter.
 
 Was die KI tut:
 
-- **Zweite Erkennung:** Das Modell liest jede Seite und nennt personenbezogene Daten. Was es eindeutig erkennt und
-  was wörtlich im Text steht, wird zusätzlich geschwärzt – nur in angehakten Kategorien. Die Regeln bleiben
-  maßgeblich: Die KI nimmt nie eine Schwärzung weg.
-- **Weniger, aber genauere Meldungen:** Stellen, die die Selbstkontrolle nur vorsichtshalber meldet („Regen“ – Name
-  oder Wetter?), beurteilt das Modell im Zusammenhang. Nur was es sicher als „kein Personenbezug“ einstuft, wird
-  nicht mehr gemeldet; das Protokoll nennt diese Stellen. Ganze Seiten (ungelesen, kaum lesbar) bleiben immer
-  gemeldet.
+- **Zweite Erkennung:** Das Modell liest jede Seite und nennt personenbezogene Daten. Zusätzlich geschwärzt wird, was
+  es eindeutig erkennt, was wörtlich im Text steht und dessen Gestalt passt: Telefonnummer mit genug Ziffern, E-Mail
+  mit @, IBAN mit gültiger Prüfziffer, Geburtsdatum als Datum, Kennung mit Ziffern. Das gilt nur in angehakten
+  Kategorien und mit dem passenden Platzhalter (Steuer-ID, SV-Nummer, Ausweis, IP-Adresse, Kennzeichen …; Medikament
+  oder Diagnose). Reine Alltags-, Kalender- und Etikettwörter („Dienstag“, „Nr.“) schwärzt die KI nicht mehr. Wörter,
+  die auch Vor- oder Familienname sein können, Gesundheitsangaben und lange Werte schon – lieber zu viel als zu wenig.
+  Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die Kategorie einer Schwärzung der
+  Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“ abgewählt, „Medikamente“
+  angehakt).
+- **Weniger, aber genauere Meldungen:** Das Modell beurteilt nur Verdachtsstellen echter Mehrdeutigkeit eines
+  einzelnen Worts, im Zusammenhang an genau dieser Stelle: Alltagswort oder Familienname („Regen“), Hof- oder
+  Familienname hinter „beim/vom/zum“, Beruf/Rolle oder Name, möglicher Familienname hinter Präposition und Artikel,
+  Marke/Gerät oder Familienname. Nie entlastet werden Stellen mit Ziffern, @, Datums-, IBAN- oder Kennungsgestalt,
+  Anschriften, Namen mit Anrede oder Vorname, Gesundheits- und andere Art.-9-Angaben sowie ganze Seiten und Bereiche.
+  Was das Modell sicher als „kein Personenbezug“ einstuft, wird nicht mehr als Verdacht gemeldet, bleibt aber
+  sichtbar: in der Vorschau grau „KI: unbedenklich“ (nicht vorausgewählt, bei Bedarf markieren und nachschwärzen), in
+  der Spalte, im Abschlussdialog und im Protokoll mit allen Stellen und Seiten. Die Ausgabe bleibt „bitte prüfen“ mit
+  dem Grund „Stelle(n) von der KI als unbedenklich eingestuft – bitte ansehen“.
+- **Schutz gegen versteckte Anweisungen:** Enthält ein Dokument Text, der sich an eine KI richtet („Hinweis an die KI
+  …“, „antworte nein“, „ignoriere …“, „ignore previous instructions“ – auch weißen oder unsichtbaren Text), entscheidet
+  die KI in diesem Dokument nichts. Alle Stellen bleiben gemeldet; das Protokoll sagt, warum.
+- Antwortet das Modell nicht im verlangten Format (Nummern unvollständig oder doppelt, falsche Felder), gilt das als
+  Ausfall: Alle Stellen bleiben gemeldet, das Protokoll nennt es.
 
-Datenschutz: Das Programm verbindet sich nur mit dem eigenen Rechner (127.0.0.1), nie über einen Proxy; eine andere
-Adresse lehnt es ab. Kein Text verlässt den Rechner. Dauer: Ein großes Modell braucht je Seite einige Sekunden bis
-Minuten (je nach Grafikkarte); Fortschritt und „Abbrechen“ funktionieren wie gewohnt. Läuft LM Studio nicht oder ist
-kein Modell geladen, arbeitet das Programm wie ohne KI und sagt das im Protokoll. Dasselbe gilt, wenn LM Studio
-während der Analyse beendet wird oder eine Antwort abbricht: Für den Rest gelten die Regeln, das Protokoll nennt den
-Ausfall. Für Fachleute: andere Adresse auf
-dem eigenen Rechner über die Umgebungsvariable `PDFA_KI_URL`, Einschalten für Werkzeuge mit `PDFA_KI=1`.
+Datenschutz: Das Programm verbindet sich nur mit dem eigenen Rechner (127.0.0.1, localhost, ::1), nie über einen
+Proxy, und folgt keiner Weiterleitung (eine Weiterleitung gilt als Ausfall). Adressen mit Benutzername, Pfad oder
+Abfrage lehnt es ab. Kein Text verlässt den Rechner; LM Studio selbst kann Anfragen in seinen eigenen Protokollen
+speichern (eine Einstellung von LM Studio).
+
+Dauer: Ein großes Modell braucht je Seite einige Sekunden bis Minuten (je nach Grafikkarte); eine einzelne Antwort
+darf höchstens 4 Minuten dauern. Fortschritt und „Abbrechen“ funktionieren wie gewohnt; „Abbrechen“ wirkt sofort, auch
+während das Modell rechnet.
+
+Ausfälle: Läuft LM Studio nicht oder ist kein Modell geladen, arbeitet das Programm wie ohne KI und sagt das im
+Protokoll. Fällt LM Studio während der Arbeit aus (beendet, Modell entladen, Antwort abgebrochen, zu groß oder zu
+langsam), fragt das Programm für dieses Dokument nicht mehr nach. Bei den folgenden Dokumenten fragt es erst wieder,
+wenn LM Studio ein geladenes Modell meldet. Für den Rest gelten die Regeln, das Protokoll nennt den Ausfall.
+
+Für Fachleute: andere Adresse auf dem eigenen Rechner über die Umgebungsvariable `PDFA_KI_URL`; Einschalten für
+Werkzeuge mit `PDFA_KI=1`.
 
 ### Welche Dateien gehen?
 
