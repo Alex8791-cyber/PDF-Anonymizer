@@ -239,7 +239,10 @@ def sortierschluessel(eintrag: str) -> tuple[str, str]:
 # Gleiche Sprache wie [^\W_](?:[^\W_]|[Zusatz])*, aber ohne Gruppe je Zeichen: Die Regex-Engine legte dort je
 # Zeichen einen Rücksprungpunkt ab (2 MB für ein Wort aus 16 000 Zeichen). Unter Windows holt der Heap so große
 # Blöcke bei jeder Suche frisch vom System (Seitenfehler) – lange Wörter kosteten überlinear (CI: Wachstum 2,3
-# statt 0,9 in test_ab6u_11). So bleibt der Speicher konstant, und die Zerlegung ist 4- bis 5-mal schneller.
+# statt 0,9 in test_ab6u_11). So bleibt der Speicher konstant (etwa 2 KB) für Wörter ohne weiche Trennstriche,
+# Null-Breiten-Zeichen oder kombinierende Zeichen im Wort – mit solchen wächst er mit ihrer Zahl, bleibt aber ein
+# Vielfaches kleiner als vorher (16 000 Zeichen, Trennstrich alle 11 Zeichen: 284 statt 1 719 KB). Die Zerlegung ist
+# auf langen Wörtern (2 000 bis 64 000 Zeichen) 4- bis 6-mal schneller, auf gewöhnlichen Seitentexten etwa 1,5-mal.
 _TOKEN_RE = re.compile(r"[^\W_]+(?:[̀-ͯ­​-‍⁠]+[^\W_]*)*")
 _WEICHE_TRENNER = str.maketrans({**{z: None for z in " \t\r\n\f\v    -."},
                                  **{z: None for z in _STRICHE + _UNSICHTBAR},

@@ -750,7 +750,10 @@ _BETRAG_RE = re.compile(r"(?<![\d.,])(?!0\d)(?:\d{1,3}(?:\.\d{3})+,\d{1,2}|\d{1,
 _PARAGRAF_RE = re.compile(r"(?:§§?|Art\.|Artikel|Abs\.|Absatz)\s?\d+[a-z]?(?:\s?(?:Abs\.|Satz|S\.|Nr\.|Ziff\.|"
                           r"lit\.)\s?\d+[a-z]?)*")
 _JAHRESBEREICH_RE = re.compile(r"(?<![\d])(?:19|20)\d{2}\s?[/\-–]\s?(?:19|20)?\d{2}(?![\d])")
-_PROZENT_RE = re.compile(r"\d+(?:,\d+)?\s?%")
+# Prozentangabe; (?<!\d): ein Treffer beginnt nur am Anfang einer Ziffernfolge – dieselben Treffer wie ohne (wo ein
+# späterer Anfang in derselben Folge träfe, trifft schon der erste), aber kein Neuversuch an jeder Ziffer einer langen
+# Kette, der quadratisch wuchs (Nachtrag N10, GT-04: 64 000 Ziffern 76 s in _Seitenpruefung._maske)
+_PROZENT_RE = re.compile(r"(?<!\d)\d+(?:,\d+)?\s?%")
 # Diagnoseschlüssel nach ICD-10 ("I25.11", "S93.40") – die OCR liest den Buchstaben oft als Ziffer oder Klammer
 _ICD_RE = re.compile(r"\(?[A-Z0-9(]\d{2}\.\d{1,2}[A-Z!*+]?\)?")
 # Kennungsartige Zeichenfolgen (Buchstaben/Ziffern mit inneren Trennern)
@@ -851,7 +854,9 @@ _EMAIL_RE = re.compile(r"(?<![\w.+\-])([\w.+\-ÄÖÜäöüß]+)\s?(?:@|\(at\)|\[
 _PLUS_CC_RE = re.compile(r"(?<![\w+])\+\s?\d{1,3}[\s(/\-]{0,3}\d")
 # Gleiche Sprache wie L(?:L|['’](?=L))*(?:-L(?:L|['’](?=L))*)*, aber ohne Gruppe je Buchstabe: die Regex-Engine legte
 # dort je Zeichen einen Rücksprungpunkt ab (2 MB für ein Wort aus 16 000 Buchstaben; unter Windows je Suche frisch
-# vom System geholt). So bleibt der Speicher konstant (wie wissen._TOKEN_RE).
+# vom System geholt). So bleibt der Speicher konstant (etwa 2 KB) für Wörter ohne Bindestriche oder Apostrophe – mit
+# solchen wächst er mit ihrer Zahl, bleibt aber ein Vielfaches kleiner als vorher (wie wissen._TOKEN_RE). Die
+# Zerlegung ist auf langen Wörtern 4- bis 5-mal schneller, auf gewöhnlichen Seitentexten etwa 1,5-mal.
 _NAMENSWORT_RE = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+|-[^\W\d_]+)*")
 _PLATZHALTER_RE = re.compile(r"\[[A-ZÄÖÜẞ0-9][A-ZÄÖÜẞ0-9 .,/&+\-]{0,38}\]")
 _PERSONEN_PLATZHALTER_RE = re.compile(r"\[(?:PERSON|P|FAMILIE|F|NAME)\b")
@@ -868,6 +873,13 @@ _ANSCHRIFT_PLATZHALTER_RE = re.compile(r"\[(?:ADRESSE|PLZ|STRASSE|ORT)\b")
 _PLATZHALTER_WOERTER = ("PERSON", "FAMILIE", "ADRESSE", "STRASSE", "TELEFON", "VERTRAGS", "GEB-DATUM", "DATUM",
                         "KENNZEICHEN", "AUSWEIS", "STEUER", "MANDATSREFERENZ", "KREDITKARTE", "GESCHWÄRZT",
                         "BEGRIFF", "E-MAIL", "KINDERGELD", "PLZ", "ORT", "IBAN", "BIC", "FIN", "SV-NR", "KV-NR")
+# Ganze Platzhaltertexte, wie die OCR sie als ein Wort liest (ohne Klammern und Leerzeichen: "PERSONA" aus
+# "[PERSON A]", "PLZORT" aus "[PLZ ORT]", "STEUER-ID"); ein Bruchstück ist der Anfang eines solchen Texts
+_PLATZHALTER_KOMPAKT = _PLATZHALTER_WOERTER + tuple(
+    f"{wort}{zusatz}" for wort in ("PERSON", "FAMILIE") for zusatz in "ABCDEFGHIJKLMNOPQRSTUVWXYZ") + (
+    "STEUER-ID", "STEUER-NR", "VERTRAGS-NR", "AUSWEIS-NR", "KINDERGELD-NR", "PLZORT")
+_PLATZHALTER_NUMMER_RE = re.compile(r"(?:PERSON|FAMILIE)\d{1,3}")     # ab der 27. Person: "[PERSON 27]"
+_KLAMMER_OCR = "]IJL1|)}!"              # so liest die OCR die schließende Klammer eines Platzhalters ("ORTI", "PERSONAJ")
 # Rollen-/Funktionswörter, hinter denen Personennamen stehen (zusätzlich zu den Personen-Etiketten)
 _ROLLEN = ("Vorstand", "Vorstände", "Vorstandsvorsitzender", "Vorstandsvorsitzende", "Aufsichtsrat",
            "Vorsitz Aufsichtsrat", "Vorsitzender des Aufsichtsrats", "Vorsitzende des Aufsichtsrats",
@@ -1194,14 +1206,29 @@ def _religion_geschwaerzt(profil) -> bool:
     return stufe is None or "religion" in stufe.get("aktive", ())
 
 
-def _platzhalter_bruchstueck(wort: str) -> bool:
-    """OCR-Bruchstück eines Platzhalters ("PERS", "ORTI]", "[PLZ")?"""
+def _platzhalter_bruchstueck(wort: str, weit: bool = False) -> bool:
+    """OCR-Bruchstück eines Platzhalters ("PERS", "ORTI]", "[PLZ")? Platzhalter stehen in Versalien: ein Wort mit
+    Kleinbuchstaben ist nie ihr Bruchstück, ebenso wenig ein Wort in Versalien, das nur mit einem Platzhalterwort
+    beginnt ("Ortmann", "Steuernagel", "Finke", "Ibanez", "Personnaz", "ORTMANN", "FINK" – Nachbesserung 10, Nachtrag:
+    bisher wurde die Großschreibung erst nach upper() geprüft und jeder Wortanfang mit einem Platzhalterwort genügte;
+    solche Namen übergingen die Namensregeln der Selbstkontrolle). weit=True: jedes Wort in Versalien, das mit einem
+    Platzhalterwort beginnt (die bisherige Lesart – wo ein Bruchstück eine Prüfung auslöst statt sie zu überspringen,
+    _block_ende, bleibt sie)."""
     if "[" in wort or "]" in wort:
         return True
-    w = wort.strip("()|!.,:;").upper()
+    w = wort.strip("()|!.,:;")
     if len(w) < 3 or not w.isupper():
         return False
-    return any(p.startswith(w) or (len(w) >= 4 and w.startswith(p)) for p in _PLATZHALTER_WOERTER)
+    if weit:
+        return any(p.startswith(w) or (len(w) >= 4 and w.startswith(p)) for p in _PLATZHALTER_WOERTER)
+    # ohne bis zu zwei Zeichen, zu denen die OCR die Klammer las, der Anfang eines ganzen Platzhaltertexts ("PERS",
+    # "PERSONA", "ORTI", "STEUER-ID") – ein Wort, das nur mit einem Platzhalterwort beginnt, nicht ("ORTMANN", "FINK")
+    kerne = [w]
+    for _ in range(2):
+        if kerne[-1][-1:] and kerne[-1][-1] in _KLAMMER_OCR and len(kerne[-1]) > 3:
+            kerne.append(kerne[-1][:-1])
+    return any(p.startswith(k) for k in kerne for p in _PLATZHALTER_KOMPAKT) or any(
+        _PLATZHALTER_NUMMER_RE.fullmatch(k) for k in kerne)
 
 
 def _personenzeile(zeile: str, ms: int, me: int) -> tuple:
@@ -2130,7 +2157,8 @@ class _Seitenpruefung:
         if not woerter:
             return True
         if any(w.strip(".,:").lower() in _ANREDEN for w in woerter) or any(
-                _platzhalter_bruchstueck(w) for w in woerter if "[" in w or "]" in w or w.strip("()|!.,:;").isupper()):
+                _platzhalter_bruchstueck(w, weit=True) for w in woerter
+                if "[" in w or "]" in w or w.strip("()|!.,:;").isupper()):
             return True
         for art in ("person", "kennung", "datum_geburt"):
             index = self.w.index(art)

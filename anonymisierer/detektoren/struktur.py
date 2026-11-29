@@ -33,6 +33,7 @@ import datetime
 import functools
 import math
 import re
+import threading
 from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
@@ -980,6 +981,47 @@ def _nachname_hinten(text: str, hinten: list) -> bool:
         and not _wissen_frage("ist_vorname", letzter.split("-")[0])
 
 
+# Ziel des Sprungs über führende Anreden und Titel je (Stelle, Grenze) im zuletzt geprüften Text dieses Threads
+# (Nachtrag N10, GT-05): ruft eine Regel namen_spanne an jeder Anrede einer langen Folge auf („Frau Frau Frau …“ in einer
+# Zeile), springt jeder Aufruf über denselben Rest – ohne Merkliste quadratisch (20 000 Zeichen 10 s). Das Ziel hängt nur
+# von Text, Stelle und Grenze ab; ein späterer Aufruf an einer übersprungenen Stelle setzt dort an, wo der frühere
+# weiterlas, und liefert dieselbe Spanne.
+_ANREDE_SPRUNG = threading.local()
+
+
+def _anreden_ueberspringen(text: str, i: int, grenze: int) -> int:
+    """Anfang des ersten Worts ab i (i: Wortanfang), das keine führende Anrede und kein Titel ist (namen_spanne: sie
+    gehören nicht zur Spanne; ein Adelstitel oder ein Wort vor „, Großbuchstabe“ zählt nicht als solche); -1, wenn die
+    Folge vorher endet – kein Wort mehr oder kein einzelnes Leerzeichen dahinter: dann gibt es keine Spanne."""
+    merk = getattr(_ANREDE_SPRUNG, "merk", None)
+    if merk is None or merk[0] is not text:
+        merk = (text, {})
+        _ANREDE_SPRUNG.merk = merk
+    ziel = merk[1].get((i, grenze))
+    if ziel is not None:
+        return ziel
+    besucht, j, ziel = [], i, -1
+    while j < grenze:
+        m = _NAME_TOKEN_RE.match(text, j, grenze)
+        if not m:
+            break
+        tok, te = m.group(0), m.end()
+        k = tok.casefold()
+        vor_komma = te + 2 < grenze and text[te] == "," and text[te + 1] == " " and text[te + 2].isupper()
+        if (k.rstrip(".") in ADELSTITEL and tok[0].isupper()) or not (k in _ANREDEN or _wort_ist_titel(tok)) \
+                or vor_komma:
+            ziel = j
+            break
+        besucht.append(j)
+        j = te
+        if not (j + 1 < grenze and text[j] == " " and text[j + 1] not in " \t\n"):
+            break
+        j += 1
+    for b in besucht:
+        merk[1][(b, grenze)] = ziel
+    return ziel
+
+
 def namen_spanne(text: str, pos: int, grenze: int, komma: bool = True, max_woerter: int = 6,
                  kalender: bool = False):
     """Name ab pos: Anreden/Titel vorn werden übersprungen (gehören nicht zur Spanne), dann groß
@@ -988,13 +1030,16 @@ def namen_spanne(text: str, pos: int, grenze: int, komma: bool = True, max_woert
     Feldbezeichnern, Funktions- und Allerweltswörtern. Ein Wochentag oder Monat beginnt einen Namen nur mit Namen
     dahinter ("Freitag, Jonas") oder mit kalender=True – an einem Ort für Personen (Personen-Etikett,
     Unterschriftszeile, Personenspalte: "Gesprächspartner: Freitag, 14.11.2026", "Mit freundlichen Grüßen" ⏎ "Juni"),
-    wenn er dort nicht als Datum steht ("Montag bis Freitag", Nachprüfung NP-06). Liefert NamensSpanne oder None."""
+    wenn er dort nicht als Datum steht ("Montag bis Freitag", Nachprüfung NP-06). Liefert NamensSpanne oder None.
+    max_woerter: mindestens 1."""
     i = pos
     while i < grenze and text[i] in " \t":
         i += 1
     woerter = []          # (start, ende, art) art: "name" | "partikel" | "titel" | "initiale"
     komma_index = None    # Index in woerter, ab dem der Teil hinter dem Komma beginnt
-    j = i
+    j = _anreden_ueberspringen(text, i, grenze)     # Anrede/Titel vor dem Namen gehört nicht dazu
+    if j < 0:
+        j = grenze                                   # dahinter kein Wort: keine Spanne
     while j < grenze:
         m = _NAME_TOKEN_RE.match(text, j, grenze)
         if not m:
@@ -1007,8 +1052,6 @@ def namen_spanne(text: str, pos: int, grenze: int, komma: bool = True, max_woert
         if k.rstrip(".") in ADELSTITEL and tok[0].isupper():
             woerter.append((ts, te, "name" if vor_komma else "adel"))
             j = te
-        elif not woerter and (k in _ANREDEN or _wort_ist_titel(tok)) and not vor_komma:
-            j = te                                   # Anrede/Titel vor dem Namen gehört nicht dazu
         elif woerter and _wort_ist_titel(tok):
             woerter.append((ts, te, "titel"))
             j = te

@@ -295,6 +295,16 @@ def _wissen_art(wort: str) -> tuple:
     return name, allerwelt, sache, etikett
 
 
+# Längstes Wort, das _ist_sachwort als Kompositum aus zwei Allerweltswörtern prüft (Nachtrag N10, GT-02): jeder Teil
+# muss selbst ein Eintrag der Wissensbasis sein – längste Vergleichsform 38 Zeichen, dazu höchstens drei Zeichen
+# Beugungsendung (wissen._ENDUNGEN), zusammen also höchstens 2 × 41 = 82 Zeichen (das prüft
+# test_gt02_grenze_deckt_jedes_kompositum_der_wissensbasis). Bis zu dieser Länge ist das Ergebnis dasselbe wie ohne
+# Grenze; nur ein Wort mit Zeichen, die das Normalisieren entfernt (weiche Trennstriche, Null-Breiten-Zeichen), könnte
+# länger sein – es bleibt dann Namenskandidat, die schützende Richtung. Ohne Grenze wuchs die Prüfung quadratisch mit
+# der Wortlänge (je Teilungsstelle ein neues Normalisieren und Nachschlagen: 8 000 Zeichen 11 s).
+_KOMPOSITUM_MAX_LAENGE = 96
+
+
 def _ist_sachwort(wort: str) -> bool:
     """Großgeschriebenes Nicht-Namenswort: Stopplisten-Eintrag (auch gebeugt: Mitversichertes, Kunden),
     Allerweltswort der Wissensbasis, Etikett der Wissensbasis (Hauptfahrer, Sozius), Kompositum mit Sachwort-Endung
@@ -321,8 +331,8 @@ def _ist_sachwort(wort: str) -> bool:
         if _wissen_art(teil)[1]:
             return True
     # Kompositum aus zwei Allerweltswörtern der Wissensbasis ("Schadenkatalog": "laut Schadenkatalog" ist kein Name;
-    # Abnahme 4, Gegenprobe der Zugangscodes)
-    if "-" not in w and len(w) >= 9:
+    # Abnahme 4, Gegenprobe der Zugangscodes) – nur bis _KOMPOSITUM_MAX_LAENGE Zeichen
+    if "-" not in w and 9 <= len(w) <= _KOMPOSITUM_MAX_LAENGE:
         for i in range(4, len(w) - 4):
             if _wissen_art(w[:i].capitalize())[1] and _wissen_art(w[i:].capitalize())[1]:
                 return True

@@ -2431,6 +2431,8 @@ _ORGAN_ADRESSZEILE_RE = re.compile(r"(?i)^[ \t]*(?:herrn?|frau|firma|an|eheleute
 _ORGAN_KLEINWOERTER = frozenset({"von", "van", "vom", "zu", "zum", "zur", "de", "del", "della", "der", "den", "di",
                                  "da", "du", "dos", "das", "ten", "ter", "y", "le", "la", "und", "sowie"})
 _ORGAN_PLATZHALTER_RE = re.compile(r"\[[^\]\n]{1,40}\]")
+# Platzhalter oder ein Zeichen, das keine Namensaufzählung enthält (Ziffer, @, /, §, +, =, %, #, *)
+_ORGAN_ZELLE_STOERT_RE = re.compile(r"\[[^\]\n]{1,40}\]|([\d@/§+=%#*])")
 
 
 # Trenner der Pflichtangaben, wie die Texterkennung den Mittelpunkt liest: ein Zeichen mit Leerraum davor und dahinter
@@ -2439,32 +2441,71 @@ _ORGAN_PLATZHALTER_RE = re.compile(r"\[[^\]\n]{1,40}\]")
 _ORGAN_TRENNER_OCR_RE = re.compile(r"[ \t][-–—:+*»«°][ \t]|(?<=[^\W\d_][-–])[ \t]")
 
 
-def _organ_zellen_anfang(text: str, za: int, pos: int) -> int:
-    """Anfang der Zelle, in der pos steht: hinter dem letzten Trenner (Tabulator, ·, |, •, ;, Komma oder ein Zeichen
-    der Texterkennung für den Mittelpunkt, _ORGAN_TRENNER_OCR_RE) seit za."""
-    anfang = za
-    for i in range(pos - 1, za - 1, -1):
+def _organ_trenner_hinter(text: str, za: int, pos: int, bis: int) -> int:
+    """Stelle hinter dem letzten Trenner (Tabulator, ·, |, •, ;, Komma oder ein Zeichen der Texterkennung für den
+    Mittelpunkt, _ORGAN_TRENNER_OCR_RE) in text[bis:pos] – za ist der Anfang der Zeile –, ohne Trenner -1."""
+    for i in range(pos - 1, bis - 1, -1):
         if text[i] in "\t·|•;," or (text[i] in "-–—:+*»«°" and i > za and text[i - 1] in " \t"
                                      and i + 1 < len(text) and text[i + 1] in " \t"):
-            anfang = i + 1
-            break
-    return anfang
+            return i + 1
+    return -1
 
 
-def _organ_aufzaehlung(text: str, start: int, ze: int):
+def _organ_zellen_anfang(text: str, za: int, pos: int) -> int:
+    """Anfang der Zelle, in der pos steht: hinter dem letzten Trenner (_organ_trenner_hinter) seit za."""
+    anfang = _organ_trenner_hinter(text, za, pos, za)
+    return za if anfang < 0 else anfang
+
+
+class _ZeilenSuche:
+    """Gemerkte Suchen in einem Text (Nachtrag N10, GT-03): suche(regel, start, ende) und finde(zeichen, start, ende)
+    liefern genau regel.search(text, start, ende) bzw. text.find(zeichen, start, ende). Ob an einer Stelle ein Treffer
+    beginnt, hängt nur von Text, Stelle und Grenze ab, nicht vom Anfang der Suche (Rückschau und Zeilenanfang sehen den
+    ganzen Text): der Treffer einer früheren Suche mit derselben Grenze, der hinter dem neuen Anfang liegt, ist auch
+    der Treffer der neuen, und ohne Treffer dort gibt es auch dahinter keinen. So liest organ_spannen eine lange Zeile
+    mit vielen Organ-Etiketten nur einmal statt je Etikett bis zum Zeilenende (vorher quadratisch)."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self._merk = {}                         # (Regel oder Zeichen, Grenze) -> (Anfang der Suche, Ergebnis)
+
+    def suche(self, regel, start: int, ende: int):
+        alt = self._merk.get((regel, ende))
+        if alt is not None and alt[0] <= start and (alt[1] is None or alt[1].start() >= start):
+            return alt[1]
+        m = regel.search(self.text, start, ende)
+        self._merk[(regel, ende)] = (start, m)
+        return m
+
+    def finde(self, zeichen: str, start: int, ende: int) -> int:
+        alt = self._merk.get((zeichen, ende))
+        if alt is not None and alt[0] <= start and (alt[1] < 0 or alt[1] >= start):
+            return alt[1]
+        i = self.text.find(zeichen, start, ende)
+        self._merk[(zeichen, ende)] = (start, i)
+        return i
+
+
+def _organ_aufzaehlung(text: str, start: int, ze: int, suche: _ZeilenSuche | None = None):
     """(start, ende) der Namensaufzählung hinter einem Organ-Etikett (start = Ende des Etiketts) bis höchstens ze –
     oder None, wenn die Zelle hinter dem Etikett Fließtext, Ziffern oder ein Personenmerkmal enthält. Die Zelle endet
     am Zeilenende, an Tabulator, ·, |, •, ;, am nächsten Etikett und an der nächsten Pflichtangabe; die Aufzählung
-    endet zusätzlich am ersten Rollenwort oder an einer Anrede."""
+    endet zusätzlich am ersten Rollenwort oder an einer Anrede. suche: gemerkte Suchen der Zeile (_ZeilenSuche)."""
+    suche = suche or _ZeilenSuche(text)
     ende = ze
     for zeichen in "\n\f\t·|•;":
-        i = text.find(zeichen, start, ende)
+        i = suche.finde(zeichen, start, ende)
         if i >= 0:
             ende = i
     for regel in (_ORGAN_TRENNER_OCR_RE, _PFLICHTANGABE_RE, _ORGAN_ETIKETT_ALLG_RE):
-        m = regel.search(text, start, ende)
+        m = suche.suche(regel, start, ende)
         if m:
             ende = m.start()
+    # Ziffer, @, / … außerhalb eines Platzhalters: keine Namensaufzählung – vorab von vorn gesucht (dasselbe Ergebnis
+    # wie unten auf der Zelle), damit eine lange Zelle nicht je Etikett ganz gelesen wird („Vorstand://…, Vorstand://…“)
+    for m in _ORGAN_ZELLE_STOERT_RE.finditer(text, start, ende):
+        if m.group(1) is not None:
+            return None
     zelle = _ORGAN_PLATZHALTER_RE.sub(lambda m: "X" * len(m.group(0)), text[start:ende])
     if _ORGAN_PERSONENMERKMAL_RE.search(zelle) or re.search(r"[\d@/§+=%#*]", zelle):
         return None
@@ -2555,7 +2596,8 @@ def _organ_bloecke_pdf(text: str, seite) -> list:
             y0, y1, liste = reihen[-1]
             h = max(min(r.y1 - r.y0, y1 - y0), 0.1)
             if min(y1, r.y1) - max(y0, r.y0) >= 0.5 * h:
-                reihen[-1] = [min(y0, r.y0), max(y1, r.y1), liste + [z]]
+                liste.append(z)                     # anhängen statt kopieren (viele Zeilen in einer Reihe: linear)
+                reihen[-1][0], reihen[-1][1] = min(y0, r.y0), max(y1, r.y1)
                 continue
         reihen.append([r.y0, r.y1, [z]])
     bloecke, akt = [], []
@@ -2591,10 +2633,21 @@ def organ_spannen(text: str, seite=None, textmodell: bool = False) -> list:
             if not any(_PFLICHTANGABE_RE.search(text, zs, ze) for r in nachbarn for zs, ze in r):
                 continue                                # (b) keine Pflichtangabe in derselben oder benachbarten Zeile
             for zs, ze in reihe:
+                # Zellenanfang je Etikett wie _organ_zellen_anfang, aber rückwärts nur bis zum vorigen Etikett der
+                # Zeile; die Suchen nach dem Zellenende merkt sich _ZeilenSuche – so bleibt eine Zeile mit vielen
+                # Etiketten linear (Nachtrag N10, GT-03: 64 000 Zeichen „Vorstand: “ mit Pflichtangabe 14 s)
+                suche, anfang, voriges = _ZeilenSuche(text), zs, None
                 for m in ORGAN_ETIKETT_RE.finditer(text, zs, ze):
-                    if text[_organ_zellen_anfang(text, zs, m.start()):m.start()].strip():
+                    trenner = _organ_trenner_hinter(text, zs, m.start(), zs if voriges is None else voriges)
+                    if trenner >= 0:
+                        anfang = trenner
+                    elif voriges is not None:
+                        voriges = m.start()
+                        continue                        # ohne Trenner seit dem vorigen Etikett: es steht davor in der Zelle
+                    voriges = m.start()
+                    if text[anfang:m.start()].strip():
                         continue                        # Etikett nicht am Zellenanfang („z. Hd. …“, „wurde vom …“)
-                    spanne = _organ_aufzaehlung(text, m.end(), ze)
+                    spanne = _organ_aufzaehlung(text, m.end(), ze, suche)
                     if spanne:
                         aus.append(spanne)
     return sorted(set(aus))
