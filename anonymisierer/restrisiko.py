@@ -500,6 +500,9 @@ _ER_ABLEITUNG_RE = re.compile(r"(.{3,}?)s?(?:mitbe|be|ver|an|mit|unter|ein|auf|a
 # ("Hochdruckreiniger", "Kondenstrockner", "Heizlüfter", "Gabelstapler", "Spaziergänger", "Marder"; Abnahme 4 AB4U-04)
 _ER_GERAET_GRUNDWORT = personenkontext.ER_GERAET_GRUNDWORT
 _ER_GERAET_ALLEIN = frozenset(_ER_GERAET_GRUNDWORT)
+# Grundwörter dieser Liste, die eine Person nennen ("Spaziergänger", "Zahlungsempfänger"): als Kompositum eine Rolle,
+# kein Gerät (Nachbesserung 10, Runde 1)
+_ER_ROLLE_GRUNDWORT = ("gänger", "gaenger", "empfänger", "empfaenger")
 # Maschinen und Werkzeuge auf "-e" ("Die Fräse beschädigte das Erdkabel."; Abnahme 5 AB5U-09) – geprüft gegen die
 # Nachnamen der Wissensbasis (keiner ist einer); frei nur mit einem Schaden, den ein Gerät selbst anrichtet
 _GERAET_E_ALLEIN = frozenset(("fräse", "fraese", "säge", "saege", "walze", "raupe", "presse", "winde", "egge",
@@ -2585,7 +2588,7 @@ class _Seitenpruefung:
         if self.w.modul is None:
             return
         for s, e, begleiter, beleg in personenkontext.personenwort_kandidaten(self.text, self.w.modul,
-                                                                                beruf_nachname=True):
+                                                                                beruf_nachname=True, rollen=True):
             # auch hinter einem Begleiter ohne eigenen Namensbeleg ("Wir haben mit dem Onkel Grebl telefoniert.",
             # "… mit dem Kunden Leser …"; Abnahme 4 AB4-11): ein unbekanntes Wort kann der Name sein (Grundsatz P1) –
             # ausgenommen bleiben nur Wörter, die die Wissensbasis als gewöhnliche Wörter kennt (_personenwort_wort)
@@ -2636,6 +2639,17 @@ class _Seitenpruefung:
             hinten = _SATZENDE_RE.search(text, e, min(len(text), e + 160))
             satz_ende = hinten.start() if hinten else min(len(text), e + 160)
             if not self.w.frage("ist_beruf", wort):
+                # Nachbesserung 10, Runde 1 (Tor T1, Satz G „sach_subjekt“): eine Tätigkeit, die eine Person ausübt,
+                # hinter "arbeitet als" mit einer Sache als Satzgegenstand ("Die Kunden-App arbeitet als Bürokraft.",
+                # "Der KI-Bot arbeitet als Lagerhilfe.") – die Erkennung schwärzt sie dort nicht (Abnahme 4 AB3-06,
+                # Abnahme 7 A7-19): Sache oder Person? gemeldet (P2; 0230782 schwärzte sie, Tausch schwärzen -> melden).
+                # Nicht die Hilfe als Aufgabe einer Sache ("Die Software arbeitet als Eingabehilfe.")
+                if _ROLLE_ARBEIT_RE.search(text, satz_anfang, satz_ende) \
+                        and wissen_kontext.personen_taetigkeit(wort) \
+                        and wissen_kontext.sache_als_subjekt(text, m.start()):
+                    self.neu(s, e, "Tätigkeit einer Person hinter „als“ (Satzgegenstand eine Sache – oder eine Person?)",
+                             "form")
+                    continue
                 # ein Wort, das die Wissensbasis nicht als Beruf kennt, in einem Satz über Erwerbsarbeit ("Sie arbeitet
                 # als Putzfrau.", "Er jobbt als Erntehelfer."): ein möglicher Beruf (Abnahme 3 AB3-06) – kein
                 # Allerwelts-, Etikett- oder Ortswort, keine Rolle im Vorgang
@@ -4310,6 +4324,21 @@ class _Seitenpruefung:
                 and bool(schadentat) \
                 and self._satz_hat(s, e, _GERAET_SCHADEN_RE)
             sachwort = _sachwort_er(w) or geraet_frei
+            # Nachbesserung 10, Runde 1 (Tor T1, Satz G „geraet_subjekt“): ein Geräte-Kompositum ("Heizlüfter",
+            # "Wasserkocher") mit "der"/"die" als Täter eines Verbs, das nur eine Person tut ("Der Wasserkocher hat
+            # angerufen.", "Der Heizlüfter hat den Schaden gemeldet."; wie AB4-12 für "Der Becher"), oder eines
+            # Schadenverbs mit einem Geräteschaden im Satz ("Der Heizlüfter verursachte den Kurzschluss."; wie A7-09 für
+            # das Grundwort allein): Gerät oder Name (Spitz-, Haus- oder Familienname)? gemeldet, nie geschwärzt (P2).
+            # Rücknahme der Freigabe AB4U-04 für diese Sätze (0230782 meldete sie). Nicht: Rollen ("Spaziergänger",
+            # "Zahlungsempfänger"), das Objekt ("Den Heizlüfter hat …", "beschädigte die Kaffeemaschine"), hinter einer
+            # Präposition ("Mit dem Wasserkocher …"), ohne Tat ("Der Heizlüfter war eingeschaltet."), ein Schadenverb
+            # ohne Geräteschaden ("Der Gabelstapler beschädigte das Hochregal."; AB4U-04 bleibt)
+            if artikel_davor(i) and woerter[i - 1][2] in ("der", "die", "Der", "Die") and not objekt \
+                    and personenkontext.geraete_kompositum(w) and not w.casefold().endswith(_ER_ROLLE_GRUNDWORT) \
+                    and (person_tat or (schadentat_wort and self._satz_hat(s, e, _GERAET_SCHADEN_RE))) \
+                    and _PRAEP_VOR_ARTIKEL_RE.search(text, max(0, woerter[i - 1][0] - 12), woerter[i - 1][0]) is None:
+                self.neu(s, e, "Familienname mit Artikel (zugleich Gerät oder Tier?)", "name")
+                continue
             if geraet_frei:
                 # Nachbesserung 9 (Abnahme 7 A7-09): ein Geräte- oder Tier-Grundwort allein mit einem Geräteschaden ist
                 # nicht sicher eine Sache – auch ein Familienname ("Der Mixer hat den Kabelbrand verursacht.", "Der
@@ -6238,9 +6267,63 @@ def _ohne_platzhalter(woerter: list, boxen: list) -> list:
     return aus
 
 
+def _kasten(w) -> tuple:
+    return min(w[0], w[2]), min(w[1], w[3]), max(w[0], w[2]), max(w[1], w[3])
+
+
+def _nur_in_analyse(analyse: list, kontrolle: list, boxen: list) -> list:
+    """Sicherheitsnetz der Kontroll-OCR (Torverletzung V-T7-02, GT-01): Wörter, die die Texterkennung der ANALYSE auf
+    einer geänderten Scan-Seite außerhalb jeder Schwärzung und jedes Platzhalters gelesen hat und die die zweite
+    Texterkennung der AUSGABE an ihrer Stelle nicht liest (die Schwärzungen daneben ändern deren Zeilenbildung: „14467“
+    im eigenen PLZ-Feld stand im Bild, die Kontroll-OCR las es nicht mehr). Ein Wort gilt als gelesen, wenn sich ein
+    Wort der Kontroll-OCR mit mindestens 30 % der kleineren Fläche mit ihm deckt."""
+    sichtbar = [tuple(w) for w in _ohne_platzhalter([tuple(x) for x in analyse or ()], boxen)
+                if len(w) >= 5 and str(w[4]).strip()]
+    if not sichtbar:
+        return []
+    kaesten = sorted(_kasten(w) for w in kontrolle or () if len(w) >= 5 and str(w[4]).strip())
+    anfaenge = [k[1] for k in kaesten]
+    hoehe = max((k[3] - k[1] for k in kaesten), default=0.0)
+    aus = []
+    for w in sichtbar:
+        x0, y0, x1, y1 = _kasten(w)
+        flaeche = max((x1 - x0) * (y1 - y0), 1e-6)
+        gelesen = False
+        for i in range(bisect_left(anfaenge, y0 - hoehe), bisect_right(anfaenge, y1)):
+            kx0, ky0, kx1, ky1 = kaesten[i]
+            breite, hoch = min(x1, kx1) - max(x0, kx0), min(y1, ky1) - max(y0, ky0)
+            if breite > 0 and hoch > 0 and breite * hoch >= 0.3 * min(flaeche, max((kx1 - kx0) * (ky1 - ky0), 1e-6)):
+                gelesen = True
+                break
+        if not gelesen:
+            aus.append(w)
+    return aus
+
+
+def _netz_verdacht(seite, nr: int, woerter: list, quelle: str, w, platzhalter, nie, abgewaehlt, profil, felder,
+                   schwaerzungen, aktive, vorhanden: list) -> list:
+    """Verdacht an den Wörtern, die nur die Analyse-OCR las (_nur_in_analyse): dieselben Regeln wie für die Seite, auf
+    einem Seitenmodell nur aus diesen Wörtern (ohne Bildprüfungen); nur Stellen, die eines dieser Wörter berühren und
+    noch keinen Verdacht an derselben Lage haben."""
+    m = sm.seite_aufbauen(seite, nr, ocr_woerter=woerter, ocr_quelle=quelle)
+    netz = _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt or (), profil, felder or (), schwaerzungen,
+                          aktive=aktive)
+    kaesten = [fitz.Rect(_kasten(x)) for x in woerter]
+    alt = [fitz.Rect(r) for v in vorhanden for r in (v.rechtecke or ())]
+    aus = []
+    for v in netz:
+        rects = [fitz.Rect(r) for r in (v.rechtecke or ())]
+        if v.start < 0 or not any(r.intersects(k) for r in rects for k in kaesten):
+            continue
+        if any(r.intersects(a) for r in rects for a in alt):
+            continue
+        aus.append(v)
+    return aus
+
+
 def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "hoch", nie=None, wissen=None, *,
                        ocr_modus=None, winkel=None, bildbereiche=None, ocr_woerter=None, abgewaehlt=None,
-                       felder=None, abbruch=None, aktive=None, kammfelder=None) -> list:
+                       felder=None, abbruch=None, aktive=None, kammfelder=None, analyse_woerter=None) -> list:
     """Prüft die AUSGABE unabhängig von der Erkennung auf übrig gebliebene personenbezogene Daten.
 
     ausgabe_pfad: geschwärzte PDF; ocr: OcrDienst (oder ein Ersatz mit woerter()); platzhalter: Ersatztexte des
@@ -6253,7 +6336,9 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
     nicht geschwärzte Stellen), felder [Feld] (Formularfelder des Originals), abbruch (threading.Event), aktive
     (die gewählten Kategorien der Analyse: eine abgewählte Kategorie wie Religion ist kein Rest, Gegenprüfung V1),
     kammfelder {Seite: [{"rahmen", "kaesten", "gefuellt"}]} (Kammfelder der Scan-Seiten des Originals aus der OCR,
-    Seitenkoordinaten: Lage und Füllung der Kästchen – in der Ausgabe verdecken Schwärzungen die Linien).
+    Seitenkoordinaten: Lage und Füllung der Kästchen – in der Ausgabe verdecken Schwärzungen die Linien),
+    analyse_woerter {Seite: Wörter} (OCR der Analyse für GEÄNDERTE Scan-Seiten: was sie außerhalb der Schwärzungen las
+    und die Kontroll-OCR nicht, prüft das Sicherheitsnetz _nur_in_analyse mit).
     Rückgabe: Liste von Verdacht (seite 0-basiert, Rechtecke in Seitenkoordinaten nach remove_rotation)."""
     pfad = Path(ausgabe_pfad)
     w = _Wissen(wissen if wissen is not None else _wissen_laden())
@@ -6281,12 +6366,13 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
             if seite.rotation:
                 seite.remove_rotation()
             modus = ocr_modus.get(nr, "nein") if ocr_modus is not None else sm.ocr_entscheidung(seite)
-            woerter, quelle = None, "ocr"
+            woerter, quelle, kontroll_ocr = None, "ocr", False
             if modus in ("seite", "bilder"):
                 quelle = "ocr" if modus == "seite" else "bild"
                 if ocr_woerter is not None and nr in ocr_woerter:
                     woerter = [tuple(x) for x in ocr_woerter[nr]]
                 elif ocr is not None:
+                    kontroll_ocr = True
                     if modus == "seite":
                         w_nr = winkel.get(nr) if isinstance(winkel, dict) else winkel
                         woerter = _ocr_woerter_holen(ocr, pfad, nr, winkel=w_nr)
@@ -6299,10 +6385,14 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
                             woerter += _ocr_woerter_holen(ocr, pfad, nr, clip=fitz.Rect(bereich))
             schwaerzungen = _schwaerzungsrechtecke(seite)
             personen_schwaerzungen = []
+            nur_analyse = []
             if modus in ("seite", "bilder"):
+                boxen = _platzhalter_boxen(seite, nr, platzhalter) + schwaerzungen
+                if kontroll_ocr and (analyse_woerter or {}).get(nr):
+                    nur_analyse = _nur_in_analyse(analyse_woerter[nr], woerter, boxen)
                 if woerter:
                     personen_schwaerzungen = _personen_schwaerzungen(woerter, schwaerzungen)
-                    woerter = _ohne_platzhalter(woerter, _platzhalter_boxen(seite, nr, platzhalter) + schwaerzungen)
+                    woerter = _ohne_platzhalter(woerter, boxen)
                 if modus == "seite" and len(woerter or []) < SCAN_MIN_WOERTER:
                     # (fast) nichts gelesen – auch ganz ohne OCR (woerter None): Verdacht, außer die Seite ist
                     # nachweislich leer. Rauschen und Buchstabensalat bewerten erst ab viel mehr Wörtern.
@@ -6316,11 +6406,16 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
             m = sm.seite_aufbauen(seite, nr, ocr_woerter=woerter, ocr_quelle=quelle)
             # Ausrichtung und Schräglage der OCR (10-Tupel) – dieselben, mit denen das Seitenmodell die Zeilen bildet
             ausrichtung = _ocr.ausrichtung_der_woerter(woerter) if any(len(x) >= 10 for x in woerter or ()) else None
-            verdacht += _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt_je_seite.get(nr, ()), profil,
-                                       felder_je_seite.get(nr, ()), schwaerzungen,
-                                       scan_seite=seite if modus == "seite" else None, ausrichtung=ausrichtung,
-                                       aktive=aktive, kammfelder=(kammfelder or {}).get(nr) or (),
-                                       personen_schwaerzungen=personen_schwaerzungen)
+            seite_verdacht = _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt_je_seite.get(nr, ()), profil,
+                                            felder_je_seite.get(nr, ()), schwaerzungen,
+                                            scan_seite=seite if modus == "seite" else None, ausrichtung=ausrichtung,
+                                            aktive=aktive, kammfelder=(kammfelder or {}).get(nr) or (),
+                                            personen_schwaerzungen=personen_schwaerzungen)
+            if nur_analyse:
+                seite_verdacht += _netz_verdacht(seite, nr, nur_analyse, quelle, w, platzhalter, nie,
+                                                 abgewaehlt_je_seite.get(nr, ()), profil, felder_je_seite.get(nr, ()),
+                                                 schwaerzungen, aktive, seite_verdacht)
+            verdacht += seite_verdacht
     finally:
         doc.close()
     return verdacht

@@ -104,13 +104,17 @@ def detektoren_fuer(kontext: Kontext) -> list:
     return [e for e in REGISTER if kontext.profil in e.profile and e.kategorien & aktiv]
 
 
-def alle_treffer(dok, kontext: Kontext, fehler: list | None = None) -> list:
+def alle_treffer(dok, kontext: Kontext, fehler: list | None = None, abbruch=None) -> list:
     """Führt alle passenden Detektoren aus. Treffer werden geprüft (gültige Offsets, aktive Kategorie)
-    und an den Rändern von Leerraum befreit. Ausnahmen eines Detektors landen in `fehler`."""
+    und an den Rändern von Leerraum befreit. Ausnahmen eines Detektors landen in `fehler`. abbruch
+    (threading.Event): vor jeder Regel geprüft – gesetzt: seitenmodell.Abgebrochen (keine halben Treffer)."""
     aktiv = set(kontext.aktive) | IMMER_AKTIV
     laenge = len(dok.text)
     ergebnis = []
     for eintrag in detektoren_fuer(kontext):
+        if abbruch is not None and abbruch.is_set():
+            from ..seitenmodell import Abgebrochen
+            raise Abgebrochen()
         try:
             treffer = eintrag.funktion(dok, kontext) or []
         except Exception as e:  # eine kaputte Regel darf die übrigen nicht verhindern

@@ -4336,6 +4336,10 @@ class AnonymisiererApp:
                     self._log(f"✖ Namenserkennung konnte nicht geladen werden ({type(fehler).__name__}: {fehler}) "
                               f"– Namen werden in diesem Lauf NICHT erkannt!", "fehler")
             lauf = None
+            try:
+                _ki.lauf_beginnen()                     # neuer Lauf: die KI darf nach einer Zeitüberschreitung wieder
+            except Exception:                           # fragen (V-T8-02) – nie den Start stören
+                dateien.fehler_protokollieren(*sys.exc_info())
             if LaufWissen is not None and kann(analysiere_pdf, "lauf"):
                 try:
                     lauf = LaufWissen()

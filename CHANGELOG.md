@@ -36,7 +36,12 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
 - **Neu gemeldet** (Selbstkontrolle): jedes lesbare Wort direkt hinter Anrede und Amt („Herrn Notar …“, „Frau
   Rechtsanwältin …“), eine Anschrift hinter einer Person auch in einer Firmenzeile, ein einzelner Buchstabe hinter
   einem Kürzel-, Initialen- oder Handzeichen-Feld, ein kurzer Code hinter „Code“ und einem Schloss („Garagentor: Code
-  DH2“) und ein Hausname mit Schadenwort („Beim Bollesen ist der Keller vollgelaufen.“).
+  DH2“) und ein Hausname mit Schadenwort („Beim Bollesen ist der Keller vollgelaufen.“). Nach der Torprüfung
+  außerdem: ein Wort hinter einer Rolle im Vorgang („Fahrer Wasser ist ab Mittwoch erreichbar.“, „Versicherungsnehmer
+  Regen …“, Halter, Eigentümer, Antragsteller), eine Tätigkeit einer Person hinter „arbeitet als“, wenn der
+  Satzgegenstand eine Sache ist („Die Kunden-App arbeitet als Bürokraft.“; bisher geschwärzt, dann frei – jetzt
+  gemeldet), und ein zusammengesetztes Gerät als Täter („Der Wasserkocher hat angerufen.“, „Der Heizlüfter
+  verursachte den Kurzschluss.“) wie schon das Grundwort allein.
 - **Neu geschwärzt:** Zugangscodes hinter „Zum Öffnen“, „Entsperren“ oder „Zurücksetzen“ (auch mit „bitte“, „den
   Zahlencode“ oder „die PIN“ vor dem Wert), eine Anschrift hinter „wohnhaft“, „privat“, „Wohnsitz“ oder
   „Meldeanschrift“ auch in einer Firmenzeile, Stopp- und Kalenderwörter hinter Anrede und Amt sowie Namen hinter einer
@@ -53,7 +58,8 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
   Engine-Weg direkt aufrufen (Benchmark im Weg „engine“, Selbsttest, Domänenprobe ohne Oberfläche), setzen ihn nicht.
 - **Mehr erkannt:** Diagnosen, Medikamente und ICD-Codes auch ohne Etikett, wenn ein Satz sie einer Person zuschreibt
   („Frau L. hat Krebs“, „Herr M. nimmt Marcumar“, „Ja: Depression seit 2019“); abgeleitete Formen (Diabetiker,
-  zuckerkrank, depressiv, Antidepressiva); Stärken ohne Einheit („Ibuprofen 600“); Messwerte mit medizinischer Einheit;
+  zuckerkrank, depressiv, Antidepressiva), Mehrzahl und gebeugte Formen („Massagen“, „Implantate“, „Physiotherapien“);
+  Stärken ohne Einheit („Ibuprofen 600“); Messwerte mit medizinischer Einheit;
   Laborwerte hinter Etiketten wie „Befund:“; Diagnosen als Eigenschaft einer Person („ist bipolar“); Fachgebiete als
   Ort einer Behandlung („war stationär in der Psychiatrie“). Umgangssprachliche Kurzformen („hat Zucker“) werden in
   Dokumenten mit Personenbezug angeboten.
@@ -97,9 +103,13 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
   ein Name sein können, weiter. Sie ersetzt nie die Kategorie einer Schwärzung der Regeln und verschiebt nichts in eine
   abgewählte Kategorie.
 - **Zuverlässiger:** Eine Antwort mit unvollständiger oder doppelter Nummerierung oder falschem Aufbau gilt als
-  Ausfall – alle Stellen bleiben gemeldet. „Abbrechen“ wirkt sofort, auch während das Modell rechnet. Nach einem
-  Ausfall fragt das Programm im selben Dokument nicht mehr nach und bei den folgenden erst wieder, wenn LM Studio ein
-  geladenes Modell meldet. Eine Antwort darf insgesamt höchstens 4 Minuten dauern und höchstens 2 MB groß sein.
+  Ausfall – alle Stellen bleiben gemeldet. „Abbrechen“ wirkt sofort, auch während das Modell rechnet und während die
+  Namenserkennung lädt. Nach einem Ausfall fragt das Programm im selben Dokument nicht mehr nach und bei den
+  folgenden erst wieder, wenn LM Studio ein geladenes Modell meldet; nach einer Zeitüberschreitung fragt es im ganzen
+  Lauf nicht mehr (keine weitere volle Wartezeit je Dokument), erst der nächste Lauf wieder. Einen ganzen Satz oder
+  eine ganze Seite als Gesundheitsangabe oder Kennung bietet es nur an (nicht angehakt, Prüfgrund „KI-Fund nur
+  angeboten“) statt den Satz zu schwärzen; die Regeln schwärzen darin weiter. Eine Antwort darf insgesamt höchstens
+  4 Minuten dauern und höchstens 2 MB groß sein.
   Weiterleitungen gelten als Ausfall, Adressen mit Benutzername, Pfad oder Abfrage lehnt das Programm ab; ein nur
   angebotenes Modell oder ein Einbettungsmodell nimmt es nie.
 - `KI-testen.bat` gibt das Ergebnis als Rückgabewert weiter (0 bereit, 1 LM Studio nicht erreichbar, 2 Modell
@@ -110,34 +120,40 @@ KI-Zweitprüfung (Vorgabe: aus) nach Nr. 7 entlasten darf. Gegen Über-Schwärzu
 - Sehr lange Wörter als mögliche Namen, viele Organ-Etiketten in einer Fußzeile, lange Ziffernketten in der
   Selbstkontrolle und lange Folgen von Anreden in einer Zeile kosteten mit der Länge des Texts überproportional mehr
   Zeit. Diese Fälle wachsen jetzt gleichmäßig mit der Textlänge; die Ergebnisse sind dieselben.
-- Noch überproportional wachsen eine sehr lange einzelne Zeile mit vielen Gesundheitsbegriffen (eine Tarifübersicht
-  ganz ohne Zeilenumbruch) und Organ-Etiketten mit leerer Klammer vor dem Namen, tausendfach in einer Zeile; in
-  gewöhnlichen Unterlagen kommt beides kaum vor.
+- Auch eine sehr lange einzelne Zeile mit vielen Gesundheitsbegriffen (eine Tarifübersicht ganz ohne Zeilenumbruch)
+  wächst jetzt gleichmäßig: Briefkopf- und Antwortprüfung laufen je Zeile einmal. Noch überproportional wachsen
+  Organ-Etiketten mit leerer Klammer vor dem Namen, tausendfach in einer Zeile; in gewöhnlichen Unterlagen kommt das
+  kaum vor.
 
 #### Kehrseiten – bitte beachten
 
 - **Mehr Meldungen und Prüfaufwand bei Gesundheitsdokumenten:** Jede Ausgabe mit geschwärzten Gesundheitsangaben heißt
   „_PRUEFEN“, und angebotene Gesundheitsbegriffe (⚕) bleiben lesbar, bis Sie sie anhaken – bitte vor der Weitergabe
-  ansehen. Die Erkennung trifft nicht jede Angabe im Umfeld (Hilfsmittel, Zahnbefunde, Körperteile,
-  Mehrzahlformen wie „Massagen“ oder „Implantate“).
+  ansehen. Die Erkennung trifft nicht jede Angabe im Umfeld (Hilfsmittel, Zahnbefunde, Körperteile).
 - **Organnamen in mehrspaltigen Fußzeilen bleiben geschwärzt:** Steht der Name unter dem Etikett (mehrspaltige
   Fußzeile), fehlt der Doppelpunkt, steht das Organ in einer Kopfspalte oder im selben Textblock wie anderer Inhalt,
   wird er geschwärzt; in der Fundliste lässt er sich abwählen. In einem solchen Dokument zählt der Name als
   Personenbezug; Gesundheitsbegriffe etwa einer Tarifübersicht können dann geschwärzt statt angeboten werden.
 - **Mehr Meldungen der Selbstkontrolle** durch die neuen Regeln (Wort hinter Anrede und Amt, Namen mit dem Anfang
-  eines Platzhalters, Hausnamen mit Schadenwort) – auch auf Wörtern, die nicht geheim sind.
+  eines Platzhalters, Hausnamen mit Schadenwort, Wort hinter einer Rolle im Vorgang, Tätigkeit hinter „arbeitet als“
+  mit einer Sache, Gerät als Täter) – auch auf Wörtern, die nicht geheim sind („Der Heizlüfter verursachte den
+  Kurzschluss.“ wird gemeldet).
 - **Mit KI:** Eine Stelle, die das Modell als unbedenklich einstuft, wird nicht mehr gemeldet, aber weiter angezeigt;
   ob sie geheim ist, zeigt erst der Blick in die Vorschau.
 - **Scans:** Manche Werte findet die Erkennung auf Scans nicht (etwa eine Postleitzahl in einem eigenen Formularfeld
-  oder eine Nummer in einer Tabelle ohne Spaltenkopf), und die Selbstkontrolle meldet sie nicht immer. Scans bitte
-  besonders sorgfältig in der Vorschau ansehen.
+  oder eine Nummer in einer Tabelle ohne Spaltenkopf), und die Selbstkontrolle meldet sie nicht immer. Liest ihre
+  zweite Texterkennung auf einer geänderten Scan-Seite ein Wort nicht mehr, das die erste außerhalb der Schwärzungen
+  las, prüft sie dieses Wort jetzt mit (Sicherheitsnetz). Scans bitte besonders sorgfältig in der Vorschau ansehen.
 
 #### Für Entwickler
 
 - Version 0.9.1 (Programm, EXE-Versionsinfo, CHANGELOG).
 - Neue Tests: tests/test_gegenpruefung_organe.py, tests/test_gegenpruefung_gesundheit.py,
   tests/test_gegenpruefung_ki.py, tests/test_integration_n10.py, tests/test_nachtrag_n10_laufzeit.py,
-  tests/test_nachtrag_gesundheit.py.
+  tests/test_nachtrag_gesundheit.py, tests/test_n10_tore_r1.py (Torprüfung, Runde 1).
+- `ki.lauf_beginnen()` hebt die Sperre nach einer Zeitüberschreitung auf; die Oberfläche ruft es zu Beginn jedes
+  Laufs. `restrisiko_pruefen(…, analyse_woerter=…)` nimmt die Wörter der ersten Texterkennung geänderter
+  Scan-Seiten für das Sicherheitsnetz; `schwaerze_pdf(…, ki_angeboten=…)` setzt den Prüfgrund „KI_ANGEBOTEN“.
 - Schnittstellen: `auftrag.schwaerz_parameter` gibt `gesundheit_geschwaerzt` an `schwaerze_pdf`; `ki.EINSTELLUNG` hat
   den Schlüssel `nur_schalter`; `ki.verdacht_pruefen` liefert `VerdachtPruefung(bleibt, entfallen, hinweise)`;
   `ki.Dienst.urteile` und `ki.Dienst.personendaten` werfen bei Ausfall oder Schemafehler `KiFehler`.

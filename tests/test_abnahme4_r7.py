@@ -762,15 +762,19 @@ def test_n6_objekt_gegenproben(text, name):
 @pytest.mark.parametrize("text, wort, gemeldet", [
     ("Der Marder beschädigte die Zündkabel im Motorraum.", "Marder", True),        # N9 A7-09
     ("Der Toaster verursachte den Küchenbrand am Morgen.", "Toaster", True),       # N9 A7-09
-    ("Der Heizlüfter hat den Brand im Bad verursacht.", "Heizlüfter", False),
-    ("Der Kondenstrockner verursachte den Wasserschaden im Keller.", "Kondenstrockner", False),
+    # Nachbesserung 10, Runde 1 (Tor T1, Satz G): Geräte-Kompositum mit Geräteschaden gemeldet wie das Grundwort allein
+    ("Der Heizlüfter hat den Brand im Bad verursacht.", "Heizlüfter", True),
+    ("Der Kondenstrockner verursachte den Wasserschaden im Keller.", "Kondenstrockner", True),
     ("Der Gabelstapler beschädigte das Hochregal.", "Gabelstapler", False),
     ("Der Hochdruckreiniger hat die Fassadendämmung beschädigt.", "Hochdruckreiniger", False),
     ("Der Spaziergänger bemerkte den Rauch zuerst.", "Spaziergänger", False),
 ])
 def test_ab4u_04_geraete_und_rollen_ohne_meldung(text, wort, gemeldet):
     """Komposita und Rollen ohne Meldung. Nachbesserung 9 (Abnahme 7 A7-09): ein Geräte- oder Tier-Grundwort allein
-    mit Artikel („Der Marder“, „Der Toaster“) wird gemeldet, nie geschwärzt – dieselbe Gestalt ließ Familiennamen still."""
+    mit Artikel („Der Marder“, „Der Toaster“) wird gemeldet, nie geschwärzt – dieselbe Gestalt ließ Familiennamen still.
+    Nachbesserung 10, Runde 1 (Tor T1, Satz G „geraet_subjekt“, Bestwert 0230782 gemeldet): ein Geräte-Kompositum mit
+    einem Geräteschaden im Satz ebenso (Heizlüfter, Kondenstrockner); ohne Geräteschaden (Gabelstapler,
+    Hochdruckreiniger) und Rollen (Spaziergänger) bleibt AB4U-04."""
     assert any(wort in t for t, _ in _verdacht(text)) == gemeldet, _verdacht(text)
     assert wort in _ausgabe(text)[0]
 

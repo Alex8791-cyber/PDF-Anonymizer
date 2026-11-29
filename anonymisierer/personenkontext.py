@@ -620,6 +620,14 @@ PERSONENWORT_DAVOR_RE = re.compile(r"(?<![\wäöüß])" + _PERSONENWORT + r"[ \t
 # über eine Tabellenzelle ("Mieter ⇥⇥ Objekt" ist ein Tabellenkopf)
 _PERSONENWORT_NAME_RE = re.compile(r"(?<![\wäöüß\-])" + _PERSONENWORT +
                                    r"[ ]{1,2}([A-ZÄÖÜ][a-zäöüß]{2,}(?:-[A-ZÄÖÜ][a-zäöüß]+)?)(?![\wäöüß\-])")
+# Rollen eines Vorgangs, die die Erkennung nicht als Personenwort führt (Fahrer, Halter, Versicherungsnehmer …): die
+# Selbstkontrolle meldet ein Allerweltswort dahinter wie hinter einem Personenwort (Torverletzung V-T1-01, Satz G:
+# „Fahrer Wasser ist ab Mittwoch telefonisch erreichbar.“, „Am Montag hat Versicherungsnehmer Wald unterschrieben.“)
+_ROLLE_VORGANG = (r"(?:Fahrer(?:in|s)?|Beifahrer(?:in|s)?|Halter(?:in|s)?|Eigentümer(?:in|s)?|"
+                  r"Versicherungsnehmer(?:in|s)?|Antragsteller(?:in|s)?)")
+_ROLLE_VORGANG_VORAB_RE = re.compile(_ROLLE_VORGANG + r"[ ]{1,2}[A-ZÄÖÜ]")
+_ROLLE_VORGANG_NAME_RE = re.compile(r"(?<![\wäöüß\-])" + _ROLLE_VORGANG +
+                                    r"[ ]{1,2}([A-ZÄÖÜ][a-zäöüß]{2,}(?:-[A-ZÄÖÜ][a-zäöüß]+)?)(?![\wäöüß\-])")
 
 
 # Präposition oder Satzteil vor dem Personenwort ("Laut Nachbar Grohe", "Rücksprache mit Nachbar Grohe", "über Kollege
@@ -748,20 +756,24 @@ def _personenwort_wort(w: str, wissen, beruf_nachname: bool = False) -> bool:
     return True
 
 
-def personenwort_kandidaten(text: str, wissen=None, beruf_nachname: bool = False) -> list:
+def personenwort_kandidaten(text: str, wissen=None, beruf_nachname: bool = False, rollen: bool = False) -> list:
     """(start, ende, begleiter, beleg) aller Wörter direkt hinter einem Personenwort, die ein Name sein können
     (_personenwort_wort) – unabhängig davon, ob die Erkennung sie schwärzt. begleiter: ein Begleiter steht davor ("beim
     Nachbarn", "dem Zeugen"); beleg: das Wort selbst spricht für einen Namen (Vor- oder Nachname der Wissensbasis, auch
     mehrdeutig, Gestalt eines Familiennamens, Marke). Für die Selbstkontrolle: was die Erkennung nicht schwärzt, meldet
     sie an seiner Stelle – auf der Textebene und auf OCR-Seiten (Abnahme 3 AB3-03, AB3-04); mit beruf_nachname auch ein
-    Berufswort, das zugleich ein Familienname ist ("Wir waren beim Nachbarn Koch zu Besuch.")."""
-    if not text or not _PERSONENWORT_VORAB_RE.search(text):
+    Berufswort, das zugleich ein Familienname ist ("Wir waren beim Nachbarn Koch zu Besuch."); mit rollen auch hinter
+    einer Rolle im Vorgang (Fahrer, Halter, Versicherungsnehmer …; nur die Selbstkontrolle – Torverletzung V-T1-01)."""
+    if not text or not (_PERSONENWORT_VORAB_RE.search(text) or (rollen and _ROLLE_VORGANG_VORAB_RE.search(text))):
         return []
     wissen = _wissen_oder_modul(wissen)
     if wissen is None:
         return []
     aus = []
-    for m in _PERSONENWORT_NAME_RE.finditer(text):
+    treffer = list(_PERSONENWORT_NAME_RE.finditer(text))
+    if rollen:
+        treffer += list(_ROLLE_VORGANG_NAME_RE.finditer(text))
+    for m in treffer:
         w = m.group(1)
         if not _personenwort_wort(w, wissen, beruf_nachname) \
                 or text[m.end(1):m.end(1) + 3].lstrip(" \t").startswith(":"):
@@ -1064,14 +1076,15 @@ def personenwort_allerwelt(text: str, wissen=None) -> list:
     telefonierte mit Kollegen Wasser.") oder mit einer Kontaktangabe dahinter – für die Selbstkontrolle, die sie meldet
     (Abnahme 5 A5-05, Grundsatz P2: Alltagswort oder Familienname). Hinter einem Begleiter ("Er hat dem Nachbarn
     Wasser abgegraben.", "Beim Nachbarn Regen gemessen.") ist das Wort ein Satzteil und bleibt frei; ebenso Kalender-,
-    Lage-, Leer- und Verweiswörter, Wörter mit Substantiv-Endung, Organisationswörter und Etiketten."""
-    if not text or not _PERSONENWORT_VORAB_RE.search(text):
+    Lage-, Leer- und Verweiswörter, Wörter mit Substantiv-Endung, Organisationswörter und Etiketten. Ebenso hinter einer
+    Rolle im Vorgang (Fahrer, Halter, Versicherungsnehmer …; _ROLLE_VORGANG)."""
+    if not text or not (_PERSONENWORT_VORAB_RE.search(text) or _ROLLE_VORGANG_VORAB_RE.search(text)):
         return []
     wissen = _wissen_oder_modul(wissen)
     if wissen is None:
         return []
     aus = []
-    for m in _PERSONENWORT_NAME_RE.finditer(text):
+    for m in [*_PERSONENWORT_NAME_RE.finditer(text), *_ROLLE_VORGANG_NAME_RE.finditer(text)]:
         w = m.group(1)
         k = w.casefold()
         try:

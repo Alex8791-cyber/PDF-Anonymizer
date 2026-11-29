@@ -62,6 +62,7 @@ HINWEIS_FIRMENANSCHRIFT, HINWEIS_ABSENDER, ANZEIGE_TITEL.
 from __future__ import annotations
 
 import re
+import threading
 from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import NamedTuple
@@ -164,6 +165,7 @@ def _rang(kategorie: str) -> int:
 
 
 _QUELLE_KI = "ki.zweitpruefung"        # Quelle der KI-Zweitprüfung (detektoren/ki_zweitpruefung.QUELLE)
+_QUELLE_KI_ANGEBOT = "ki.zweitpruefung.angebot"   # ganzer Satz / ganze Seite: nur angeboten (V-T8-03)
 
 
 def _wissen_modul():
@@ -204,6 +206,8 @@ MELDUNG_RELIGION = ("Das Dokument enthält Angaben zur Religion bzw. Konfession 
                     "sind nach Art. 9 DSGVO besonders geschützt. Sie stehen in der Fundliste, sind aber nicht angehakt "
                     "und bleiben deshalb lesbar. Zum Schwärzen bitte anhaken – oder die Schutzstufe „Maximal“ wählen.")
 HINWEIS_ANGEBOTEN = "angeboten, nicht angehakt"
+HINWEIS_KI_ANGEBOT = ("KI-Fund nur angeboten: ein ganzer Satz bzw. eine ganze Seite passt nicht zur genannten Art – "
+                      "bitte ansehen und bei Bedarf anhaken")
 HINWEIS_BESTANDTEIL = "nur als Namensbestandteil erkannt"
 HINWEIS_WEITERGABE = "aus einem anderen Dokument dieses Laufs übernommen"
 _GESUNDHEIT_ANZEIGE = {"diagnose": "Diagnosen", "medikament": "Medikamente"}
@@ -1372,7 +1376,8 @@ def _aehnliche_stellen(dok, werte) -> dict:
 
 
 def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch", kundenliste=None,
-                         lauf=None, hinweise=None, warnungen=None, meldungen=None, angebote=True) -> list:
+                         lauf=None, hinweise=None, warnungen=None, meldungen=None, angebote=True,
+                         abbruch=None) -> list:
     """Kern der Analyse auf einem Seitenmodell. Liefert die Funde (Format v2).
 
     Hinweis-Kategorien der Schutzstufe (Gesundheitsdaten in „hoch“/„ausgewogen“, sofern nicht selbst angehakt)
@@ -1381,7 +1386,8 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     alle nur auf allgemeinen Fachbegriffen beruhen und das Dokument keine Person nennt (Tarifübersicht). In
     „maximal“ sind sie aktiv und werden normal geschwärzt – getrennt zusammengeführt, damit ein Name darin seine
     eigene Stelle behält.
-    angebote=False (reine Text-Schnittstelle ohne Schutzstufe): nur die aktiven Kategorien, nichts angeboten."""
+    angebote=False (reine Text-Schnittstelle ohne Schutzstufe): nur die aktiven Kategorien, nichts angeboten.
+    abbruch (threading.Event): zwischen den Erkennungsregeln gesetzt -> Abgebrochen (V-T8-01)."""
     hinweise = [] if hinweise is None else hinweise
     text = dok.text
     aktive = set(aktive)
@@ -1389,7 +1395,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     kontext = Kontext(aktive | nur_hinweis, profil, whitelist, immer_schwaerzen, wissen=_wissen_modul(),
                       kundenliste=kundenliste, lauf=lauf)
     fehler: list = []
-    treffer = detektoren.alle_treffer(dok, kontext, fehler)
+    treffer = detektoren.alle_treffer(dok, kontext, fehler, abbruch=abbruch)
     treffer = _kammfelder.ohne_personenbezug(dok, treffer)     # Kammfeld-Werte ohne Personenbezug (Scans)
     for f in list(detektoren.LADEFEHLER) + fehler:
         _melde(meldungen, warnungen, "warnung", "ERKENNUNG_FEHLER",
@@ -1585,6 +1591,15 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     #    anderen Stelle (Arbeitgeber „Meier Bau GmbH“, Ort in „99423 Weimar“) seine eigene Stelle: wählt die Nutzerin
     #    die größere Stelle ab, bleibt der Name trotzdem nie lesbar.
     getrennt = nur_hinweis | (aktive & _gesundheit_kategorien())
+    # KI-Funde mit unpassender Gestalt (ganzer Satz, ganze Seite; V-T8-03) nur angeboten und für sich: sie verlängern
+    # keine Stelle der Regeln und nehmen keiner etwas weg
+    # (mit ihrer Weitergabe im Dokument: dieselbe Zeichenfolge an anderer Stelle; die Kandidaten der Regeln bleiben)
+    angebot_schluessel = {k.schluessel for k in kandidaten if k.quelle == _QUELLE_KI_ANGEBOT}
+    ki_angebot = [k for k in kandidaten if k.schluessel in angebot_schluessel
+                  and (k.quelle == _QUELLE_KI_ANGEBOT or k.quelle in _NEUTRALE_QUELLEN)]
+    if ki_angebot:
+        kandidaten = [k for k in kandidaten if not (k.schluessel in angebot_schluessel and (
+            k.quelle == _QUELLE_KI_ANGEBOT or k.quelle in _NEUTRALE_QUELLEN))]
     stellen = _zusammenfuehren([k for k in kandidaten if k.kategorie not in getrennt])
     stellen += _eingebettete_namen(stellen, [k for k in kandidaten if k.kategorie == "namen"], personen.zuordnung)
     belegte = sorted((s, e) for s, e, *_ in stellen)         # Stellen, die angehakt geschwärzt werden
@@ -1598,6 +1613,10 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             i = bisect_right(anfaenge, st[0])
             if i and belegte[i - 1][1] >= st[1]:
                 continue                  # ganz in einer angehakten Stelle: wird ohnehin geschwärzt
+            stellen.append(st)
+    for st in _zusammenfuehren(ki_angebot) if ki_angebot else ():
+        i = bisect_right(anfaenge, st[0])
+        if not (i and belegte[i - 1][1] >= st[1]):
             stellen.append(st)
 
     # 5) Funde
@@ -1648,6 +1667,10 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             anzeige = _anzeige(kategorie)
             ersatz = _platzhalter(kategorie)
         nur_angeboten = kategorie in nur_hinweis
+        # KI-Fund mit unpassender Gestalt (V-T8-03): nur angeboten – außer in „maximal“ (dort wird alles geschwärzt)
+        ki_angeboten = profil != "maximal" and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}
+        if ki_angeboten:
+            hinweis = _hinweise_verbinden(HINWEIS_KI_ANGEBOT, hinweis)
         gesund = _ist_gesundheit(kategorie)
         klasse = _fund_klasse(eintrag["klassen"]) if gesund else None
         vermutet = nur_angeboten and gesund and klasse != "sicher"
@@ -1657,7 +1680,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
                                       *_quellen_hinweise(eintrag["eigene"]))
         funde.append(_fund_bauen(dok, schl, kategorie, sorted(eintrag["stellen"]), eintrag["quellen"],
                                  eintrag["sicherheit"], anzeige, ersatz, hinweis, aus_je_fund.get(schl, ()),
-                                 an=not nur_angeboten))
+                                 an=not (nur_angeboten or ki_angeboten)))
         if gesund:
             funde[-1]["_klasse"] = klasse
             funde[-1]["_nur_ohne"] = eintrag["klassen"] - {"neutral"} == {"ohne"}
@@ -2664,6 +2687,41 @@ def _bildfunde(doc, dok, profil, ergebnis, warnungen, hinweise) -> list:
     return list(pruefung["funde"])
 
 
+_NER_VORLADEN: dict = {}                 # einmal je Prozess: {"faden": Thread} (_ner_vorladen)
+_NER_VORLADEN_SPERRE = threading.Lock()
+
+
+def _ner_laden_still() -> None:
+    try:
+        lade_ner()
+    except Exception:  # noqa: BLE001 - ein Fehler zeigt sich beim Aufruf der Analyse (Meldung NAMEN_INAKTIV)
+        pass
+
+
+def _ner_vorladen(aktive) -> None:
+    """Das Sprachmodell der Namenserkennung (beim ersten Dokument eines Prozesses rund 2 s) in einem Hilfsfaden laden,
+    während das PDF gelesen wird und die KI antwortet (Torverletzungen V-T8-01/V-T8-02): die Ladezeit überlagert die
+    Wartezeit, und „Abbrechen“ wirkt auch währenddessen (_ner_abwarten)."""
+    if "namen" not in aktive:
+        return
+    with _NER_VORLADEN_SPERRE:
+        if "faden" in _NER_VORLADEN:
+            return
+        faden = threading.Thread(target=_ner_laden_still, name="NER-Vorladen", daemon=True)
+        _NER_VORLADEN["faden"] = faden
+    faden.start()
+
+
+def _ner_abwarten(abbruch) -> bool:
+    """Wartet auf das Vorladen (_ner_vorladen) und sieht dabei alle 50 ms nach dem Abbruch; True = abgebrochen."""
+    faden = _NER_VORLADEN.get("faden")
+    while faden is not None and faden.is_alive():
+        if abbruch is not None and abbruch.is_set():
+            return True
+        faden.join(0.05)
+    return abbruch is not None and abbruch.is_set()
+
+
 def analysiere_pdf(pdf_pfad: Path, aktive: set[str], whitelist: list[str], immer_schwaerzen: list[str],
                    melde=None, fortschritt=None, abbruch=None, ocr=None, profil: str = "hoch",
                    kundenliste=None, lauf=None) -> dict:
@@ -2733,6 +2791,7 @@ def analysiere_pdf(pdf_pfad: Path, aktive: set[str], whitelist: list[str], immer
             _melde(meldungen, None, "hinweis", "FORMULAR_EINGEBRANNT",
                    f"{vorbereitung['zaehler']['formularfelder']} Formularfeld(er) gelesen – die Werte werden "
                    f"wie Seitentext geprüft.")
+        _ner_vorladen(aktive)              # Sprachmodell im Hintergrund, während OCR und KI lesen (V-T8-01/02)
         dienst = ocr
         if dienst is None:
             if hasattr(_ocr, "OcrDienst"):
@@ -2803,9 +2862,19 @@ def analysiere_pdf(pdf_pfad: Path, aktive: set[str], whitelist: list[str], immer
         _melde(meldungen, hinweise, "hinweis", "KI_ZWEITPRUEFUNG", ki_text)
     if melde:
         melde(f"   Erkennung läuft: {pdf_pfad.name} …")
-    ergebnis["funde"] = _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil=profil,
-                                             kundenliste=kundenliste, lauf=lauf, hinweise=hinweise,
-                                             warnungen=warnungen, meldungen=meldungen)
+    # „Abbrechen“ wirkt auch nach der KI (V-T8-01): beim Warten auf das Sprachmodell, zwischen den Erkennungsregeln und
+    # danach – ein abgebrochenes Dokument hat keine (halben) Funde
+    if _ner_abwarten(abbruch):
+        return abgebrochen()
+    try:
+        funde = _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil=profil,
+                                     kundenliste=kundenliste, lauf=lauf, hinweise=hinweise,
+                                     warnungen=warnungen, meldungen=meldungen, abbruch=abbruch)
+    except Abgebrochen:
+        return abgebrochen()
+    if abbruch is not None and abbruch.is_set():
+        return abgebrochen()
+    ergebnis["funde"] = funde
     ergebnis["funde"] += bildfunde                  # Lichtbilder; „maximal“: Bilder und Fotobereiche (fotos.py)
     if any(any(st.get("an", True) for st in f.get("stellen") or ()) for f in ergebnis["funde"]):
         # Auf den Seiten wird ohnehin geschwärzt, die Ausgabe entfernt die Nebenkanäle sowieso: dann ist der Fund in

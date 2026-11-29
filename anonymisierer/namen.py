@@ -19,6 +19,7 @@ from . import kennungsformen, personenkontext
 
 _NLP = None          # das geladene Sprachmodell (oder None)
 _NLP_FEHLER = None   # Begründung, falls nicht verfügbar
+_NLP_SPERRE = threading.Lock()   # nie zweimal gleichzeitig laden (Vorladen der Analyse, Oberfläche)
 _STUECK_LAENGE = 60_000   # Zeichen je spaCy-Aufruf (Stücke enden an Zeilenumbrüchen)
 
 
@@ -28,6 +29,14 @@ def lade_ner():
     global _NLP, _NLP_FEHLER
     if _NLP is not None or _NLP_FEHLER is not None:
         return _NLP
+    with _NLP_SPERRE:
+        if _NLP is not None or _NLP_FEHLER is not None:
+            return _NLP
+        return _lade_ner_jetzt()
+
+
+def _lade_ner_jetzt():
+    global _NLP, _NLP_FEHLER
     try:
         import spacy
         for modell in ("de_core_news_md", "de_core_news_sm"):

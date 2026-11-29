@@ -19,7 +19,8 @@ Datenschutz: Verbunden wird ausschließlich mit dem eigenen Rechner (127.0.0.1, 
 Weiterleitungen (eine Weiterleitung gilt als Ausfall). Eine andere Adresse lehnt das Modul ab. Läuft LM Studio nicht,
 ist kein Modell geladen oder fällt eine Anfrage aus (Zeitüberschreitung, Fehler, Antwort außerhalb des Schemas),
 arbeitet das Programm wie ohne KI und sagt das im Protokoll; nach einem Ausfall fragt es für dieses Dokument nicht
-mehr an (keine weiteren Wartezeiten) und für die folgenden erst wieder, wenn LM Studio auf die Modellabfrage antwortet.
+mehr an (keine weiteren Wartezeiten) und für die folgenden erst wieder, wenn LM Studio auf die Modellabfrage antwortet –
+nach einer Zeitüberschreitung im ganzen Lauf nicht mehr (lauf_beginnen: der nächste Lauf fragt wieder).
 
 Schnittstellen (LM Studio): GET /api/v1/models (ab 0.4), Rückfall GET /api/v0/models; GET /v1/models nur, wenn beide
 unbekannt sind (404, ältere Fassungen ohne Ladezustand); Antworten über POST /v1/chat/completions (OpenAI-kompatibel,
@@ -235,6 +236,14 @@ def _json_aus_text(text: str):
         raise
 
 
+def _ist_zeitueberschreitung(fehler) -> bool:
+    """Ist der Ausfall einer Anfrage eine Zeitüberschreitung (Frist der ganzen Anfrage, Socket-Zeitgrenze)?"""
+    for e in (fehler, getattr(fehler, "reason", None), getattr(fehler, "__cause__", None)):
+        if isinstance(e, TimeoutError):
+            return True
+    return "timed out" in str(fehler)
+
+
 class KiAbbruch(Exception):
     """Die Nutzerin hat den Lauf abgebrochen, während das Modell noch antwortete."""
 
@@ -322,6 +331,11 @@ def vorab(dok, melde=None, abbruch=None) -> str | None:
         return "KI-Zweitprüfung nicht möglich: unzulässige Adresse (nur der eigene Rechner ist erlaubt)."
     schluessel = dokument_schluessel(dok)
     d.dokument_beginnen(schluessel)
+    zeit = d.zeitueberschreitung()
+    if zeit is not None:
+        d.ausfall_vermerken(schluessel, zeit)
+        return (f"KI-Zweitprüfung in diesem Lauf ausgesetzt: LM Studio hat zuvor nicht rechtzeitig geantwortet ({zeit}) "
+                f"– es gelten nur die Regeln.")
     modell = d.modell()
     if modell is None:
         return ("KI-Zweitprüfung nicht möglich: LM Studio ist nicht erreichbar oder es ist kein Modell geladen – "
@@ -411,6 +425,7 @@ class Dienst:
         self.fehler: list = []
         self._ausfall = None                       # letzter Ausfall, bis eine neue Modellabfrage gelingt
         self._ausfall_dokumente: dict = {}         # Dokumentschlüssel -> Ausfalltext (dort keine Anfrage mehr)
+        self._zeitueberschreitung = None           # Text einer Zeitüberschreitung: bis zum nächsten Lauf keine Anfrage
         self._gelesen: set = set()                 # vorab gelesene Dokumente (der Detektor fragt dort nicht an)
 
     def modell(self) -> Modell | None:
@@ -442,6 +457,15 @@ class Dienst:
     def vorab_gelesen(self, schluessel) -> bool:
         return schluessel is not None and schluessel in self._gelesen
 
+    def lauf_beginnen(self) -> None:
+        """Ein neuer Lauf (Oberfläche: „Analysieren“): eine Zeitüberschreitung eines früheren Laufs gilt nicht mehr."""
+        with self._sperre:
+            self._zeitueberschreitung = None
+
+    def zeitueberschreitung(self) -> str | None:
+        """Text der Zeitüberschreitung, nach der dieser Lauf nicht mehr anfragt (V-T8-02), sonst None."""
+        return self._zeitueberschreitung
+
     def ausfall_vermerken(self, schluessel, text: str) -> None:
         with self._sperre:
             self._ausfall = text or "Ausfall"
@@ -457,6 +481,10 @@ class Dienst:
         frueher = self.ausfall(dokument)
         if frueher is not None:
             raise KiFehler(f"nach einem Ausfall in diesem Dokument ausgesetzt ({frueher})")
+        if self._zeitueberschreitung is not None:
+            # Torverletzung V-T8-02: Antwortet die Modellabfrage, hängt aber der Chat, kostete jedes weitere Dokument
+            # wieder die volle Zeitgrenze – nach einer Zeitüberschreitung fragt der Lauf nicht mehr an
+            raise KiFehler(f"in diesem Lauf nach einer Zeitüberschreitung ausgesetzt ({self._zeitueberschreitung})")
         modell = self.modell()
         if modell is None:
             raise KiFehler("LM Studio ist nicht erreichbar oder es ist kein Modell geladen")
@@ -480,6 +508,9 @@ class Dienst:
             except urllib.error.HTTPError as e:
                 raise KiFehler(f"LM Studio antwortet mit Fehler {e.code}") from e
             except (urllib.error.URLError, OSError) as e:
+                if _ist_zeitueberschreitung(e):
+                    with self._sperre:
+                        self._zeitueberschreitung = (f"keine Antwort innerhalb von {self.zeit_anfrage:g} s")
                 raise KiFehler(f"LM Studio nicht erreichbar oder Verbindung abgebrochen ({e})") from e
             except ValueError as e:
                 raise KiFehler(f"Antwort von LM Studio unlesbar ({e})") from e
@@ -570,6 +601,13 @@ def dienst() -> Dienst | None:
             except ValueError:
                 return None
         return _DIENST
+
+
+def lauf_beginnen() -> None:
+    """Ein neuer Lauf beginnt (Oberfläche: „Analysieren“): die KI darf nach einer Zeitüberschreitung wieder fragen."""
+    d = _DIENST
+    if d is not None:
+        d.lauf_beginnen()
 
 
 def zuruecksetzen() -> None:

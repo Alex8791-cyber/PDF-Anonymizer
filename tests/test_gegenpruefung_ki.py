@@ -704,7 +704,10 @@ def test_ki06_abbrechen_auch_bei_der_pruefung_der_nebenkanaele(lms, tmp_path):
 
 def test_ki07_nach_zeitueberschreitung_keine_weitere_wartezeit_im_dokument(lms, tmp_path):
     """LM Studio hängt (die Modellabfrage antwortet sofort): Analyse und Schwärzung desselben Dokuments warten
-    höchstens einmal; das nächste Dokument fragt erst nach einer erfolgreichen Modellabfrage wieder an."""
+    höchstens einmal; im selben Lauf fragt auch das nächste Dokument nicht mehr an (Torverletzung V-T8-02: sonst
+    kostete jedes weitere Dokument wieder die volle Zeitgrenze) – ohne KI bleiben dort alle mehrdeutigen Stellen
+    gemeldet; erst ein neuer Lauf (Oberfläche: „Analysieren“, ki.lauf_beginnen) fragt nach einer erfolgreichen
+    Modellabfrage wieder an."""
     lms.warten = 30
     ki.dienst().zeit_anfrage = 1.0
     pdf = _pdf(tmp_path / "a.pdf", ["Schadenmeldung Hausrat", "Der Fink meldete den Brand."])
@@ -715,7 +718,13 @@ def test_ki07_nach_zeitueberschreitung_keine_weitere_wartezeit_im_dokument(lms, 
     assert [v.text for v in aus["verdacht"]] == ["Fink"]       # die Stelle bleibt gemeldet …
     assert any("ausgesetzt" in h for h in _ki_hinweise(aus))   # … und das Protokoll sagt warum
     abfragen = len(lms.get)
-    analysiere_pdf(_pdf(tmp_path / "b.pdf", ["Ein anderes Dokument."]), set(), [], [], profil="hoch")
+    beginn = time.monotonic()
+    erg_b = analysiere_pdf(_pdf(tmp_path / "b.pdf", ["Ein anderes Dokument."]), set(), [], [], profil="hoch")
+    assert time.monotonic() - beginn < 0.9                     # keine weitere Wartezeit (Zeitgrenze 1 s)
+    assert len(lms.get) == abfragen and len(lms.chat) == 1     # derselbe Lauf fragt nicht mehr an …
+    assert any("in diesem Lauf ausgesetzt" in m["text"] for m in erg_b["meldungen"])   # … und sagt es
+    ki.lauf_beginnen()                                         # neuer Lauf: Modellabfrage, dann wieder angefragt
+    analysiere_pdf(_pdf(tmp_path / "c.pdf", ["Noch ein Dokument."]), set(), [], [], profil="hoch")
     assert len(lms.get) == abfragen + 1 and len(lms.chat) == 2
 
 

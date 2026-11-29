@@ -34,6 +34,7 @@ STANDARD_FREIGABE = True                             # „Freigabe vor Weitergab
 PROFILE = getattr(_muster, "PROFILE", None) or _attrappen.PROFILE
 # Grund der Engine („pruefen_gruende“), wenn eine Ausgabe nur wegen „Freigabe vor Weitergabe“ _PRUEFEN heißt
 FREIGABE_AUSSTEHEND = "Freigabe ausstehend"
+KI_ANGEBOT_QUELLE = "ki.zweitpruefung.angebot"   # Quelle eines nur angebotenen KI-Funds (detektoren/ki_zweitpruefung)
 
 
 # ----------------------------------------------------------------------
@@ -153,9 +154,14 @@ def auftrag_bauen(ergebnis: dict, zustaende: list, einzelstellen: bool, bereiche
     # ein Prüfgrund, weil die Erkennung nicht jede Gesundheitsangabe im Umfeld trifft (Gegenprüfung GP-L06/GU-04)
     gesund = sorted({str(f.get("kategorie")) for f, z in zip(ergebnis["funde"], zustaende, strict=True)
                      if f.get("kategorie") in _muster.GESUNDHEIT and z != "aus"})
+    # KI-Funde, die nur angeboten werden (ein ganzer Satz bzw. eine ganze Seite passt nicht zur genannten Art) und
+    # abgewählt bleiben: ein eigener Prüfgrund der Ausgabe (Torverletzung V-T8-03: schwärzen -> melden)
+    ki = sorted({str(f.get("kategorie")) for f, z in zip(ergebnis["funde"], zustaende, strict=True)
+                 if KI_ANGEBOT_QUELLE in (f.get("quellen") or ()) and z != "an"})
     return {"funde": angehakt + abgewaehlte_bilder,      # abgewählte Bilder gehen mit, zählen aber nicht als Haken
             "art9_abgewaehlt": art9,
             "gesundheit_geschwaerzt": gesund,
+            "ki_angeboten": ki,
             "ocr_cache": ergebnis.get("ocr_cache"),
             "modell": ergebnis.get("modell") if einzelstellen else None,
             "bereiche": bereiche, "stellen": stellen,
@@ -199,6 +205,8 @@ def schwaerz_parameter(auftrag: dict, freigabe: bool, profil: str, schwaerze_pdf
         kwargs["art9_abgewaehlt"] = list(auftrag["art9_abgewaehlt"])
     if auftrag.get("gesundheit_geschwaerzt") and kann(schwaerze_pdf, "gesundheit_geschwaerzt"):
         kwargs["gesundheit_geschwaerzt"] = list(auftrag["gesundheit_geschwaerzt"])
+    if auftrag.get("ki_angeboten") and kann(schwaerze_pdf, "ki_angeboten"):
+        kwargs["ki_angeboten"] = list(auftrag["ki_angeboten"])
     return kwargs
 
 

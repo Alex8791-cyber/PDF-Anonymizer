@@ -263,9 +263,9 @@ Bitte vor dem Einsatz lesen – das sind die Grenzen des Werkzeugs:
 - **Diagnosen, Krankheiten, Medikamente** – erkannt werden nur bekannte Begriffe aus den
   Wortlisten des Programms (auch abgeleitete Formen wie „Diabetiker“ oder „depressiv“) und ICD-10-Codes,
   und nur mit Gesundheitsbezug (z. B. hinter „Diagnose:“, „leidet an“ oder in einem Satz über eine
-  Person). Hilfsmittel, Zahnbefunde und Körperteile ohne Diagnose sowie Mehrzahlformen („Massagen“,
-  „Implantate“) erkennt es oft nicht. In „Ausgewogen“ sind sie nur angeboten (⚕, nicht angehakt) und
-  bleiben lesbar, wenn Sie sie nicht anhaken; ab „Hoch“ werden sie geschwärzt – in „Hoch“ außer in
+  Person), auch in der Mehrzahl und gebeugt („Massagen“, „Implantate“, „Physiotherapien“). Hilfsmittel,
+  Zahnbefunde und Körperteile ohne Diagnose erkennt es oft nicht. In „Ausgewogen“ sind sie nur angeboten (⚕,
+  nicht angehakt) und bleiben lesbar, wenn Sie sie nicht anhaken; ab „Hoch“ werden sie geschwärzt – in „Hoch“ außer in
   allgemeinen Zusammenhängen (siehe [Schutzstufen](#schutzstufen)).
 - **Beruf und Arbeitgeber** – nur mit Etikett („Beruf:“, „Arbeitgeber:“) oder im Satz
   („arbeitet als …“) und erst ab „Hoch“. **Familienstand und Einkommen** werden nicht erkannt.
@@ -282,7 +282,11 @@ Bitte vor dem Einsatz lesen – das sind die Grenzen des Werkzeugs:
   werden nicht geschwärzt, nur gemeldet. Gemeldet (nicht geschwärzt) werden außerdem ein Familienname mit Artikel im Satz einer Person („Laut
   Polizei hat der Schwarzl den Unfall gemeldet.“), ein Beruf, Titel oder eine Rolle hinter einem Personenwort („Kollege
   Pfarrer hat angerufen.“, „Kunde Halter wurde befragt.“), ein Wort mit Artikel, das zugleich Tier, Marke, Gerät oder
-  Rufname ist, mit der Tat einer Person („Den Schaden meldete der Fink.“, „Der Kocher hat angerufen.“) und ein
+  Rufname ist, mit der Tat einer Person („Den Schaden meldete der Fink.“, „Der Kocher hat angerufen.“), auch ein
+  zusammengesetztes Gerät („Der Wasserkocher hat angerufen.“, mit einem Geräteschaden „Der Heizlüfter verursachte
+  den Kurzschluss.“), ein Wort hinter einer Rolle im Vorgang („Fahrer Wasser ist erreichbar.“, „Versicherungsnehmer
+  Regen …“), eine Tätigkeit einer Person hinter „arbeitet als“, wenn der Satzgegenstand eine Sache ist („Die
+  Kunden-App arbeitet als Bürokraft.“), und ein
   unbekanntes Wort hinter „beim“, „vom“, „zum“ („Zum Grebl fahren wir am Montag.“); ein bekannter Familienname dort
   wird mit Besuch, Entfernung, Weg oder Besitz geschwärzt („Wir waren beim Gruber zum Essen.“, „Die Kühe vom Gruber …“).
   Dabei meldet die Selbstkontrolle auch Wörter, die kein Name sind („Vom Sturm …“, „beim Holzhändler in Waging“) –
@@ -495,9 +499,11 @@ Was die KI tut:
   Kategorien und mit dem passenden Platzhalter (Steuer-ID, SV-Nummer, Ausweis, IP-Adresse, Kennzeichen …; Medikament
   oder Diagnose). Reine Alltags-, Kalender- und Etikettwörter („Dienstag“, „Nr.“) schwärzt die KI nicht mehr. Wörter,
   die auch Vor- oder Familienname sein können, Gesundheitsangaben und lange Werte schon – lieber zu viel als zu wenig.
-  Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die Kategorie einer Schwärzung der
-  Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“ abgewählt, „Medikamente“
-  angehakt).
+  Nennt das Modell einen ganzen Satz oder eine ganze Seite als Gesundheitsangabe oder Kennung, bietet das Programm
+  ihn nur an (nicht angehakt; Prüfgrund „KI-Fund nur angeboten, nicht geschwärzt“) – die Regeln schwärzen darin
+  weiter, was sie finden. Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
+  Kategorie einer Schwärzung der Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“
+  abgewählt, „Medikamente“ angehakt).
 - **Weniger, aber genauere Meldungen:** Das Modell beurteilt nur Verdachtsstellen echter Mehrdeutigkeit eines
   einzelnen Worts, im Zusammenhang an genau dieser Stelle: Alltagswort oder Familienname („Regen“), Hof- oder
   Familienname hinter „beim/vom/zum“, Beruf/Rolle oder Name, möglicher Familienname hinter Präposition und Artikel,
@@ -520,12 +526,14 @@ speichern (eine Einstellung von LM Studio).
 
 Dauer: Ein großes Modell braucht je Seite einige Sekunden bis Minuten (je nach Grafikkarte); eine einzelne Antwort
 darf höchstens 4 Minuten dauern. Fortschritt und „Abbrechen“ funktionieren wie gewohnt; „Abbrechen“ wirkt sofort, auch
-während das Modell rechnet.
+während das Modell rechnet und während die Namenserkennung beim ersten Dokument lädt.
 
 Ausfälle: Läuft LM Studio nicht oder ist kein Modell geladen, arbeitet das Programm wie ohne KI und sagt das im
 Protokoll. Fällt LM Studio während der Arbeit aus (beendet, Modell entladen, Antwort abgebrochen, zu groß oder zu
 langsam), fragt das Programm für dieses Dokument nicht mehr nach. Bei den folgenden Dokumenten fragt es erst wieder,
-wenn LM Studio ein geladenes Modell meldet. Für den Rest gelten die Regeln, das Protokoll nennt den Ausfall.
+wenn LM Studio ein geladenes Modell meldet. Antwortet LM Studio nicht rechtzeitig, fragt es im ganzen Lauf nicht
+mehr nach (keine weitere Wartezeit je Dokument); der nächste Lauf versucht es wieder. Für den Rest gelten die
+Regeln, das Protokoll nennt den Ausfall.
 
 Für Fachleute: andere Adresse auf dem eigenen Rechner über die Umgebungsvariable `PDFA_KI_URL`; Einschalten für
 Werkzeuge mit `PDFA_KI=1`.

@@ -34,6 +34,10 @@ from ..seitenmodell import ganzwort_stellen_viele, modus_fuer
 from . import ALLE_PROFILE, Treffer, detektor
 
 QUELLE = "ki.zweitpruefung"
+# Ein ganzer Satz oder eine ganze Seite als Gesundheitsangabe oder Kennung (Gestalt passt nicht zur Art; Torverletzung
+# V-T8-03): die Schutzregel behält den Wert, er wird aber nur ANGEBOTEN (abgewählt, eigener Prüfgrund der Ausgabe) –
+# schwärzen -> melden; was die Regeln darin finden, bleibt geschwärzt
+QUELLE_ANGEBOT = "ki.zweitpruefung.angebot"
 SICHERHEIT = 0.6
 KATEGORIEN = frozenset({"namen", "strasse", "plzort", "geburt", "telefon", "email", "iban", "vertrag", "kfz",
                         "diagnose", "medikament", "steuerid", "svnr", "kvnr", "kindergeld", "steuernr", "fin",
@@ -423,6 +427,21 @@ def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
     return aus
 
 
+def nur_anbieten(art: str, kategorie: str, such: str, roh: str) -> bool:
+    """Ist der Wert ein ganzer Satz oder eine ganze Seite, die das Modell als Gesundheitsangabe (mehr als 8 Wörter oder
+    80 Zeichen) bzw. als Kennung (mehr als 9 Wörter oder 45 Zeichen) meldet – und behält ihn nur die Schutzregel von
+    zerlegen() (der ganze Wert des Modells)? Dann nur anbieten (QUELLE_ANGEBOT); die Teile mit passender Gestalt
+    (Begriffe der Wissensbasis, Kennungen) bleiben eigene Funde."""
+    if " ".join(str(roh or "").split()) != such:
+        return False
+    woerter = such.split()
+    if art == "gesundheit" and kategorie in ("diagnose", "medikament"):
+        return len(woerter) > 8 or len(such) > 80
+    if art == "kennung":
+        return len(woerter) > 9 or len(such) > 45
+    return False
+
+
 def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
     """Die Kategorie nach Gestalt, wenn sie angehakt ist – sonst die bisherige der Art (Kennung: Vertrag, Gesundheit:
     Diagnose, Telefon …, auch wenn der Wert als Name umgedeutet wurde), wenn diese angehakt ist (nie weniger Schutz als
@@ -462,18 +481,19 @@ def ki_zweitpruefung(dok, kontext):
                 continue
             art, roh = f.get("art", ""), f.get("text", "")
             for kategorie, wert, such in zerlegen(art, roh, _umfeld(dok.text, " ".join(str(roh).split()))):
+                angebot = nur_anbieten(art, kategorie, such, roh)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
-                    gesucht.setdefault(modus_fuer(kategorie), {}).setdefault(such, (kategorie, wert))
+                    gesucht.setdefault(modus_fuer(kategorie), {}).setdefault(such, (kategorie, wert, angebot))
     treffer = []
     for modus, je_such in gesucht.items():
         for such, stellen in ganzwort_stellen_viele(dok, list(je_such), modus).items():
-            kategorie, wert = je_such[such]
+            kategorie, wert, angebot = je_such[such]
             for s, e in stellen:
                 if such != wert:                # "Herr Wald": nur der Name wird Stelle
                     i = dok.text[s:e].casefold().rfind(wert.casefold())
                     if i < 0:
                         continue
                     s, e = s + i, s + i + len(wert)
-                treffer.append(Treffer(s, e, kategorie, QUELLE, SICHERHEIT))
+                treffer.append(Treffer(s, e, kategorie, QUELLE_ANGEBOT if angebot else QUELLE, SICHERHEIT))
     return treffer

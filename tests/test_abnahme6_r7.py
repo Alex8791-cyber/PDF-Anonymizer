@@ -345,7 +345,9 @@ FAELLE = [
     ('moebel_beruf', 'Der Kleiderschrank (Code 4471) wurde beim Umzug beschädigt.', '4471', 'b', 'gemeldet'),
     ('moebel_beruf', 'Wohnzimmerschrank Code 3360 – Glasfront gesprungen, Ersatz über den Händler.', '3360', 'b', 'gemeldet'),
     ('moebel_beruf', 'Die Rampe arbeitet als Einstiegshilfe für Rollstuhlfahrer.', 'Einstiegshilfe', 'b', 'frei'),
-    ('moebel_beruf', 'Die Hebebühne arbeitet als Montagehilfe in der Werkstatt.', 'Montagehilfe', 'b', 'frei'),
+    # Nachbesserung 10, Runde 1 (Tor T1, Satz G „sach_subjekt“): Montagehilfe ist auch eine Tätigkeit einer Person
+    # (Montagearbeiter) – gemeldet statt frei, nie geschwärzt
+    ('moebel_beruf', 'Die Hebebühne arbeitet als Montagehilfe in der Werkstatt.', 'Montagehilfe', 'b', 'gemeldet'),
     ('moebel_beruf', 'Code Badschrank: 8815', '8815', 'g', 'weg'),
     ('moebel_beruf', 'Küchenschrank (Code 2207)', '2207', 'g', 'weg'),
     ('moebel_beruf', 'Der Küchenschrank (Farbe weiß) lässt sich mit Code 2207 öffnen.', '2207', 'g', 'weg'),

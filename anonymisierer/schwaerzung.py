@@ -2268,7 +2268,8 @@ _GRUND_TEXTE = {"KAUM_LESBAR": "Scan kaum lesbar", "OCR_UNPLAUSIBEL": "Texterken
                 "ART9_ABGEWAEHLT": "Gesundheitsdaten bzw. Religion (Art. 9 DSGVO) nicht geschwärzt – lesbar",
                 "GESUNDHEIT_GESCHWAERZT": "Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im "
                                           "Dokument prüfen",
-                "SEITE_NICHT_SCHWAERZBAR": "Seite ließ sich nicht schwärzen"}
+                "SEITE_NICHT_SCHWAERZBAR": "Seite ließ sich nicht schwärzen",
+                "KI_ANGEBOTEN": "KI-Fund nur angeboten, nicht geschwärzt (ganzer Satz bzw. ganze Seite) – lesbar"}
 
 
 class _Grund(NamedTuple):
@@ -2726,7 +2727,7 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
                   ocr_cache=None, ziel_ordner=None, modell=None, manuelle_bereiche=None,
                   manuelle_stellen=None, freigabe_erforderlich: bool = False, profil: str = "hoch",
                   nebenkanaele: dict | None = None, zwischen_ordner=None, art9_abgewaehlt=None,
-                  gesundheit_geschwaerzt=None) -> dict:
+                  gesundheit_geschwaerzt=None, ki_angeboten=None) -> dict:
     """Ersetzt alle übergebenen Funde durch ihre Platzhalter – auch in Scans (Bildpixel werden mit
     entfernt) – und schreibt eine neutral benannte Ausgabedatei.
 
@@ -2743,7 +2744,9 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
     die Zwischenstände bei vielen Scan-Seiten (nur teilweise geschwärzt; sonst der Zielordner); art9_abgewaehlt:
     Kategorien nach Art. 9 DSGVO (Gesundheit, Religion), deren Funde abgewählt in der Ausgabe lesbar bleiben – ein
     eigener Prüfgrund, auch neben der Freigabe (Nachprüfung NP-05); gesundheit_geschwaerzt: Gesundheitskategorien,
-    deren Funde angehakt geschwärzt werden – ebenfalls ein eigener Prüfgrund (Gegenprüfung GP-L06/GU-04).
+    deren Funde angehakt geschwärzt werden – ebenfalls ein eigener Prüfgrund (Gegenprüfung GP-L06/GU-04);
+    ki_angeboten: Kategorien nur angebotener KI-Funde (ganzer Satz bzw. ganze Seite, abgewählt) – eigener Prüfgrund
+    KI_ANGEBOTEN (Torverletzung V-T8-03).
     Jede lesbare PDF bekommt eine Ausgabe – auch ohne angehakten Fund (Runde 3): das Dokument ohne
     Dateieigenschaften, Lesezeichen, Anhänge, Formulardaten und abgeschnittenen Text, mit Selbstkontrolle und
     Restrisiko-Prüfung. Ohne Ausgabe (und mit „fehler“ sowie einer Meldung der Art „fehler“) endet nur eine Datei,
@@ -2775,6 +2778,7 @@ def schwaerze_pdf(pdf_pfad, funde: list, melde=None, fortschritt=None, abbruch=N
     lauf.nebenkanal_bezug = nebenkanal_bezug
     lauf.art9_abgewaehlt = sorted(set(art9_abgewaehlt or ()))
     lauf.gesundheit_geschwaerzt = sorted(set(gesundheit_geschwaerzt or ()))
+    lauf.ki_angeboten = sorted(set(ki_angeboten or ()))     # nur angebotene KI-Funde (V-T8-03): eigener Prüfgrund
 
     def ohne_ausgabe(code: str, text: str):
         """Keine Ausgabe: „fehler“ mit einer Meldung der Art „fehler“ (zentrale Regel: nie „fertig“)."""
@@ -3062,6 +3066,10 @@ def _schwaerzen(lauf: _Lauf, ergebnis: dict, bereiche: dict, stellen_manuell: di
                       "bildbereiche": dict(lauf.bildbereiche),
                       "ocr_woerter": {nr: list(lauf.ocr_cache[nr]) for nr in ocr_modus
                                       if nr in lauf.ocr_cache and not lauf.rects_je_seite.get(nr)},
+                      # Sicherheitsnetz (V-T7-02): die Analyse-OCR geänderter Seiten – was sie außerhalb der
+                      # Schwärzungen las und die Kontroll-OCR der Ausgabe nicht, prüft die Selbstkontrolle mit
+                      "analyse_woerter": {nr: list(lauf.ocr_cache[nr]) for nr in ocr_modus
+                                          if nr in lauf.ocr_cache and lauf.rects_je_seite.get(nr)},
                       "felder": list(getattr(lauf.modell, "felder", None) or []),
                       "kammfelder": {nr: list(s.kammfelder) for nr, s in
                                      enumerate(getattr(lauf.modell, "seiten", None) or [])
@@ -3103,6 +3111,8 @@ def _schwaerzen(lauf: _Lauf, ergebnis: dict, bereiche: dict, stellen_manuell: di
         gruende.append(_grund("ART9_ABGEWAEHLT"))
     if getattr(lauf, "gesundheit_geschwaerzt", None) and _gesundheit_geschwaerzt(lauf.funde):
         gruende.append(_grund("GESUNDHEIT_GESCHWAERZT"))
+    if getattr(lauf, "ki_angeboten", None):
+        gruende.append(_grund("KI_ANGEBOTEN"))
     pruefen = bool(gruende or freigabe_erforderlich)
     seitenverdacht = {_verdacht_feld(v, "seite") for v in verdacht if _verdacht_feld(v, "start", 0) == -1}
     eigene_meldung = {"RESTE", "VERDACHT", "NICHT_LOKALISIERT", "MODELL_ABWEICHUNG"}   # stehen schon in Warnungen

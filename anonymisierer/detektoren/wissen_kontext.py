@@ -198,6 +198,20 @@ _ANTWORT_JA_DAVOR_RE = re.compile(r"(?i)(?:\?[^\n?]*?(?:\[[xX]\]|☒|☑)?[ \t]*
                                   r"(?:[ \t]+[^\n:]{0,30})?[ \t]*:)[^\n]*$")
 
 
+# notwendiger Anfang der beiden Formen am Zeilenanfang in _ANTWORT_JA_DAVOR_RE (Vorprüfung, _antwort_ja_davor)
+_ANTWORT_JA_ANFANG_RE = re.compile(r"(?i)[ \t]*(?:(?:wenn|falls)[ \t]+)?ja[ \t]*:|[ \t]*(?:angaben|antwort|"
+                                   r"erläuterung(?:en)?|einzelheiten|grund|details?)")
+
+
+def _antwort_ja_davor(text: str, za: int, s: int) -> bool:
+    """_ANTWORT_JA_DAVOR_RE in text[za:s]. Ohne Fragezeichen davor in der Zeile und ohne eine der Formen am
+    Zeilenanfang kann sie nicht passen – die Zeile wird dann nicht je Begriff ganz durchsucht (bei sehr langen Zeilen
+    quadratisch, Torverletzung V-T5-01)."""
+    if text.find("?", za, s) < 0 and not _ANTWORT_JA_ANFANG_RE.match(text, za, s):
+        return False
+    return _ANTWORT_JA_DAVOR_RE.search(text[za:s]) is not None
+
+
 def _fortsetzung(vorige: str, naechste: str) -> bool:
     """Setzt die Zeile `naechste` den Satz der Zeile `vorige` fort (Umbruch mitten im Satz)? Tabellenzeilen
     (Spaltentrenner), Anredezeilen und Zeilen mit Satzzeichen oder Doppelpunkt am Ende setzen keinen Satz fort."""
@@ -287,7 +301,7 @@ def _personensatz(text: str, s: int, e: int, sa: int, sb: int) -> str | None:
     if _BESITZ_DAVOR_RE.search(text[max(sa, s - 40):s]):
         return "stark"
     za, _ = _zeilen_grenzen(text, s)
-    if _ANTWORT_JA_DAVOR_RE.search(text[za:s]) or _frage_antwort(text, s, e, sa, sb) == "ja":
+    if _antwort_ja_davor(text, za, s) or _frage_antwort(text, s, e, sa, sb) == "ja":
         return "stark"                           # Antwort „ja“ auf eine Gesundheitsfrage: Angabe über die Person
     personen = [p for p in _personen_in(text, sa, s) if p[1] <= s]
     if not personen:
@@ -540,18 +554,33 @@ def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None) -
     return antwort
 
 
+_FENSTER_DAVOR = 200                  # Zeichen vor einem Begriff, in denen die Regeln „am Ende davor“ suchen
+_NICHT_LEER_RE = re.compile(r"\S")
+
+
+def _fenster_davor(text: str, a: int, s: int) -> int:
+    """Anfang eines Suchfensters in der Zeile vor s (höchstens _FENSTER_DAVOR Zeichen, nie mitten in einem Wort): die
+    Regeln, die nur am Ende von text[a:s] passen (ein Wort mit Endung, ein Trenner mit Leerraum), finden dort dasselbe
+    wie in der ganzen Zeile – linear statt quadratisch bei sehr langen Zeilen (Torverletzung V-T5-01, GT-05)."""
+    f = max(a, s - _FENSTER_DAVOR)
+    while f > a and not text[f - 1].isspace():
+        f -= 1
+    return f
+
+
 def _aufzaehlungsglied(text: str, s: int, e: int, a: int, b: int, scan: bool = False) -> bool:
     """Ist text[s:e] (ggf. mit einem Adjektiv davor: „Manuelle Therapie“) ein reines Glied einer Aufzählung mit „·“
     oder „–“ in der Zeile text[a:b] – davor und dahinter nur ein Trenner oder der Zeilenrand, mindestens ein Trenner?
     scan: OCR-Text (der Mittelpunkt auch als „ : “ gelesen)."""
-    links = _DIAGNOSE_LINKS_RE.search(text[a:s])
+    links = _DIAGNOSE_LINKS_RE.search(text, _fenster_davor(text, a, s), s)
     if links and links.group(0).strip().casefold() not in _KEIN_DIAGNOSE_ADJEKTIV:
-        s = a + links.start()
-    davor = (_AUFZAEHLUNG_DAVOR_SCAN_RE if scan else _AUFZAEHLUNG_DAVOR_RE).search(text[a:s])
+        s = links.start()
+    davor = (_AUFZAEHLUNG_DAVOR_SCAN_RE if scan else _AUFZAEHLUNG_DAVOR_RE).search(text, _fenster_davor(text, a, s), s)
     dahinter = (_AUFZAEHLUNG_DAHINTER_SCAN_RE if scan else _AUFZAEHLUNG_DAHINTER_RE).match(text, e, b)
     if not (davor or dahinter):
         return False
-    return (davor is not None or not text[a:s].strip()) and (dahinter is not None or not text[e:b].strip())
+    return (davor is not None or _NICHT_LEER_RE.search(text, a, s) is None) \
+        and (dahinter is not None or _NICHT_LEER_RE.search(text, e, b) is None)
 
 
 def _im_briefkopf(text: str, s: int, e: int, kopf_ende: int, dokument=None) -> bool:
@@ -566,13 +595,26 @@ def _im_briefkopf(text: str, s: int, e: int, kopf_ende: int, dokument=None) -> b
     a, b = _zeilen_grenzen(text, s)
     if a > kopf_ende:
         return False                             # hinter der ersten Personenzeile: kein Briefkopf mehr
-    zeile = text[a:b]
-    vorige = text[_zeilen_grenzen(text, a - 1)[0]:a] if a else ""
-    if _ZUSTAND_VERB_RE.search(zeile) or _KEIN_BRIEFKOPF_RE.search(zeile) or _FELDZEILE_RE.match(zeile):
-        return False
-    if not (_PRAXIS_RE.search(zeile) or (_PRAXIS_RE.search(vorige) and not _FELDZEILE_RE.match(vorige))):
+    if not _briefkopf_zeile(text, a, b, dokument):
         return False
     return _aufzaehlungsglied(text, s, e, a, b, dokument is not None and dokument.im_scan(a, b))
+
+
+def _briefkopf_zeile(text: str, a: int, b: int, dokument=None) -> bool:
+    """Kann die Zeile text[a:b] eine Leistungsaufzählung im Briefkopf tragen: kein Zustandsverb, kein Ereignis oder
+    keine Behandlung, keine Formularzeile, ein Praxiswort in ihr oder in der Zeile davor (ohne Formularzeile)? Einmal je
+    Zeile (Zwischenspeicher am Dokument): für jeden Begriff die ganze Zeile zu durchsuchen war bei sehr langen Zeilen
+    quadratisch (Torverletzung V-T5-01, GT-05: eine Tarifzeile ohne Umbruch)."""
+    zwischen = getattr(dokument, "briefkopf_zeilen", None)
+    if zwischen is not None and a in zwischen:
+        return zwischen[a]
+    zeile = text[a:b]
+    vorige = text[_zeilen_grenzen(text, a - 1)[0]:a] if a else ""
+    ja = not (_ZUSTAND_VERB_RE.search(zeile) or _KEIN_BRIEFKOPF_RE.search(zeile) or _FELDZEILE_RE.match(zeile)) \
+        and bool(_PRAXIS_RE.search(zeile) or (_PRAXIS_RE.search(vorige) and not _FELDZEILE_RE.match(vorige)))
+    if zwischen is not None:
+        zwischen[a] = ja
+    return ja
 
 
 def _tarifsatz(text: str, s: int, e: int, sa: int, sb: int) -> bool:
@@ -630,6 +672,7 @@ class _Dokumentkontext:
         self.codes_klammer: list = []       # (start, ende, art, Position der Klammer) der Codes in Klammern
         self.klammern: list = []            # (Position der Klammer, art) der Codes in Klammern, sortiert
         self.sichere_zeilen: set = set()    # Zeilenanfänge mit einem sicheren Code in Klammern
+        self.briefkopf_zeilen: dict = {}    # Zeilenanfang -> kann Briefkopf-Aufzählung tragen (_briefkopf_zeile)
 
     def ohne_person(self) -> bool:
         """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Name im ganzen Text (_person_locker)."""
@@ -886,8 +929,15 @@ _KOPF_MEHRDEUTIG = frozenset({"schwindel", "remission"})
 _ABLEITUNG_KOPF_MIN = 7               # Kopf einer Zusammensetzung aus der Wissensbasis: mindestens 7 Buchstaben
 _ABLEITUNG_VORSATZ_MIN = 4            # davor mindestens 4 Buchstaben („Nussallergie“, nicht „Desinfektion“)
 _ADJEKTIV_ENDUNGEN = ("", "e", "en", "er", "es", "em")
+# Mehrzahl und Beugung eines Begriffs der Wissensbasis (V-T7-01: „Massagen“, „Implantate“, „Physiotherapien“,
+# „Tumoren“, „Inlays“, „Abszesse“, „des Implantats“; auch in Zusammensetzungen: „Zahnimplantate“): die Endung ab, der
+# Rest ein Begriff (mindestens _BEUGUNG_GRUND_MIN Buchstaben) oder eine Ableitung davon – eine Regel der Wortbildung,
+# keine Liste der Mehrzahlformen
+_BEUGUNG_ENDUNGEN = ("en", "es", "n", "e", "s")
+_BEUGUNG_GRUND_MIN = 5
 _ABLEITUNG_CACHE: dict = {}           # Wort (klein) -> Kategorie oder None
 _ABLEITUNG_CACHE_MAX = 200000
+_ABLEITUNG_NORM_CACHE: dict = {}      # normalisiertes Wort -> Kategorie oder None (_ableitung)
 _WISSEN_MENGEN: list = []             # einmal: (Einzelwörter, alle Wörter der Diagnosen, Einzelwörter Medikamente)
 
 
@@ -917,12 +967,40 @@ def _basen(stamm: str) -> tuple:
 
 
 def _ableitung(wort: str) -> str | None:
-    """Kategorie ("diagnose"/"medikament"), wenn `wort` eine Ableitung oder Zusammensetzung eines Begriffs der
-    Wissensbasis ist – sonst None. Nur Regeln der Wortbildung, keine Liste von Einzelwörtern."""
-    einzel, alle, med = _wissen_mengen()
+    """Kategorie ("diagnose"/"medikament"), wenn `wort` eine Ableitung, Zusammensetzung oder gebeugte Form (Mehrzahl,
+    Genitiv: „Massagen“, „Implantate“, „des Implantats“) eines Begriffs der Wissensbasis ist – sonst None. Nur Regeln
+    der Wortbildung, keine Liste von Einzelwörtern."""
     w = wissen.normalisieren(wort)
+    k = _ABLEITUNG_NORM_CACHE.get(w, False)
+    if k is False:
+        k = _ableitung_normalisiert(w)
+        if len(_ABLEITUNG_NORM_CACHE) < _ABLEITUNG_CACHE_MAX:
+            _ABLEITUNG_NORM_CACHE[w] = k
+    return k
+
+
+def _ableitung_normalisiert(w: str, gebeugt: bool = False) -> str | None:
+    """_ableitung für ein normalisiertes Wort. gebeugt: `w` ist schon der Rest ohne Beugungsendung (keine zweite)."""
+    einzel, alle, med = _wissen_mengen()
     if w in einzel or w in med or len(w) < 5:
         return None                                  # ein Eintrag selbst findet der Index
+    art = _ableitung_wortbildung(w, einzel, alle, med)
+    if art is not None or gebeugt:
+        return art
+    # Mehrzahl und Beugung: der Rest ist ein Begriff der Diagnosen oder eine Ableitung davon („Zahnimplantate“)
+    for endung in _BEUGUNG_ENDUNGEN:
+        if not w.endswith(endung) or len(w) - len(endung) < _BEUGUNG_GRUND_MIN:
+            continue
+        grund = w[:-len(endung)]
+        if grund in einzel and grund not in _KOPF_MEHRDEUTIG:
+            return "diagnose"
+        if _ableitung_normalisiert(grund, gebeugt=True) == "diagnose":
+            return "diagnose"
+    return None
+
+
+def _ableitung_wortbildung(w: str, einzel, alle, med) -> str | None:
+    """Ableitungen und Zusammensetzungen (ohne Beugung) eines normalisierten Worts – siehe _ableitung."""
     # Wirkstoffgruppe „Anti…“ zu einer Diagnose („Antidepressiva“, „Antiepileptikum“, „Antidiabetika“)
     if w.startswith("anti"):
         for endung in ("iva", "ivum", "ika", "ikum"):
@@ -1140,9 +1218,9 @@ def _diagnosen_mit_art(text: str, dokument=None) -> list:
         if art is None:
             continue
         s, e = start, ende
-        links = _DIAGNOSE_LINKS_RE.search(text[a:s])
+        links = _DIAGNOSE_LINKS_RE.search(text, _fenster_davor(text, a, s), s)
         if links and links.group(0).strip().casefold() not in _KEIN_DIAGNOSE_ADJEKTIV:
-            s = a + links.start()
+            s = links.start()
         rechts = _DIAGNOSE_RECHTS_RE.match(text, e)
         if rechts and rechts.end() <= b:
             e = rechts.end()
@@ -1475,6 +1553,32 @@ _TAETIGKEIT_GRUNDWORT_RE = re.compile(r"[A-ZÄÖÜ][a-zäöüß]{2,30}(?:frau|ma
                                       r"(?![\wäöüß\-])")
 # Erwerbstätigkeit im Satzteil vor "als" ("arbeitet als", "ist als … tätig", "jobbt als")
 _ERWERB_IM_TREFFER_RE = re.compile(r"(?i)arbeit|jobbt|beschäftigt|angestellt|eingestellt|tätig|verdien")
+# Tätigkeit, die eine Person ausübt, nach ihrem Grundwort ("Bürokraft", "Packhelfer", "Putzfrau", "Eilbote") – eine
+# "-hilfe" nur, wenn ihr Bestimmungswort das Arbeitsfeld eines Berufs der Wissensbasis ist ("Lagerhilfe": Lagerarbeiter,
+# "Montagehilfe": Montagearbeiter), nicht die Hilfe als Aufgabe einer Sache ("Eingabehilfe", "Einstiegshilfe",
+# "Auskunftshilfe"; Abnahme 4 AB3-06, Abnahme 6 AB6U-10 b, Abnahme 7 A7-19)
+_TAETIGKEIT_PERSON_RE = re.compile(r"([A-ZÄÖÜ][a-zäöüß]{2,30}?)(kraft|helfer|helferin|frau|mann|bote|botin|hilfe)")
+_ARBEITSFELD_ENDUNGEN = ("hilfe", "helfer", "helferin", "kraft", "hilfskraft", "arbeiter", "arbeiterin")
+
+
+def personen_taetigkeit(wort: str) -> bool:
+    """Ist das Wort eine Tätigkeit, die eine Person ausübt (_TAETIGKEIT_PERSON_RE), auch wenn der Satzgegenstand eine
+    Sache ist ("Die Kunden-App arbeitet als Bürokraft.")? Nachbesserung 10, Runde 1 (Tor T1, Satz G „sach_subjekt“):
+    was die Erkennung dort wegen _sache_als_subjekt stehen lässt, meldet die Selbstkontrolle
+    (restrisiko._beruf_hinter_als) – schwärzen -> melden, nie frei."""
+    m = _TAETIGKEIT_PERSON_RE.fullmatch(wort or "")
+    if m is None:
+        return False
+    if m.group(2) != "hilfe":
+        return True
+    stamm = m.group(1)
+    staemme = (stamm, stamm[:-1]) if stamm.endswith("s") and len(stamm) > 4 else (stamm,)
+    return any(wissen.ist_beruf(st + endung) for st in staemme for endung in _ARBEITSFELD_ENDUNGEN)
+
+
+def sache_als_subjekt(text: str, pos: int) -> bool:
+    """Beginnt der Satz vor pos mit einer Sache als Satzgegenstand (_sache_als_subjekt; für die Selbstkontrolle)?"""
+    return _sache_als_subjekt(text, pos)
 
 
 def _beruf_gebeugt_stelle(text: str, p: int, ende_zelle: int):
