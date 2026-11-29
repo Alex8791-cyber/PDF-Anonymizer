@@ -538,9 +538,11 @@ def test_gu09_fachgebiete_im_briefkopf_angeboten():
     assert _zustand(ARZTBERICHT_KOPF, "Physiotherapie") == "geschwaerzt"
 
 
-def test_gu09_fachgebiet_hinter_behandler_angeboten():
+def test_gu09_fachgebiet_hinter_behandler_bleibt_geschwaerzt():
+    """Nachtrag GU-09 (zweite Gegenprobe „Über“): die Therapieform des Behandlers in einem Vorgang über eine Versicherte
+    ist ihre Behandlung (Nr. 2) – geschwärzt wie auf dad88a5 (vorher hier angeboten)."""
     text = "Leistungsantrag Unfallversicherung\nTherapeutin: Lena Feuchtl, Ergotherapie\nVersicherte: Eva Lorch"
-    assert _zustand(text, "Ergotherapie") == "angeboten", _funde(text)
+    assert _zustand(text, "Ergotherapie") == "geschwaerzt", _funde(text)
 
 
 def test_gu09_gegenprobe_kopfzeile_mit_behandlung():

@@ -185,7 +185,8 @@ stufen jetzt nur noch auf „melden“ herab; gegen Über-Schwärzung wurde nur 
   `_zuordnung.txt` im Ausgabeordner wird beim nächsten Schwärzen übernommen und gelöscht.
 - **Mehr wird geschwärzt oder angeboten:** Die Standardstufe „Hoch“ schwärzt zusätzlich Beruf, Arbeitgeber,
   ausländische Anschriften und Orte ohne PLZ. Lichtbilder auf Ausweiskopien werden gesucht und abgedeckt –
-  aber nicht immer gefunden. Diagnosen und Medikamente stehen nicht angehakt in der Fundliste (Zeichen ⚕).
+  aber nicht immer gefunden. Diagnosen und Medikamente sind angehakt und werden geschwärzt; nur allgemeine
+  Fachbegriffe ohne Personenbezug stehen nicht angehakt in der Fundliste (⚕).
   Anschriften von Firmen, Versicherern und Behörden bleiben dagegen jetzt stehen; unbekannte
   Firmenanschriften erscheinen als abgewählter Fund „vermutlich Firmenanschrift“. Wirkt ein Briefkopf wie der
   einer Firma (z. B. mit Webadresse oder Bankverbindung, wie oft bei Selbständigen), wird die Anschrift darin

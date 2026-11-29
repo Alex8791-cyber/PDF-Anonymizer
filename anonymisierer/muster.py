@@ -2083,9 +2083,12 @@ PROFILE = {
         # Unterschrift und Handschrift entfernt die Fotoerkennung vorab, sie bleiben auf Scans und Fotos stehen, und
         # gezeichnete Linien (Vektorgrafik) sieht die Bildprüfung nicht: abgedeckt nur als eigenes Rasterbild. Nicht
         # länger als bisher (die Beschreibung steht im Hauptfenster über der Fundliste)
-        "beschreibung": "Größter Schutz, weniger Zusammenhang für die KI. Zusätzlich: Diagnosen, Medikamente, "
-                        "Konfession, alle plausiblen Geburtsdaten, unbekannte Eigennamen bei Personen, Bilder und "
-                        "Fotobereiche "
+        # „Hoch“ schwärzt Diagnosen und Medikamente schon (Nr. 2): „Maximal“ zusätzlich die, die „Hoch“ nur anbietet
+        # (allgemeine Fachbegriffe ohne Personenbezug; Gegenprüfung GT-06) – dafür 19 Zeichen länger als vorher, bei
+        # manchen Fensterbreiten und Schriften eine Zeile mehr
+        "beschreibung": "Größter Schutz, weniger Zusammenhang für die KI. Zusätzlich: Konfession, Diagnosen, "
+                        "Medikamente ohne Personenbezug, alle plausiblen Geburtsdaten, unbekannte Eigennamen bei "
+                        "Personen, Bilder und Fotobereiche "
                         "(Unterschriften und Handschrift nur, wenn als eigenes Bild eingefügt).",
         "optionen": {"alle_geburtsdaten": True, "unbekannte_eigennamen": True, "bilder_schwaerzen": True},
     },
