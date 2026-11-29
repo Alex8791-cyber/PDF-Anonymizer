@@ -30,6 +30,7 @@ nutzt sie für die Text-Schnittstelle (Formularfelder, Werkzeuge).
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import re
 
@@ -90,11 +91,14 @@ _GESUNDHEIT_PROSA_RE = re.compile(
 # Krankenhaus, Reha, Operation, Erkrankung …) stehen genauso in Tarif- und Leistungsübersichten
 # („Psychotherapie 30 Sitzungen, ambulant 100 %“). In Bedingungen und Produktinformationsblättern ohne Person gilt
 # ein Fachbegriff als allgemein (_allgemein, GU-06), auch neben diesen Wörtern.
-_GESUNDHEIT_PERSON_RE = re.compile(
+_GESUNDHEIT_PERSON_WORT = (
     r"(?i:leidet|litt|leiden|erkrankt|diagnose|diagnostiziert|befund|patient(?:in)?|behandelt|anamnese|"
     r"zustand[ \t]+nach|z\.[ \t]?n\.|v\.[ \t]?a\.|verdacht[ \t]+auf|vorerkrankung|beschwerden|symptom|"
-    r"arbeitsunfähig|krankgeschrieben|operiert|eingenommen|verordnet|medikation|einnahme|attest|arztbrief)"
-    r"|(?<![\wäöüß])(?:Herrn?|Frau)[ \t]+[A-ZÄÖÜ]")
+    r"arbeitsunfähig|krankgeschrieben|operiert|eingenommen|verordnet|medikation|einnahme|attest|arztbrief)")
+_GESUNDHEIT_PERSON_RE = re.compile(_GESUNDHEIT_PERSON_WORT + r"|(?<![\wäöüß])(?:Herrn?|Frau)[ \t]+[A-ZÄÖÜ]")
+# dieselben Wörter ohne die Anrede: Gesundheitswort für einen Code in Klammern (Nachtrag GU-07) – eine Person allein
+# macht „Sehr geehrter Herr Vogelsang, Ihr BMW 320d Touring (G21) …“ nicht zum Diagnoseschlüssel
+_GESUNDHEIT_WORT_RE = re.compile(_GESUNDHEIT_PERSON_WORT)
 QUELLE_GESUNDHEIT = "wissen.gesundheit"
 QUELLE_GESUNDHEIT_VERMUTET = "wissen.gesundheit.vermutet"   # nur allgemeine Fachbegriffe, kein Personenbezug
 # Art je Stelle am Dokument (Attribut ARTEN_ATTRIBUT, {(kategorie, start, ende): art}): „allgemein“ (Tarif- und
@@ -351,8 +355,18 @@ _BEDINGUNGEN_RE = re.compile(
 _KAESTCHEN_RE = re.compile(r"[☐☒☑□■✓✔⊠]|\[[ xX]?\]|\([ xX]\)")
 _KAESTCHEN_AN = set("☒☑■✓✔⊠")
 _ANTWORT_TEXT_RE = re.compile(r"(?i)^[ \t:–\-]*(?:antwort[ \t]*:?[ \t]*)?(ja|nein)(?![\wäöüß])")
-_ANTWORT_MARKE_RE = re.compile(r"(?i)(?:([☒☑✓✔⊠]|\[[xX]\]|\([xX]\))[ \t]*(ja|nein)(?![\wäöüß])|"
-                               r"(?<![\wäöüß])(ja|nein)[ \t]*([☒☑✓✔⊠]|\[[xX]\]|\([xX]\)))")
+# die Antwort allein in ihrer Zeile bzw. Zelle („nein“, „Antwort: nein“, „Nein.“) – nichts weiter, keine Erläuterung
+_ANTWORT_ALLEIN_RE = re.compile(r"(?i)[ \t:–\-]*(?:antwort[ \t]*:?[ \t]*)?(ja|nein)[ \t]*[.!]?[ \t]*")
+# Teile einer Antwort: Kästchen (1), Beschriftung ja/nein (2), Trenner und Satzzeichen (3), anderer Text (4)
+_ANTWORT_TEIL_RE = re.compile(r"(?i)([☐☒☑□■✓✔⊠]|\[[ xX]?\]|\([ xX]\))|(?<![\wäöüß])(ja|nein)(?![\wäöüß])|"
+                              r"([\s/|,;:.!–\-]+)|([^\s/|,;:.!–\-☐☒☑□■✓✔⊠\[\]()]+|[\[\]()])")
+# Erläuterung zu einer Frage in der Folgezeile („Erläuterung: …“, „Angaben zu Frage 4: …“, „Wenn ja: …“) und Verweise
+# auf eine Fragenummer („zu Frage 4“, „Frage 4:“) – dann ist ein „nein“ nicht eindeutig (Gegenprobe GU-08)
+_ERLAEUTERUNG_RE = re.compile(r"(?i)^[ \t•·\-–*]*(?:angaben|erläuterung(?:en)?|einzelheiten|details?|begründung|"
+                              r"bemerkung(?:en)?|anmerkung(?:en)?|(?:wenn|falls)[ \t]+(?:ja|nein))(?![\wäöüß])")
+_FRAGENUMMER_VERWEIS_RE = re.compile(r"(?i)(?<![\wäöüß])(?:(?:zu|bei|betr\.|betreffend)[ \t]+(?:(?:der[ \t]+)?"
+                                     r"frage[ \t]+(?:nr\.?[ \t]*)?)?|frage[ \t]+(?:nr\.?[ \t]*)?)(\d{1,2})(?![\d.,])")
+_FRAGENUMMER_RE = re.compile(r"(?m)^[ \t]*(\d{1,2})[.)][ \t]")
 _PRAXIS_RE = re.compile(r"(?<![\wäöüß])(?:Gemeinschaftspraxis|Praxis|Zahnarztpraxis|Facharztpraxis|Klinik(?:um)?|"
                         r"Zentrum|MVZ|Fach(?:arzt|ärztin|ärzte)|Ärztin|Arzt|Abteilung|Institut|Ambulanz|"
                         r"Therapiezentrum|"
@@ -367,66 +381,198 @@ _KOPF_ZEILEN = 12
 _FELDZEILE_RE = re.compile(r"[ \t]*[^:\n]{1,40}:[ \t]")
 _KEIN_BRIEFKOPF_RE = re.compile(r"(?i)(?<![\wäöüß])(?:wegen|seit|aufgrund|infolge|leidet|litt|behandelt|"
                                 r"erkrankt|diagnos\w*|befund\w*|patient(?:in)?)(?![\wäöüß])")
-_BEHANDLER_RE = re.compile(r"(?i)(?<![\wäöüß])(?:(?:Physio|Ergo|Psycho)?therapeut(?:in)?|(?:behandelnde[rn]?[ \t]+)?"
-                           r"(?:Arzt|Ärztin)|Hausarzt|Hausärztin|Facharzt|Fachärztin|Zahnarzt|Zahnärztin|"
-                           r"Behandler(?:in)?)"
-                           r"[ \t]*:[ \t]*[^\n,;:]{2,60},[ \t]*$")
+# Trenner einer Leistungsaufzählung im Briefkopf („Orthopädie · Osteopathie · Akupunktur“, „Facharzt für
+# Allgemeinmedizin – Chirotherapie – Sportmedizin“; auch „•“ und „ - “ mit Leerzeichen auf beiden Seiten – nicht
+# „Physiotherapie- und Ergotherapiepraxis“); im Scan liest die OCR den Mittelpunkt auch als „ : “
+_AUFZAEHLUNG_DAVOR_RE = re.compile(r"(?:[·•–—]|(?<=[ \t])-(?=[ \t]))[ \t]*$")
+_AUFZAEHLUNG_DAHINTER_RE = re.compile(r"[ \t]*(?:[·•–—]|(?<=[ \t])-(?=[ \t]))")
+_AUFZAEHLUNG_DAVOR_SCAN_RE = re.compile(r"(?:[·•–—]|(?<=[ \t])[-:](?=[ \t]))[ \t]*$")
+_AUFZAEHLUNG_DAHINTER_SCAN_RE = re.compile(r"[ \t]*(?:[·•–—]|(?<=[ \t])[-:](?=[ \t]))")
 
 
-def _antwort(rest: str) -> str | None:
-    """Antwort auf eine Frage in `rest` (Text hinter dem Fragezeichen bzw. hinter der Angabe in einer Tabellenzeile):
-    „nein“/„Antwort: ja“, ein angekreuztes Kästchen mit Beschriftung („[X] Nein“, „Ja ☒“) oder zwei Kästchen in der
-    Reihenfolge ja | nein („☐ ☒“ = nein). None, wenn keine Antwort zu erkennen ist."""
-    m = _ANTWORT_TEXT_RE.match(rest)
-    if m:
-        return m.group(1).lower()
-    m = _ANTWORT_MARKE_RE.search(rest)
-    if m:
-        return (m.group(2) or m.group(3)).lower()
-    kaestchen = _KAESTCHEN_RE.findall(rest)
-    if len(kaestchen) == 2:
-        an = [k in _KAESTCHEN_AN or "x" in k.lower() for k in kaestchen]
-        if an == [False, True]:
-            return "nein"
-        if an == [True, False]:
-            return "ja"
+def _antwort_teile(rest: str) -> list:
+    """Teile einer Antwort: ("kaestchen", angekreuzt?), ("marke", "ja"/"nein"), ("text", Wort); Trenner fallen weg,
+    ebenso das Wort „Antwort“."""
+    teile = []
+    for m in _ANTWORT_TEIL_RE.finditer(rest):
+        if m.group(1):
+            k = m.group(1)
+            teile.append(("kaestchen", k in _KAESTCHEN_AN or "x" in k.lower()))
+        elif m.group(2):
+            teile.append(("marke", m.group(2).lower()))
+        elif m.group(4) and m.group(4).casefold() != "antwort":
+            teile.append(("text", m.group(4)))
+    return teile
+
+
+def _antwort_paare(teile: list) -> list | None:
+    """Kästchen mit ihrer Beschriftung, wenn die Reihenfolge eindeutig ist: Kästchen vor der Beschriftung („☐ ja
+    ☒ nein“, „[X] Nein“) oder dahinter („ja ☐ nein ☒“) – je Paar (angekreuzt?, "ja"/"nein"); sonst None."""
+    if not teile or len(teile) % 2 or any(art == "text" for art, _ in teile):
+        return None
+    for kaestchen_zuerst in (True, False):
+        k, m = (teile[0::2], teile[1::2]) if kaestchen_zuerst else (teile[1::2], teile[0::2])
+        if all(a == "kaestchen" for a, _ in k) and all(a == "marke" for a, _ in m):
+            return [(an, marke) for (_, an), (_, marke) in zip(k, m)]
     return None
 
 
-def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int) -> str | None:
+def _ja_angekreuzt(teile: list) -> bool:
+    """Steht ein angekreuztes Kästchen direkt neben der Beschriftung „ja“ (davor oder dahinter)? Für unklare
+    Antworten: im Zweifel ist die Frage mit „ja“ beantwortet (die Begriffe bleiben geschwärzt)."""
+    for i, (art, wert) in enumerate(teile):
+        if art == "marke" and wert == "ja":
+            nachbarn = teile[max(0, i - 1):i] + teile[i + 1:i + 2]
+            if any(a == "kaestchen" and an for a, an in nachbarn):
+                return True
+    return False
+
+
+def _antwort(rest: str, scan: bool = False) -> str | None:
+    """Antwort auf eine Gesundheitsfrage in `rest` (dieselbe Zeile hinter dem Fragezeichen bzw. die Zellen hinter der
+    Angabe einer Tabellenzeile; Gegenprobe GU-08):
+    "nein" – nur eindeutig und ohne Erläuterung: „nein“ bzw. „Antwort: nein“ allein, oder Kästchen mit Beschriftung in
+             eindeutiger Reihenfolge („☐ ja ☒ nein“, „[X] Nein“, „ja ☐ nein ☒“), genau das Nein-Kästchen angekreuzt,
+             kein weiterer Text – Kästchen nur in der Textebene, nie im Scan (keine sichere Lesung);
+    "ja"   – jede Antwort „ja“, auch mit Erläuterung („ja – Pantoprazol 20 mg“), ein angekreuztes Ja-Kästchen, im
+             Zweifel ein angekreuztes Kästchen neben „ja“, unbeschriftet das erste von zwei Kästchen;
+    "leer" – nichts oder nur leere Kästchen („☐ ja ☐ nein“): ein Vordruck (im Scan nie);
+    None   – sonst (unbeschriftete Kästchen, „nein“ mit Erläuterung, widersprüchlich).
+    Im Scan (scan=True) gilt jedes Kästchen und die Beschriftung „ja“ als „ja“ (keine sichere Lesung – die Begriffe
+    bleiben geschwärzt), nur der Text „nein“ allein als „nein“."""
+    if not rest.strip():
+        return None if scan else "leer"
+    m = _ANTWORT_ALLEIN_RE.fullmatch(rest)
+    if m:
+        return m.group(1).lower()
+    teile = _antwort_teile(rest)
+    m = _ANTWORT_TEXT_RE.match(rest)
+    text_ja = m is not None and m.group(1).lower() == "ja"
+    if scan:
+        # Kästchen im Scan sind nicht sicher gelesen: ein Kästchen oder die Beschriftung „ja“ gilt als „ja“
+        return "ja" if text_ja or any(art == "kaestchen" or wert == "ja" for art, wert in teile) else None
+    paare = _antwort_paare(teile)
+    if paare is not None:
+        angekreuzt = {marke for an, marke in paare if an}
+        if "ja" in angekreuzt:
+            return "ja"
+        if angekreuzt == {"nein"}:
+            return "nein"
+        return "leer" if not angekreuzt else None
+    if text_ja or _ja_angekreuzt(teile):
+        return "ja"                                    # „ja, seit 2019 …“, „ja – Pantoprazol 20 mg“, „☒ ja (…)“
+    kaestchen = [an for art, an in teile if art == "kaestchen"]
+    if not kaestchen or any(art != "kaestchen" for art, _ in teile):
+        return None                                    # weiterer Text (Erläuterung) oder unklare Beschriftung
+    if not any(kaestchen):
+        return "leer"
+    return "ja" if kaestchen[0] else None               # unbeschriftet: nur das erste Kästchen ist sicher „ja“
+
+
+def _antwort_zellen(text: str, pos: int, ende: int) -> tuple:
+    """(Antwort, weiterer Text dahinter?) in text[pos:ende]: die erste Zelle (Spaltentrenner Tabulator) und die
+    folgenden Zellen, solange sie nur aus Kästchen und ja/nein bestehen („☐ ja ⇥⇥ ☒ nein“)."""
+    zellen = [z for z in text[pos:ende].split("\t") if z.strip()]
+    if not zellen:
+        return "", False
+    antwort, i = [zellen[0]], 1
+    while i < len(zellen) and all(art != "text" for art, _ in _antwort_teile(zellen[i])):
+        antwort.append(zellen[i])
+        i += 1
+    return " ".join(antwort), i < len(zellen)
+
+
+def _erlaeuterung_folgt(text: str, fa: int, zb: int, dokument) -> bool:
+    """Folgt der Frage (Anfang ihres Satzes fa, Ende ihrer Antwortzeile zb) eine Erläuterung: eine Folgezeile
+    „Erläuterung: …“, „Angaben …“, „Wenn ja: …“ oder ein Verweis auf ihre Nummer („Angaben zu Frage 4“)?"""
+    if zb < len(text):
+        na, nb = _zeilen_grenzen(text, zb + 1)
+        if _ERLAEUTERUNG_RE.match(text[na:nb]):
+            return True
+    nummern = list(_FRAGENUMMER_RE.finditer(text, _zeilen_grenzen(text, fa)[0], zb))
+    if not nummern:
+        return False
+    return dokument.fragenummer_verweise().get(int(nummern[-1].group(1)), -1) > zb
+
+
+def _fragenummer_verweise(text: str) -> dict:
+    """{Fragenummer: Position des letzten Verweises} („zu Frage 4“, „Frage 4:“, „zu 4“)."""
+    aus: dict = {}
+    for m in _FRAGENUMMER_VERWEIS_RE.finditer(text):
+        aus[int(m.group(1))] = m.start()
+    return aus
+
+
+def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None) -> str | None:
     """Steht der Begriff im Fragetext einer Gesundheitsfrage („Leiden Sie an Diabetes?  nein“, Tabellenzeile
-    „Herzinfarkt oder Schlaganfall ☐ ☒“), deren Antwort zu erkennen ist? "nein": keine Angabe über die Person (GU-08);
-    "ja": eine Angabe über sie (die Frage verrät die Diagnose); None: keine Frage oder keine erkennbare Antwort (der
-    Begriff bleibt, was er ist – im Zweifel geschwärzt)."""
+    „Herzinfarkt oder Schlaganfall ⇥⇥ ☐ ja ⇥⇥ ☒ nein“), und wie lautet die Antwort in DERSELBEN Zeile bzw. Zelle
+    (_antwort)? "nein": keine Angabe über die Person (GU-08) – nur eindeutig und ohne Erläuterung, auch keine
+    Erläuterung in der Folgezeile und kein Verweis auf die Nummer der Frage (dafür braucht es `dokument`); "ja": eine
+    Angabe über sie (die Frage verrät die Diagnose) – auch als Antwort in der Folgezeile; "leer": keine Antwort (ein
+    Vordruck); None: keine Frage oder keine eindeutige Antwort (der Begriff bleibt, was er ist – im Zweifel
+    geschwärzt). Im Scan (OCR-Text) zählen Kästchen nicht. Ohne `dokument` nie "nein" (die Aufrufer ohne Dokument
+    – _personensatz – fragen nur nach "ja")."""
     if text[sb - 1:sb] == "?":
         _, zb = _zeilen_grenzen(text, sb - 1)
-        rest = text[sb:zb]
-        if not rest.strip() and zb < len(text):
+        bereich, weiter = _antwort_zellen(text, sb, zb)
+        scan = dokument is not None and dokument.im_scan(sb, zb)
+        antwort = _antwort(bereich, scan)
+        if antwort == "leer" and not bereich.strip() and zb < len(text):
+            # nichts hinter dem Fragezeichen: eine Antwort „ja“ in der Folgezeile zählt, ein „nein“ dort ist dieser
+            # Frage nicht eindeutig zugeordnet
             na, nb = _zeilen_grenzen(text, zb + 1)
-            rest = text[na:nb]
-        return _antwort(rest)
-    a, b = _zeilen_grenzen(text, s)
-    if "\t" not in text[e:b]:
+            folge = _antwort(text[na:nb], scan or (dokument is not None and dokument.im_scan(na, nb)))
+            if folge == "ja":
+                return "ja"
+            if folge != "leer" and (folge is not None or _KAESTCHEN_RE.search(text[na:nb])):
+                return None
+        frage_anfang = sa
+    else:
+        a, zb = _zeilen_grenzen(text, s)
+        tab = text.find("\t", e, zb)
+        if tab < 0:
+            return None
+        bereich, weiter = _antwort_zellen(text, tab, zb)
+        antwort = _antwort(bereich, dokument is not None and dokument.im_scan(tab, zb))
+        frage_anfang = a
+    if antwort == "nein" and (dokument is None or weiter or _erlaeuterung_folgt(text, frage_anfang, zb, dokument)):
         return None
-    return _antwort(text[e:b].replace("\t", " ").lstrip())
+    return antwort
 
 
-def _im_briefkopf(text: str, s: int, e: int, kopf_ende: int) -> bool:
-    """Fachgebiet im Briefkopf einer Praxis oder Klinik („Gemeinschaftspraxis für Orthopädie …“ ⏎ „Sportmedizin ·
-    Chirotherapie · Akupunktur“) – vor der ersten Personenzeile (Patient:, Name:, Anrede), in einer Zeile mit oder
-    unter einem Praxiswort, ohne Ereignis oder Behandlung („wegen“, „seit“, „behandelt“) – oder hinter einem Behandler
-    („Therapeutin: Lena Feuchtl, Ergotherapie“). kopf_ende: Anfang der ersten Personenzeile im Text, höchstens Ende
-    der ersten _KOPF_ZEILEN Zeilen; eine Formularzeile („Behandelnder Arzt: Dr. …“) ist kein Briefkopf."""
+def _aufzaehlungsglied(text: str, s: int, e: int, a: int, b: int, scan: bool = False) -> bool:
+    """Ist text[s:e] (ggf. mit einem Adjektiv davor: „Manuelle Therapie“) ein reines Glied einer Aufzählung mit „·“
+    oder „–“ in der Zeile text[a:b] – davor und dahinter nur ein Trenner oder der Zeilenrand, mindestens ein Trenner?
+    scan: OCR-Text (der Mittelpunkt auch als „ : “ gelesen)."""
+    links = _DIAGNOSE_LINKS_RE.search(text[a:s])
+    if links and links.group(0).strip().casefold() not in _KEIN_DIAGNOSE_ADJEKTIV:
+        s = a + links.start()
+    davor = (_AUFZAEHLUNG_DAVOR_SCAN_RE if scan else _AUFZAEHLUNG_DAVOR_RE).search(text[a:s])
+    dahinter = (_AUFZAEHLUNG_DAHINTER_SCAN_RE if scan else _AUFZAEHLUNG_DAHINTER_RE).match(text, e, b)
+    if not (davor or dahinter):
+        return False
+    return (davor is not None or not text[a:s].strip()) and (dahinter is not None or not text[e:b].strip())
+
+
+def _im_briefkopf(text: str, s: int, e: int, kopf_ende: int, dokument=None) -> bool:
+    """Reine Leistungsaufzählung im Briefkopf einer Praxis oder Klinik („Praxis Dr. med. … · Orthopädie · Osteopathie
+    · Akupunktur“, „Gemeinschaftspraxis …“ ⏎ „Sportmedizin · Chirotherapie · Akupunktur“): vor der ersten
+    Personenzeile (Patient:, Name:, Anrede), in einer Zeile mit oder unter einem Praxiswort, ohne Ereignis oder
+    Behandlung („wegen“, „seit“, „behandelt“), und der Begriff ist ein Glied der Aufzählung mit „·“ oder „–“
+    (Gegenprobe GU-09). Nicht: ein Praxisname, der die Behandlungsart verrät („Gemeinschaftspraxis für Psychotherapie
+    und Psychiatrie“), und eine Behandlerzeile („Therapeutin: Lena Feuchtl, Ergotherapie“ – in einem Bericht über
+    einen Patienten seine Behandlung, Nr. 2). kopf_ende: Anfang der ersten Personenzeile im Text, höchstens Ende der
+    ersten _KOPF_ZEILEN Zeilen; eine Formularzeile („Behandelnder Arzt: Dr. …“) ist kein Briefkopf."""
     a, b = _zeilen_grenzen(text, s)
-    if _BEHANDLER_RE.search(text[a:s]):
-        return True
     if a > kopf_ende:
         return False                             # hinter der ersten Personenzeile: kein Briefkopf mehr
     zeile = text[a:b]
     vorige = text[_zeilen_grenzen(text, a - 1)[0]:a] if a else ""
     if _ZUSTAND_VERB_RE.search(zeile) or _KEIN_BRIEFKOPF_RE.search(zeile) or _FELDZEILE_RE.match(zeile):
         return False
-    return bool(_PRAXIS_RE.search(zeile) or (_PRAXIS_RE.search(vorige) and not _FELDZEILE_RE.match(vorige)))
+    if not (_PRAXIS_RE.search(zeile) or (_PRAXIS_RE.search(vorige) and not _FELDZEILE_RE.match(vorige))):
+        return False
+    return _aufzaehlungsglied(text, s, e, a, b, dokument is not None and dokument.im_scan(a, b))
 
 
 def _tarifsatz(text: str, s: int, e: int, sa: int, sb: int) -> bool:
@@ -453,17 +599,72 @@ def _bedingungssatz(text: str, sa: int, sb: int) -> bool:
 def _allgemein(text: str, s: int, e: int, sa: int, sb: int, dokument) -> bool:
     """Allgemeiner Zusammenhang, in dem ein Fachbegriff keine Angabe über eine Person ist (GU-05, GU-06, GU-08,
     GU-09). dokument: _dokument_kontext."""
-    _bereiche, persoenlich, kopf_ende, bedingungen = dokument
-    if _frage_antwort(text, s, e, sa, sb) == "nein" or _im_briefkopf(text, s, e, kopf_ende):
+    if _frage_antwort(text, s, e, sa, sb, dokument) == "nein":
         return True
-    if persoenlich:
+    if _im_briefkopf(text, s, e, dokument.kopf_ende, dokument):
+        return True
+    if dokument.persoenlich:
         return False
-    return _tarifsatz(text, s, e, sa, sb) or (bedingungen and _bedingungssatz(text, sa, sb))
+    return _tarifsatz(text, s, e, sa, sb) or (dokument.bedingungen and _bedingungssatz(text, sa, sb))
 
 
-def _dokument_kontext(text: str, etikett_bereiche) -> tuple:
-    """Einmal je Text: (Etikett-Bereiche, persönliches Gesundheitsdokument – Gesundheits-Etikett, Arztbericht,
-    Leistungsabrechnung … als Titel –, Anfang der ersten Personenzeile, Bedingungen/Produktinformation)."""
+class _Dokumentkontext:
+    """Einmal je Text (_dokument_kontext): Etikett-Bereiche; persönliches Gesundheitsdokument (Gesundheits-Etikett,
+    Arztbericht, Leistungsabrechnung … als Titel); Anfang der ersten Personenzeile, höchstens Ende der ersten
+    _KOPF_ZEILEN Zeilen (Ende des Briefkopfs); Bedingungen/Produktinformation; OCR-Bereiche (Scan); die geprüften
+    ICD-Codes (Nachtrag GU-07) mit den Zeilen, in denen ein sicherer Code in Klammern steht."""
+
+    def __init__(self, text: str, bereiche, persoenlich: bool, kopf_ende: int, bedingungen: bool,
+                 personenzeile: bool, ocr=()):
+        self.text = text
+        self.bereiche = bereiche
+        self.persoenlich = persoenlich
+        self.kopf_ende = kopf_ende
+        self.bedingungen = bedingungen
+        self.personenzeile = personenzeile
+        self.ocr = sorted(ocr or ())
+        self._ocr_anfaenge = [x for x, _ in self.ocr]
+        self._ohne_person = None
+        self._verweise = None
+        self.codes: list = []               # (start, ende, art) aller ICD-Codes (_icd_codes)
+        self.codes_klammer: list = []       # (start, ende, art, Position der Klammer) der Codes in Klammern
+        self.klammern: list = []            # (Position der Klammer, art) der Codes in Klammern, sortiert
+        self.sichere_zeilen: set = set()    # Zeilenanfänge mit einem sicheren Code in Klammern
+
+    def ohne_person(self) -> bool:
+        """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Name im ganzen Text (_person_locker)."""
+        if self._ohne_person is None:
+            self._ohne_person = not self.personenzeile and not _person_locker(self.text, 0, len(self.text))
+        return self._ohne_person
+
+    def im_scan(self, a: int, b: int) -> bool:
+        """Berührt text[a:b] einen OCR-Bereich (Scan oder Bild)?"""
+        if not self.ocr:
+            return False
+        i = bisect.bisect_right(self._ocr_anfaenge, max(a, b - 1)) - 1
+        while i >= 0 and self.ocr[i][1] > a:
+            if self.ocr[i][0] < b:
+                return True
+            i -= 1
+        return False
+
+    def fragenummer_verweise(self) -> dict:
+        if self._verweise is None:
+            self._verweise = _fragenummer_verweise(self.text)
+        return self._verweise
+
+    def sicherer_code_folgt(self, a: int, b: int):
+        """Erste Klammer eines SICHEREN Codes in text[a:b] (Position der Klammer) oder None."""
+        i = bisect.bisect_left(self.klammern, (a, ""))
+        while i < len(self.klammern) and self.klammern[i][0] < b:
+            if self.klammern[i][1] == "sicher":
+                return self.klammern[i][0]
+            i += 1
+        return None
+
+
+def _dokument_kontext(text: str, etikett_bereiche, ocr=()) -> _Dokumentkontext:
+    """Einmal je Text: siehe _Dokumentkontext. ocr: OCR-Bereiche [(start, ende)] des Texts (ocr_lesart.ocr_bereiche)."""
     persoenlich = bool(etikett_bereiche) or bool(_PERSOENLICHES_GESUNDHEITSDOKUMENT_RE.search(text))
     m = _PERSONENZEILE_RE.search(text)
     # Bedingungen und Produktinformationen: ohne jede Personenzeile und ohne Namen im Text
@@ -476,32 +677,42 @@ def _dokument_kontext(text: str, etikett_bereiche) -> tuple:
             break
     if pos >= 0:
         kopf_ende = min(kopf_ende, pos)
-    return etikett_bereiche, persoenlich, kopf_ende, bedingungen
+    dok = _Dokumentkontext(text, etikett_bereiche, persoenlich, kopf_ende, bedingungen, m is not None, ocr)
+    dok.codes = _icd_codes(text, etikett_bereiche, dok)
+    for start, _ende, art, klammer in dok.codes_klammer:
+        dok.klammern.append((klammer, art))
+        if art == "sicher":
+            dok.sichere_zeilen.add(_zeilen_grenzen(text, klammer)[0])
+    dok.klammern.sort()
+    return dok
 
 
 def _gesundheitskontext_art(text: str, s: int, e: int, etikett_bereiche, dokument=None) -> str | None:
     """Gesundheitskontext einer Stelle:
-    "sicher" – hinter einem Gesundheits-Etikett, ICD-Code in der Zeile, im Satz einer Person zugeschrieben („Frau
-        Lorch hat Krebs“, „Ihre Wurzelbehandlung“) oder ein Wort mit Bezug zu einer erkrankten Person vor oder hinter
-        der Stelle („leidet an“, „Patientin“, „diagnostiziert“, Anrede mit Namen);
-    "allgemein" – Tarif- und Leistungsbeschreibung, Fragetext mit Antwort „nein“, Briefkopf (GU-05, GU-08, GU-09);
+    "sicher" – hinter einem Gesundheits-Etikett, ein sicherer ICD-Code in Klammern in der Zeile (GU-07: nicht ein
+        Tarif-, Modell- oder Raumcode), im Satz einer Person zugeschrieben („Frau Lorch hat Krebs“, „Ihre
+        Wurzelbehandlung“, Antwort „ja“) oder ein Wort mit Bezug zu einer erkrankten Person vor oder hinter der Stelle
+        („leidet an“, „Patientin“, „diagnostiziert“, Anrede mit Namen);
+    "allgemein" – Tarif- und Leistungsbeschreibung, Fragetext mit eindeutiger Antwort „nein“, Leistungsaufzählung im
+        Briefkopf (GU-05, GU-08, GU-09);
     "vermutet" – nur allgemeine Wörter wie Therapie, ambulant, Krankenhaus, Reha, Diagnose, arbeitsunfähig (so stehen
-        sie auch in Tarifübersichten und Bedingungen);
+        sie auch in Tarifübersichten und Bedingungen); ebenso der Fragetext eines leeren Vordrucks ohne Person (GU-08:
+        „Leiden Sie an Migräne? ☐ ja ☐ nein“ – „leiden“ macht ihn nicht sicher);
     "ohne" – kein Gesundheitskontext (bis 4925503/dad88a5 gar nicht erkannt: Schranke); die Analyse meldet solche
         Begriffe nur in einem Dokument mit Personenbezug.
     dokument: _dokument_kontext (ohne: aus dem Text bestimmt) – in einem Dokument über eine Person und ihre Behandlung
     gilt ein Tarifsatz nicht als allgemein."""
     if any(a <= s < b for a, b in etikett_bereiche):
         return "sicher"
-    a, b = _zeilen_grenzen(text, s)
-    zeile = text[a:b]
-    if _ICD_RE.search(zeile) and re.search(r"\([A-TV-Z]\d{2}", zeile):
+    if dokument is None:
+        dokument = _dokument_kontext(text, etikett_bereiche)
+    if _zeilen_grenzen(text, s)[0] in dokument.sichere_zeilen:
         return "sicher"
     sa, sb = _satz_grenzen(text, s, e)
     bezug = _personensatz(text, s, e, sa, sb)
     if bezug == "stark":
         return "sicher"
-    if _allgemein(text, s, e, sa, sb, dokument or _dokument_kontext(text, etikett_bereiche)):
+    if _allgemein(text, s, e, sa, sb, dokument):
         return "allgemein"
     if bezug == "schwach":
         return "sicher"
@@ -510,6 +721,8 @@ def _gesundheitskontext_art(text: str, s: int, e: int, etikett_bereiche, dokumen
         return "ohne"                            # bis 4925503: Schranke – ohne Kontextwort nichts erkannt
     davor, danach = text[max(0, s - 140):s], text[e:min(len(text), e + 100)]
     if _GESUNDHEIT_PERSON_RE.search(davor) or _GESUNDHEIT_PERSON_RE.search(danach):
+        if bezug is None and _frage_antwort(text, s, e, sa, sb, dokument) == "leer" and dokument.ohne_person():
+            return "vermutet"                    # leerer Vordruck ohne Person: der Fragetext („Leiden Sie an …“)
         return "sicher"
     return "vermutet"
 
@@ -578,26 +791,66 @@ def _marke_davor(text: str, s: int) -> bool:
     return any(v.ende >= len(davor.rstrip(" \t(")) - 30 for v in wissen.index("fahrzeugmarken").finde(davor))
 
 
-def _icd_stellen(text: str, etikett_bereiche) -> list:
+def _diagnose_direkt_davor(text: str, s: int) -> bool:
+    """Steht direkt vor der Klammer des Codes an s ein Diagnosebegriff der Wissensbasis oder eine Ableitung davon,
+    höchstens um Seite, Verlauf, Typ … erweitert (_DIAGNOSE_RECHTS_RE: „Lumbago (M54)“, „Lumboischialgie links
+    (M54.4)“, „Koronare Herzkrankheit, Ein-Gefäß-Erkrankung (I25.11)“)?"""
+    a = max(_zeilen_grenzen(text, s)[0], s - 90)
+    klammer = text.rfind("(", a, s)
+    if klammer < 0:
+        return False
+    for start, ende, _wort, _abgeleitet in reversed(_kandidaten(text[a:klammer], "diagnosen", "diagnose")):
+        rechts = _DIAGNOSE_RECHTS_RE.match(text, a + ende)
+        if rechts is not None and rechts.end() > s:
+            return True
+    return False
+
+
+def _icd_klammer_sicher(text: str, m, a: int, b: int, sa: int, sb: int, dokument) -> bool:
+    """Ist der Code in Klammern (Treffer m von _ICD_RE, Zeile a..b, Satz sa..sb) ein Diagnoseschlüssel (Nachtrag
+    GU-07)? Ja in voller Form mit Nachkommastelle („(J06.9)“), mit einem Diagnosebegriff direkt davor, mit einem
+    Gesundheitswort eines Krankheitsgeschehens oder Gesundheitsdokuments in der Zeile oder im Fenster („Befund“,
+    „arbeitsunfähig“, „Patientin“, „AU“, „Arztbrief“ – nicht die Wörter einer Tarifübersicht) – oder mit einem
+    allgemeinen Gesundheitswort bzw. einem Begriff der Wissensbasis in Zeile, Satz oder Fenster, wenn der Code nicht in
+    einem allgemeinen Zusammenhang steht (Tarif- oder Leistungsbeschreibung, Bedingungen: „Tarif DentaKomfort (T30):
+    Zahnersatz 80 %“ ist kein Diagnoseschlüssel). Sonst nicht (Baureihe, Gerät, Raum, Tarif: angeboten)."""
+    s, e = m.start(1), m.end(1)
+    if "." in m.group(1) or _diagnose_direkt_davor(text, s):
+        return True
+    fa, fb = min(a, max(0, s - 140)), max(b, min(len(text), e + 100))
+    stueck = text[fa:fb]
+    if _GESUNDHEIT_WORT_RE.search(stueck) or _GESUNDHEIT_DOKWORT_RE.search(stueck):
+        return True
+    if not _gesundheitswoerter_in(text, min(fa, sa), max(fb, sb)):
+        return False
+    return not _allgemein(text, s, e, sa, sb, dokument)
+
+
+def _icd_codes(text: str, etikett_bereiche, dokument) -> list:
     """ICD-10-Codes als (start, ende, art): hinter einem ICD-Etikett oder in einem Gesundheits-Etikett "sicher"; in
-    Klammern "sicher" mit Gesundheitszusammenhang in der Zeile, sonst "allgemein" (Baureihe, Gerät, Raum: angeboten
-    statt geschwärzt, GU-07); ohne Klammer und Etikett "sicher", wenn der Satz von Gesundheit handelt (Diagnose,
-    Befund, AU, Mutterpass, Arztbrief, ein Begriff der Wissensbasis) oder den Code mit Punkt („F43.1“) einer Person
-    zuschreibt – nie hinter einem Gegenstand oder Ordnungswort („Artikel F43.1“, „Zimmer B12“)."""
-    aus = []
+    Klammern "sicher" nur als Diagnoseschlüssel (_icd_klammer_sicher), sonst "allgemein" (Baureihe, Gerät, Raum, Tarif:
+    angeboten statt geschwärzt, GU-07); ohne Klammer und Etikett "sicher", wenn der Satz von Gesundheit handelt
+    (Diagnose, Befund, AU, Mutterpass, Arztbrief, ein Begriff der Wissensbasis) oder den Code mit Punkt („F43.1“)
+    einer Person zuschreibt – nie hinter einem Gegenstand oder Ordnungswort („Artikel F43.1“, „Zimmer B12“).
+    dokument.codes_klammer erhält je Code in Klammern (start, ende, art, Position der Klammer)."""
+    aus, klammern = [], []
     for m in _ICD_RE.finditer(text):
         s, e = m.start(1), m.end(1)
         davor = text[max(0, s - 25):s]
-        in_klammer = s > 0 and text[s - 1] == "(" or text[max(0, s - 2):s] == "( "
+        klammer = s - 1 if s > 0 and text[s - 1] == "(" else (s - 2 if text[max(0, s - 2):s] == "( " else -1)
         if _ICD_KONTEXT_RE.search(davor) or any(a <= s < b for a, b in etikett_bereiche):
             aus.append((m.start(), m.end(), "sicher"))
+            if klammer >= 0:
+                klammern.append((m.start(), m.end(), "sicher", klammer))
             continue
         a, b = _zeilen_grenzen(text, s)
         sa, sb = _satz_grenzen(text, s, e)
-        gesund = _gesundheitswoerter_in(text, min(a, sa), max(b, sb))
-        if in_klammer:
-            aus.append((m.start(), m.end(), "sicher" if gesund else "allgemein"))
+        if klammer >= 0:
+            art = "sicher" if _icd_klammer_sicher(text, m, a, b, sa, sb, dokument) else "allgemein"
+            aus.append((m.start(), m.end(), art))
+            klammern.append((m.start(), m.end(), art, klammer))
             continue
+        gesund = _gesundheitswoerter_in(text, min(a, sa), max(b, sb))
         if _OBJEKT_VOR_CODE_RE.search(text[max(0, s - 20):s]) or _marke_davor(text, s):
             continue
         punkt = "." in m.group(1)
@@ -605,7 +858,15 @@ def _icd_stellen(text: str, etikett_bereiche) -> list:
             aus.append((m.start(), m.end(), "sicher"))
         elif punkt and _personensatz(text, s, e, sa, sb) is not None:
             aus.append((m.start(), m.end(), "sicher"))
+    dokument.codes_klammer = klammern
     return aus
+
+
+def _icd_stellen(text: str, etikett_bereiche, dokument=None) -> list:
+    """ICD-10-Codes als (start, ende, art) – siehe _icd_codes."""
+    if dokument is None:
+        dokument = _dokument_kontext(text, etikett_bereiche)
+    return list(dokument.codes)
 
 
 # ----------------------------------------------------------------------
@@ -853,18 +1114,22 @@ def _kandidaten(text: str, liste: str, kategorie: str) -> list:
     return sorted(aus)
 
 
-def _diagnosen_mit_art(text: str) -> list:
+def _diagnosen_mit_art(text: str, dokument=None) -> list:
     """Wie diagnosen_stellen, je Stelle mit Art: [(start, ende, art)] – art "sicher" (Etikett, ICD-Code, Körpermaß,
-    Personenbezug), "vermutet", "allgemein" oder "ohne" (siehe _gesundheitskontext_art)."""
+    Personenbezug), "vermutet", "allgemein" oder "ohne" (siehe _gesundheitskontext_art). dokument: _dokument_kontext
+    (ohne: aus dem Text bestimmt)."""
     if not text:
         return []
-    bereiche = _etikett_bereiche(text)
-    dokument = _dokument_kontext(text, bereiche)
+    if dokument is None:
+        dokument = _dokument_kontext(text, _etikett_bereiche(text))
+    bereiche = dokument.bereiche
     aus = []
     for start, ende, wort, abgeleitet in _kandidaten(text, "diagnosen", "diagnose"):
         kurz = len(wort) <= 4 or wort.isupper()
         a, b = _zeilen_grenzen(text, start)
-        icd_folgt = re.search(r"\([A-TV-Z]\d{2}", text[ende:min(b, ende + 70)])
+        # ein SICHERER Code in Klammern dahinter (geprüft wie in der Zeilenregel, GU-07: nicht „Tarif … (T30)“)
+        klammer = dokument.sicherer_code_folgt(ende, min(b, ende + 70))
+        icd_folgt = klammer is not None
         in_etikett = any(x <= start < y for x, y in bereiche)
         if in_etikett or icd_folgt:
             art = "sicher"
@@ -885,14 +1150,14 @@ def _diagnosen_mit_art(text: str) -> list:
             grad = _GRAD_WERT_RE.match(text, e)
             if grad and grad.end() <= b:
                 e = grad.end()
-        if icd_folgt and e < ende + icd_folgt.start():
+        if icd_folgt and e < klammer:
             # alles bis einschließlich der ICD-Klammer gehört zur Angabe ("Koronare Herzkrankheit,
             # Ein-Gefäß-Erkrankung (I25.11)")
-            schluss = text.find(")", ende + icd_folgt.start(), b)
+            schluss = text.find(")", klammer, b)
             if schluss > 0:
                 e = schluss + 1
         aus.append((s, e, art))
-    aus.extend(_icd_stellen(text, bereiche))
+    aus.extend(dokument.codes)
     aus.extend(_zusatz_stellen(text, bereiche, dokument))
     for m in _KOERPER_RE.finditer(text):
         aus.append((m.start(), m.end(), "sicher"))
@@ -907,13 +1172,14 @@ def diagnosen_stellen(text: str) -> list:
     return [(s, e) for s, e, art in _diagnosen_mit_art(text) if art != "ohne"]
 
 
-def _medikamente_mit_art(text: str) -> list:
+def _medikamente_mit_art(text: str, dokument=None) -> list:
     """Wie medikamente_stellen, je Stelle mit Art (siehe _diagnosen_mit_art) – sicher = Dosierung (auch eine Stärke
     ohne Einheit: „Ibuprofen 600“), Etikett oder Personenbezug."""
     if not text:
         return []
-    bereiche = _etikett_bereiche(text)
-    dokument = _dokument_kontext(text, bereiche)
+    if dokument is None:
+        dokument = _dokument_kontext(text, _etikett_bereiche(text))
+    bereiche = dokument.bereiche
     aus = []
     for start, ende, wort, _abgeleitet in _kandidaten(text, "medikamente", "medikament"):
         dosis = _DOSIS_RE.match(text, ende)
@@ -963,6 +1229,15 @@ def _vereinigen_mit_art(stellen: list) -> list:
     return aus
 
 
+def _ocr_bereiche(dok) -> list:
+    """OCR-Bereiche des Dokuments (Scan, Bildbereiche): dort zählen Antwort-Kästchen nicht (GU-08); [] ohne OCR."""
+    try:
+        from .ocr_lesart import ocr_bereiche
+        return list(ocr_bereiche(dok))
+    except Exception:  # Textdokument ohne Seiten oder ohne Seitenmodell: keine OCR-Bereiche
+        return []
+
+
 @detektor("wissen.gesundheit", {"diagnose", "medikament"}, ALLE_PROFILE)
 def gesundheit(dok, kontext):
     """Gesundheitsdaten (Art. 9 DSGVO): Diagnosen, ICD-10, Körpermaße -> diagnose; Medikamente -> medikament.
@@ -971,7 +1246,9 @@ def gesundheit(dok, kontext):
     gemeldet). Die Art jeder Stelle steht am Dokument (ARTEN_ATTRIBUT) – daran erkennt die Analyse „allgemein“."""
     text = dok.text
     treffer, arten = [], {}
-    for kategorie, stellen in (("diagnose", _diagnosen_mit_art(text)), ("medikament", _medikamente_mit_art(text))):
+    dokument = _dokument_kontext(text, _etikett_bereiche(text), _ocr_bereiche(dok))
+    for kategorie, stellen in (("diagnose", _diagnosen_mit_art(text, dokument)),
+                               ("medikament", _medikamente_mit_art(text, dokument))):
         for s, e, art in stellen:
             arten[(kategorie, s, e)] = art
             if art == "sicher":
