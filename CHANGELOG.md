@@ -29,15 +29,19 @@ Review „Auslieferung/Doku“ (AD-01 … AD-08).
   nicht für einen Namen hält.
 - Abhängigkeiten: Die Bereichs-Pins lassen die neuesten Fassungen zu (PyMuPDF 2.2, spaCy 3.8.18, PyInstaller 6.22,
   pytest 9.2); Python 3.12 für die EXE.
-- **Wortzerlegung mit konstantem Speicher** (`wissen._TOKEN_RE`, `restrisiko._NAMENSWORT_RE`):
+- **Wortzerlegung mit wenig Speicher** (`wissen._TOKEN_RE`, `restrisiko._NAMENSWORT_RE`):
   - Die alten Muster legten je Buchstabe einen Rücksprungpunkt der Regex-Engine ab, bei einem Wort aus
     16 000 Zeichen 2 MB. Unter Windows holt der Heap so große Blöcke bei jeder Suche frisch vom System, mit
     Seitenfehlern. Lange Wörter kosteten dort deshalb überlinear: Der Laufzeittest `test_ab6u_11` maß auf der
     Windows-CI zweimal hintereinander Wachstum 2,30 und 2,47 bei Schranke 2,0, unter Linux 0,9.
-  - Die neuen Muster erkennen dieselben Wörter (Gegenprobe mit 300 000 Zufallstexten) und brauchen konstant 2 bis
-    31 KB.
-  - Die Wortzerlegung ist 4- bis 5-mal schneller; `_hof_gegenbeleg` mit einem Wort aus 16 000 Zeichen braucht 11 bis
-    15 statt 30 ms.
+  - Die neuen Muster erkennen dieselben Wörter (Gegenproben mit 300 000 und 200 000 Zufallstexten). Der Speicher
+    bleibt konstant (etwa 2 KB) für Wörter ohne weiche Trennstriche, Null-Breiten-Zeichen, kombinierende Akzente,
+    Bindestriche oder Apostrophe im Wort; mit solchen Zeichen wächst er mit ihrer Zahl (16 000 Zeichen mit einem
+    Trennstrich alle 11 Zeichen: 284 statt 1 719 KB), bleibt aber 6- bis 12-mal kleiner als vorher.
+  - Die Wortzerlegung ist auf langen Wörtern (2 000 bis 64 000 Zeichen) 4- bis 6-mal schneller (`_NAMENSWORT_RE`
+    4- bis 5-mal), auf gewöhnlichen Seitentexten etwa 1,5-mal; `_hof_gegenbeleg` mit einem Wort aus 16 000 Zeichen
+    braucht 11 bis 15 statt 30 ms. Das gilt für die Zerlegung selbst; wie eine Regel mit langen Wörtern wächst,
+    prüfen die Wachstumstests der Regel.
 
 ### Organe in Pflichtangaben lesbar (Entscheidung vom 27.11., Nr. 6)
 

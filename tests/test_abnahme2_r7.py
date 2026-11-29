@@ -928,15 +928,14 @@ def test_v7_personenwort_mit_begleiter_eigenname(text, name):
     ("Er hat dem Kollegen Geld geliehen.", "Geld"),
     ("Wir haben dem Mieter Auto und Schlüssel übergeben.", "Auto"),
     ("Er hat dem Nachbarn Strom abgezapft.", "Strom"),
-    ("Dem Patienten Insulin verabreicht.", "Insulin"),
     ("Er schickte dem Sachbearbeiter Fotos.", "Fotos"),
 ])
 def test_v7_personenwort_mit_begleiter_substantiv_bleibt(text, wort):
-    """Das Wort hinter dem Personenwort ist kein Name. Gesundheitsdaten („dem Patienten Insulin“) schwärzt „Hoch“ seit
-    der Entscheidung vom 27.11. als Gesundheitsdatum – das prüft test_v7_medikament_beim_patienten_in_hoch."""
-    funde = [f for f in _funde(text) if f["kategorie"] not in muster.GESUNDHEIT]
-    assert not any(wort in s or (len(s) >= 2 and s in wort) for s in _stellen(funde)), _stellen(funde)
-    assert not _beruehrt(text, wort) or any(wort in s for s in _stellen(_funde(text), "medikament"))
+    """Das Wort hinter dem Personenwort ist kein Name und kein Gesundheitsdatum – es bleibt ganz unberührt. Gesundheits-
+    daten („Dem Patienten Insulin verabreicht.“) schwärzt „Hoch“ seit der Entscheidung vom 27.11. als Gesundheitsdatum:
+    das prüft test_v7_medikament_beim_patienten_in_hoch (Nachtrag N10, GT-09: die Ausnahme für Medikamente galt für alle
+    Wörter dieser Liste – ein Alltagswort, das „Hoch“ als Medikament schwärzt, wäre unbemerkt geblieben)."""
+    assert not _beruehrt(text, wort), _stellen(_funde(text))
 
 
 @braucht_modell
