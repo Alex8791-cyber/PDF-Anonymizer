@@ -1209,14 +1209,19 @@ def _religion_geschwaerzt(profil) -> bool:
     return stufe is None or "religion" in stufe.get("aktive", ())
 
 
-def _platzhalter_bruchstueck(wort: str, weit: bool = False) -> bool:
+def _platzhalter_bruchstueck(wort: str, weit: bool = False, abschneiden=True) -> bool:
     """OCR-Bruchstück eines Platzhalters ("PERS", "ORTI]", "[PLZ")? Platzhalter stehen in Versalien: ein Wort mit
     Kleinbuchstaben ist nie ihr Bruchstück, ebenso wenig ein Wort in Versalien, das nur mit einem Platzhalterwort
     beginnt ("Ortmann", "Steuernagel", "Finke", "Ibanez", "Personnaz", "ORTMANN", "FINK" – Nachbesserung 10, Nachtrag:
     bisher wurde die Großschreibung erst nach upper() geprüft und jeder Wortanfang mit einem Platzhalterwort genügte;
     solche Namen übergingen die Namensregeln der Selbstkontrolle). weit=True: jedes Wort in Versalien, das mit einem
     Platzhalterwort beginnt (die bisherige Lesart – wo ein Bruchstück eine Prüfung auslöst statt sie zu überspringen,
-    _block_ende, bleibt sie)."""
+    _block_ende, bleibt sie). abschneiden (bool oder Funktion ohne Argumente, erst bei Bedarf aufgerufen): bis zu zwei
+    Endzeichen, zu denen die OCR die schließende Klammer las (_KLAMMER_OCR: „ORTI“, „PERSONAJ“), zählen nicht mit. Die
+    Selbstkontrolle erlaubt das nur für ein Wort der Texterkennung, das an einen Platzhalter oder eine Schwärzung
+    grenzt (_Seitenpruefung._bruchstueck_lage; Abnahme 10, A10-P06: sonst galten Familiennamen in Versalien wie
+    „KREIL“, „PERL“, „MANDL“, „KINDL“ als Bruchstück von KREDITKARTE, PERSON, MANDATSREFERENZ, KINDERGELD und
+    übergingen die Namensregeln). Ohne Abschneiden zählt nur der genaue Anfang eines ganzen Platzhaltertexts."""
     if "[" in wort or "]" in wort:
         return True
     w = wort.strip("()|!.,:;")
@@ -1224,12 +1229,14 @@ def _platzhalter_bruchstueck(wort: str, weit: bool = False) -> bool:
         return False
     if weit:
         return any(p.startswith(w) or (len(w) >= 4 and w.startswith(p)) for p in _PLATZHALTER_WOERTER)
-    # ohne bis zu zwei Zeichen, zu denen die OCR die Klammer las, der Anfang eines ganzen Platzhaltertexts ("PERS",
-    # "PERSONA", "ORTI", "STEUER-ID") – ein Wort, das nur mit einem Platzhalterwort beginnt, nicht ("ORTMANN", "FINK")
+    # der Anfang eines ganzen Platzhaltertexts ("PERS", "PERSONA", "STEUER-ID"), mit abschneiden auch ohne bis zu zwei
+    # Zeichen, zu denen die OCR die Klammer las ("ORTI") – ein Wort, das nur mit einem Platzhalterwort beginnt, nicht
+    # ("ORTMANN", "FINK")
     kerne = [w]
-    for _ in range(2):
-        if kerne[-1][-1:] and kerne[-1][-1] in _KLAMMER_OCR and len(kerne[-1]) > 3:
-            kerne.append(kerne[-1][:-1])
+    if abschneiden and w[-1] in _KLAMMER_OCR and len(w) > 3 and (not callable(abschneiden) or abschneiden()):
+        for _ in range(2):                              # abschneiden: bool oder Funktion (erst hier ausgewertet)
+            if kerne[-1][-1:] and kerne[-1][-1] in _KLAMMER_OCR and len(kerne[-1]) > 3:
+                kerne.append(kerne[-1][:-1])
     return any(p.startswith(k) for k in kerne for p in _PLATZHALTER_KOMPAKT) or any(
         _PLATZHALTER_NUMMER_RE.fullmatch(k) for k in kerne)
 
@@ -1532,6 +1539,26 @@ class _Seitenpruefung:
             ueber = -0.6 * b.width                 # Reste ragen oft ein Stück unter das graue Rechteck
             if ueber <= b.x0 - r.x1 <= 1.0 or ueber <= r.x0 - b.x1 <= 1.0:
                 return True
+        return False
+
+    def _bruchstueck_lage(self, s: int, e: int) -> bool:
+        """Darf das Wort [s, e) als OCR-Bruchstück eines Platzhalters mit verlesener Klammer gelten („PERSONAJ“,
+        „ORTI“; _platzhalter_bruchstueck mit abschneiden)? Nur ein Wort der Texterkennung, das an einen Platzhalter
+        oder eine Schwärzung grenzt (Abnahme 10, A10-P06) – ein Wort der Textebene oder eines ohne Schwärzung daneben
+        ist kein verlesener Platzhalter („Die Familie KREIL wohnt …“)."""
+        if self._quelle(s) == "text":
+            return False
+        if self.ist_platzhalter_bei(max(0, s - 2), e + 2):
+            return True
+        b = self.box(s, e)
+        if b is None or not self.schwaerzungen:
+            return False
+        rand = max(2.0, 0.5 * b.height)
+        for r in self.schwaerzungen:
+            if min(b.y1, r.y1) - max(b.y0, r.y0) < 0.3 * min(b.height, r.height):
+                continue                                # andere Zeile
+            if b.x0 - rand <= r.x1 and r.x0 <= b.x1 + rand:
+                return True                             # berührt oder überlappt die Schwärzung
         return False
 
     def neben_schwaerzung(self, s: int, e: int) -> bool:
@@ -2412,6 +2439,11 @@ class _Seitenpruefung:
             self._anschriften(z, zeile)
             if "\t" in zeile:
                 self._umbrochene_strasse(z, zeile)
+        # Straßenname mit Präposition allein in der Zeile, die Hausnummer in der Folgezeile vor PLZ und Ort bzw. deren
+        # Platzhalter ("Am Gries ⏎ 7, [PLZ ORT]"; Nachbesserung 11) – dieselbe Regel wie die Erkennung
+        for s, e in kennungsformen.strasse_folgezeile(self.text):
+            if not (self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e) or self.org_kontext(s)):
+                self.neu(s, e, "Anschrift (Straße + Hausnummer)", "anschrift")
         self._namen()
         self._geburtsname_etiketten()
         self._zb1_felder()
@@ -2422,6 +2454,7 @@ class _Seitenpruefung:
         self._beruf_hinter_als()
         self._beruf_ohne_schwaerzung()
         self._personenwort_namen()
+        self._allerwelt_namenslagen()
         self._artikel_person()
         self._teil_datum()
         self._gesperrte_folge()
@@ -2621,6 +2654,17 @@ class _Seitenpruefung:
             for s, e in personenkontext.hofnamen_kandidaten(self.text, self.w.modul):
                 if not (self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e)):
                     self.neu(s, e, "möglicher Hausname hinter beim/vom/zum", "name")
+
+    def _allerwelt_namenslagen(self):
+        """Ein Allerweltswort, das ein Familienname sein kann, in einer namenstypischen Lage, das die Ausgabe noch zeigt
+        ("A. Regen", "Anna Regen", "Kreszenz Regen hat … gemeldet", "Regen, [PERSON A]", "Familie Regen", "Regen" allein
+        unter der Grußformel, "beim Wald im Stall"; personenkontext.allerwelt_namenslagen): gemeldet (Nachbesserung 11,
+        KI-Linse der Abnahme 10 – auf allen Bezugsständen still; Grundsatz P2)."""
+        if self.w.modul is None:
+            return
+        for s, e, grund in personenkontext.allerwelt_namenslagen(self.text, self.w.modul):
+            if not (self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e)):
+                self.neu(s, e, grund, "name")
 
     def _beruf_hinter_als(self):
         """Beruf der Wissensbasis hinter "als" in einem Satz mit einer Person (Pronomen, Personen-Etikett oder
@@ -4260,7 +4304,8 @@ class _Seitenpruefung:
                 continue
             if not gross(i) or not namenswort(i) or w.lower() in _STOPPWOERTER or _WOCHENTAGE_KURZ_RE.match(w):
                 continue
-            if self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e) or _platzhalter_bruchstueck(w):
+            if self.ist_gesperrt(s, e) or self.ist_platzhalter_bei(s, e) \
+                    or _platzhalter_bruchstueck(w, abschneiden=lambda: self._bruchstueck_lage(s, e)):
                 continue
             if re.match(r"-\n[a-zäöüß]", text[e:e + 3]):
                 continue                                # Silbentrennung am Zeilenende ("Versiche-" / "rer")
@@ -4663,7 +4708,8 @@ class _Seitenpruefung:
             s, e = m.start(), m.end()
             roh = m.group(0)
             kern = roh.strip("()[]{},;:\"'„“”‚‘’«»|")
-            if not kern or self.ist_gesperrt(s, e) or _platzhalter_bruchstueck(roh) \
+            if not kern or self.ist_gesperrt(s, e) \
+                    or _platzhalter_bruchstueck(roh, abschneiden=lambda: self._bruchstueck_lage(s, e)) \
                     or (zb1 and personenkontext.ZB1_FELDCODE_RE.fullmatch(kern)):
                 continue
             s += roh.find(kern)
@@ -4998,12 +5044,14 @@ def _felder_pruefen(pruefung: _Seitenpruefung, felder) -> None:
 
 def _seite_pruefen(m, wissen: _Wissen, platzhalter=(), nie=(), abgewaehlt=(), profil="hoch", felder=(),
                    schwaerzungen=(), scan_seite=None, ausrichtung=None, aktive=None, kammfelder=(),
-                   personen_schwaerzungen=(), textmodell=False) -> list:
+                   personen_schwaerzungen=(), textmodell=False, organe_frei=True) -> list:
     """Alle Regeln einer Seite. scan_seite: die PDF-Seite einer Scan-Seite (OCR der ganzen Seite) – dann zusätzlich
     die Tinte in Unterschriftsblöcken und neben Personenangaben (_unterschrift_pruefen; deren Verdacht steht vorn)
     und gefüllte Kammfelder (_kammfelder_pruefen; kammfelder: die des Originals, falls bekannt);
     ausrichtung: (Winkel, Schräglage) der OCR-Wörter, falls bekannt (10-Tupel); personen_schwaerzungen: die
-    Schwärzungsrechtecke, in denen die Kontroll-OCR einen verlesenen Personen-Platzhalter las."""
+    Schwärzungsrechtecke, in denen die Kontroll-OCR einen verlesenen Personen-Platzhalter las; organe_frei=False: die
+    Analyse hat Nr. 6 für das Dokument gesperrt (Kunde bzw. Immer-Liste in einer Organzeile, Abnahme 10 A10-L01) –
+    dann bleibt auch der Verdacht in Organ-Aufzählungen."""
     pruefung = _Seitenpruefung(m, wissen, platzhalter, nie, abgewaehlt, profil, schwaerzungen, ausrichtung=ausrichtung,
                                aktive=aktive)
     pruefung.personen_schwaerzungen = [fitz.Rect(r) for r in personen_schwaerzungen or ()]
@@ -5011,14 +5059,16 @@ def _seite_pruefen(m, wissen: _Wissen, platzhalter=(), nie=(), abgewaehlt=(), pr
     _felder_pruefen(pruefung, felder)
     aus = [Verdacht(m.nr, s, e, m.text[s:e], grund, _rechtecke(m, s, e)) for s, e, grund in _zusammenfassen(pruefung)]
     organe = (personenkontext.organ_spannen(m.text, seite=m, textmodell=textmodell)
-              if personenkontext.ORGAN_ETIKETT_RE.search(m.text) else [])
+              if organe_frei and personenkontext.ORGAN_ETIKETT_RE.search(m.text) else [])
     if organe:
         # Entscheidung des Maklers vom 27.11. (Nr. 6): Namen von Vorstand, Aufsichtsrat und Geschäftsführung in den
         # Pflichtangaben eines Unternehmens bleiben lesbar – kein Verdacht (die Analyse bietet sie abgewählt an). Nur
         # Stellen ohne Ziffern ganz in einer engen Organ-Aufzählung (Fuß-/Kopfzone, Pflichtangabe daneben; Nachbesserung
-        # 10), deren Familienname nicht auch sonst auf der Seite steht.
+        # 10), deren Familienname nicht auch sonst auf der Seite steht – und nur auf der Textebene: in Zeilen der
+        # Texterkennung gibt die Analyse keinen Organnamen frei (V-T6-01), dort bleibt der Verdacht (Abnahme 10).
         aus = [v for v in aus if not (v.start >= 0 and not any(ch.isdigit() for ch in v.text)
                                       and any(a <= v.start and v.ende <= b for a, b in organe)
+                                      and all(pruefung._quelle(i) == "text" for i in range(v.start, v.ende))
                                       and not _organ_name_sonst(m.text, v.text, organe))]
     if scan_seite is not None:
         aus = _unterschrift_pruefen(scan_seite, m, schwaerzungen, pruefung, aus, ausrichtung) + aus
@@ -5100,13 +5150,14 @@ def _im_freien_kammfeld(v, frei: list) -> bool:
 
 
 def pruefe_text(text: str, platzhalter=None, nie=None, wissen=None, profil: str = "hoch",
-                abgewaehlt=None, aktive=None) -> list:
+                abgewaehlt=None, aktive=None, organe: bool = True) -> list:
     """Restrisiko-Prüfung eines reinen Texts (eine Seite, Zeilen aus "\\n"; dieselben Zeichenregeln wie für
-    PDF-Seiten: NBSP, weiche Trennstriche, Ligaturen). aktive: die gewählten Kategorien (None: die der Stufe). Für Tests
-    und Werkzeuge."""
+    PDF-Seiten: NBSP, weiche Trennstriche, Ligaturen). aktive: die gewählten Kategorien (None: die der Stufe);
+    organe=False: Nr. 6 ist für das Dokument gesperrt (wie restrisiko_pruefen). Für Tests und Werkzeuge."""
     m = sm.dokument_aus_text(text or "").seiten[0]
     w = _Wissen(wissen if wissen is not None else _wissen_laden())
-    return _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt or (), profil, aktive=aktive, textmodell=True)
+    return _seite_pruefen(m, w, platzhalter or (), nie or (), abgewaehlt or (), profil, aktive=aktive, textmodell=True,
+                          organe_frei=organe)
 
 
 # ----------------------------------------------------------------------
@@ -6323,7 +6374,8 @@ def _netz_verdacht(seite, nr: int, woerter: list, quelle: str, w, platzhalter, n
 
 def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "hoch", nie=None, wissen=None, *,
                        ocr_modus=None, winkel=None, bildbereiche=None, ocr_woerter=None, abgewaehlt=None,
-                       felder=None, abbruch=None, aktive=None, kammfelder=None, analyse_woerter=None) -> list:
+                       felder=None, abbruch=None, aktive=None, kammfelder=None, analyse_woerter=None,
+                       organe: bool = True) -> list:
     """Prüft die AUSGABE unabhängig von der Erkennung auf übrig gebliebene personenbezogene Daten.
 
     ausgabe_pfad: geschwärzte PDF; ocr: OcrDienst (oder ein Ersatz mit woerter()); platzhalter: Ersatztexte des
@@ -6338,7 +6390,9 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
     kammfelder {Seite: [{"rahmen", "kaesten", "gefuellt"}]} (Kammfelder der Scan-Seiten des Originals aus der OCR,
     Seitenkoordinaten: Lage und Füllung der Kästchen – in der Ausgabe verdecken Schwärzungen die Linien),
     analyse_woerter {Seite: Wörter} (OCR der Analyse für GEÄNDERTE Scan-Seiten: was sie außerhalb der Schwärzungen las
-    und die Kontroll-OCR nicht, prüft das Sicherheitsnetz _nur_in_analyse mit).
+    und die Kontroll-OCR nicht, prüft das Sicherheitsnetz _nur_in_analyse mit), organe=False (die Analyse hat Nr. 6
+    für das Dokument gesperrt – Kunde bzw. Immer-Liste in einer Organzeile –, der Verdacht in Organ-Aufzählungen
+    bleibt; Abnahme 10, A10-L01).
     Rückgabe: Liste von Verdacht (seite 0-basiert, Rechtecke in Seitenkoordinaten nach remove_rotation)."""
     pfad = Path(ausgabe_pfad)
     w = _Wissen(wissen if wissen is not None else _wissen_laden())
@@ -6410,7 +6464,7 @@ def restrisiko_pruefen(ausgabe_pfad, ocr=None, platzhalter=None, profil: str = "
                                             felder_je_seite.get(nr, ()), schwaerzungen,
                                             scan_seite=seite if modus == "seite" else None, ausrichtung=ausrichtung,
                                             aktive=aktive, kammfelder=(kammfelder or {}).get(nr) or (),
-                                            personen_schwaerzungen=personen_schwaerzungen)
+                                            personen_schwaerzungen=personen_schwaerzungen, organe_frei=organe)
             if nur_analyse:
                 seite_verdacht += _netz_verdacht(seite, nr, nur_analyse, quelle, w, platzhalter, nie,
                                                  abgewaehlt_je_seite.get(nr, ()), profil, felder_je_seite.get(nr, ()),

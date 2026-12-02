@@ -1679,6 +1679,50 @@ def _abgeschnittene_glyphen(seite) -> tuple:
     return [box for o, box in kandidaten if _drin(ohne, o)], [fitz.Rect(b) for _, b in sichtbar]
 
 
+def _sichtbar_beruehrt(sichtbar: list):
+    """Funktion rechteck -> bool: berührt das Rechteck eine der sichtbaren Glyphen? Über die nach 10-pt-Streifen
+    abgelegten und je Streifen nach x0 sortierten Kästen (bisect) – nicht jede Glyphe des Streifens je Abfrage (eine
+    lange Zeile mit vielen sichtbaren und abgeschnittenen Glyphen wuchs sonst quadratisch). Dasselbe Ergebnis wie die
+    Prüfung gegen alle sichtbaren Glyphen der berührten Streifen."""
+    streifen: dict = {}
+    for v in sichtbar:
+        for k in range(int(v.y0 // 10), int(v.y1 // 10) + 1):
+            streifen.setdefault(k, []).append(v)
+    index = {}
+    for k, liste in streifen.items():
+        liste.sort(key=lambda v: v.x0)
+        index[k] = ([v.x0 for v in liste], liste, max(v.x1 - v.x0 for v in liste))
+
+    def beruehrt(r) -> bool:
+        for k in range(int(r.y0 // 10), int(r.y1 // 10) + 1):
+            eintrag = index.get(k)
+            if eintrag is None:
+                continue
+            anfaenge, liste, breite = eintrag
+            # Kandidaten: x0 <= r.x1 und x0 >= r.x0 - (größte Breite) – alle anderen können r nicht berühren
+            for v in liste[bisect.bisect_left(anfaenge, r.x0 - breite - 1.0):bisect.bisect_right(anfaenge, r.x1)]:
+                if r.intersects(v):
+                    return True
+        return False
+    return beruehrt
+
+
+def _glyphen_streifen(rechtecke: list, beruehrt_sichtbar) -> list:
+    """Die Rechtecke abgeschnittener Glyphen (Reihenfolge der Zeichenspur) zu Streifen je Zeile vereint: ein Rechteck
+    mit gleicher Ober- und Unterkante rechts neben dem Streifen kommt hinzu, wenn die Lücke dazwischen keine sichtbare
+    Glyphe berührt. Jeder Streifen umfasst seine Rechtecke – entfernt wird dasselbe oder mehr, nie Sichtbares."""
+    aus: list = []
+    for r in rechtecke:
+        if aus:
+            s = aus[-1]
+            if abs(s.y0 - r.y0) < 0.01 and abs(s.y1 - r.y1) < 0.01 and r.x1 >= s.x1:
+                if r.x0 <= s.x1 or not beruehrt_sichtbar(fitz.Rect(s.x1, s.y0, r.x0, s.y1)):
+                    aus[-1] = fitz.Rect(min(s.x0, r.x0), s.y0, r.x1, s.y1)
+                    continue
+        aus.append(fitz.Rect(r))
+    return aus
+
+
 def _abgeschnittenen_text_entfernen(lauf: _Lauf, nr: int, seite, m):
     """Abgeschnittenen Text der Seite entfernen (Befund R-03, Runde 2): je Glyphe ein eingerücktes Rechteck, nur Text
     (Bilder und Linien bleiben). Berührt ein Rechteck eine sichtbare Glyphe, oder bleibt danach etwas übrig, wird die
@@ -1690,22 +1734,20 @@ def _abgeschnittenen_text_entfernen(lauf: _Lauf, nr: int, seite, m):
         abgeschnitten, sichtbar = [], []
     if not abgeschnitten:
         return seite, False
-    zeilen: dict = {}                               # sichtbare Glyphen nach 10-pt-Streifen (schnelle Nachbarsuche)
-    for v in sichtbar:
-        for k in range(int(v.y0 // 10), int(v.y1 // 10) + 1):
-            zeilen.setdefault(k, []).append(v)
+    beruehrt_sichtbar = _sichtbar_beruehrt(sichtbar)
     rechtecke, beruehrt = [], False
     for b in abgeschnitten:
         r = b + (ABGESCHNITTEN_RAND * b.width, 0.2 * b.height, -ABGESCHNITTEN_RAND * b.width, -0.2 * b.height)
-        nachbarn = {id(v): v for k in range(int(r.y0 // 10), int(r.y1 // 10) + 1) for v in zeilen.get(k, ())}
-        if r.is_empty or any(r.intersects(v) for v in nachbarn.values()):
+        if r.is_empty or beruehrt_sichtbar(r):
             beruehrt = True
             continue
         rechtecke.append(r)
     fehler = None
     if not beruehrt:
         try:
-            for r in rechtecke:
+            # je Lauf einer Zeile eine Anmerkung statt je Glyphe (Abnahme 10, A10-LZ-02: PyMuPDF durchläuft bei jeder
+            # neuen Anmerkung alle vorhandenen – ein Feld mit 16 000 Zeichen brauchte 439 s)
+            for r in _glyphen_streifen(rechtecke, beruehrt_sichtbar):
                 seite.add_redact_annot(r, fill=False, cross_out=False)
             seite.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                                    text=fitz.PDF_REDACT_TEXT_REMOVE)
@@ -3078,6 +3120,10 @@ def _schwaerzen(lauf: _Lauf, ergebnis: dict, bereiche: dict, stellen_manuell: di
                       "abgewaehlt": [(st.get("seite"), st.get("text") or f.get("text", "")) for f in lauf.funde
                                      for st in (f.get("stellen") or []) if not st.get("an", True)],
                       "abbruch": lauf.abbruch}
+            if getattr(lauf.analyse_modell, "organ_gesperrt", False):
+                # Kunde bzw. Immer-Liste in einer Organzeile: Nr. 6 gilt für das Dokument nicht, der Verdacht in
+                # Organ-Aufzählungen bleibt (Abnahme 10, A10-L01)
+                zusatz["organe"] = False
             verdacht = list(_restrisiko.restrisiko_pruefen(
                 tmp, ocr=lauf.ocr, platzhalter=platzhalter, profil=profil,
                 nie=getattr(lauf.analyse_modell, "nie", None), aktive=getattr(lauf.analyse_modell, "aktive", None),

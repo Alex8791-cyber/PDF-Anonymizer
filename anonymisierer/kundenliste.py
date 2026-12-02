@@ -408,6 +408,26 @@ class Kundenliste:
                     index.setdefault(p, []).append((nr, art))
         return index
 
+    def _namensteil_kunden(self, wort: str, art: str) -> set:
+        """Nummern der Kunden, deren Vor- bzw. Nachname (art "vorname"/"nachname") das Wort ist (Prüfwert)."""
+        if not self._kunden or not wort:
+            return set()
+        if self._index is None:
+            self._index = self._index_bauen()
+        wert = " ".join(name_tokens(wort))
+        if not wert:
+            return set()
+        return {kunde for kunde, a in self._index.get(self._pruefwert("name", wert), ()) if a == art}
+
+    def nachname_kunden(self, wort: str) -> set:
+        """Kunden (Nummern), deren Nachname das Wort ist – für den Abgleich einer Kurzform („R. Danner“, „Dr. Danner“)
+        in Organzeilen (analyse._organe_lesbar, Abnahme 10 A10-L01). Ein Nachname allein erkennt keinen Kunden."""
+        return self._namensteil_kunden(wort, "nachname")
+
+    def vorname_passt(self, kunden: set, wort: str) -> bool:
+        """Ist das Wort der Vorname eines dieser Kunden (Prüfwert)?"""
+        return bool(kunden & self._namensteil_kunden(wort, "vorname"))
+
     def _kandidaten(self, text: str):
         """(start, ende, raum, normalisierter wert) für alle Stellen des Texts, die ein Merkmal sein könnten."""
         # Namen: Wortfolgen aus 1–4 Wörtern

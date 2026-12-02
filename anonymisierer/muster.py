@@ -725,6 +725,11 @@ def _strasse_spannen(text: str) -> list:
     for s, e in kennungsformen.quadrat_stellen(text):
         if not any(st.start <= s < st.ende for st in aus):
             aus.append(Stelle(s, e))
+    # Straßenname mit Präposition allein in der Zeile, Hausnummer vor PLZ und Ort in der Folgezeile ("Am Gries ⏎ 7,
+    # 84028 Landshut"; Nachbesserung 11)
+    for s, e in kennungsformen.strasse_folgezeile(text):
+        if not any(st.start <= s < st.ende for st in aus):
+            aus.append(Stelle(s, e))
     return aus
 
 

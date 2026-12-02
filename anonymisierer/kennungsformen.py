@@ -2963,6 +2963,30 @@ def _ort_allein_anschrift(text: str, pos: int, ort) -> bool:
         or bool(_KANTON_DANACH_RE.match(text, pos + ort.ende))
 
 
+# Straßenname mit Präposition allein in einer Zeile, die Hausnummer am Anfang der Folgezeile vor PLZ und Ort ("Am Gries ⏎
+# 7, 84028 Landshut", "An der Leiten ⏎ 12a 83229 Aschau"; in der Ausgabe auch vor dem Platzhalter "[PLZ ORT]") –
+# Nachbesserung 11 (KI-Linse der Abnahme 10: auf allen Bezugsständen lesbar)
+_STRASSE_PRAEP_ZEILE = (r"(?:Am|Im|Zum|Zur|Beim|An[ \t]+(?:der|dem|den)|In[ \t]+(?:der|dem|den)|Auf[ \t]+(?:der|dem|den)|"
+                        r"Unter[ \t]+(?:der|dem|den)|Hinter[ \t]+(?:der|dem|den)|Vor[ \t]+(?:der|dem|den)|"
+                        r"Über[ \t]+(?:der|dem|den)|Neben[ \t]+(?:der|dem)|Bei[ \t]+(?:der|den)|Zu[ \t]+den)")
+_STRASSE_FOLGEZEILE_RE = re.compile(
+    r"(?m)^[ \t]*(?P<strasse>" + _STRASSE_PRAEP_ZEILE + r"[ \t]+[A-ZÄÖÜ][\wäöüß\-]{1,40}"
+    r"(?:[ \t]+[A-ZÄÖÜ][\wäöüß\-]{1,40}){0,2})[ \t]*\n[ \t]*"
+    r"(?P<nr>\d{1,4}(?:[ \t]?[a-hA-H](?![\wäöüß]))?)[ \t]*,?[ \t]+(?:\d{5}[ \t]+[A-ZÄÖÜ]|\[PLZ)")
+
+
+def strasse_folgezeile(text: str) -> list:
+    """(start, ende) von Straßenname und Hausnummer, wenn der Straßenname mit Präposition allein in einer Zeile steht
+    und die Folgezeile mit der Hausnummer vor PLZ und Ort beginnt (_STRASSE_FOLGEZEILE_RE) – eine Regel für Erkennung
+    (muster) und Selbstkontrolle."""
+    if "\n" not in (text or ""):
+        return []
+    aus = []
+    for m in _STRASSE_FOLGEZEILE_RE.finditer(text):
+        aus += [m.span("strasse"), m.span("nr")]
+    return aus
+
+
 def strassen_vorn(text: str) -> list:
     """(start, ende) der Straßen mit vorangestelltem Straßentyp (Rumänien, Bulgarien, Kroatien, Slowenien, Polen):
     "Str. Memorandumului nr. 27", "Calea Victoriei nr. 12", "bul. Vitosha 15" – Name und Hausnummer, der Typ gehört
@@ -4098,7 +4122,10 @@ _BEDIENUNG_WERT_RE = re.compile(r"(?i)(?<![\wäöüß])(?:zum|zur|fürs|fuers)[ 
                                 r"(?:[ \t]+(?:des|der|vom|von|dem|den|die|das)[ \t]+(?P<objekt>[\wäöüß\-]{2,40}))?[ \t]*:?"
                                 # "… der Garage bitte 4455 eingeben", "… den Code 4455" (Nachbesserung 10, GP-V01)
                                 r"(?:[ \t]+(?:bitte|(?:den[ \t]+)?(?:zahlen)?code|(?:die[ \t]+)?pin))?"
-                                r"[ \t]+(?P<wert>[*#]?\d{3,8}(?:[-–./]\d{1,8}){0,3}[*#]?)(?![\d\wäöüß])")
+                                # der Wert auch in der Folgezeile hinter dem Doppelpunkt („Zum Öffnen der Garage:⏎4455“;
+                                # Nachbesserung 11, GP-V01-Rest – wie in derselben Zeile)
+                                r"(?:[ \t]+|(?<=:)[ \t]*\n[ \t]*)"
+                                r"(?P<wert>[*#]?\d{3,8}(?:[-–./]\d{1,8}){0,3}[*#]?)(?![\d\wäöüß])")
 
 
 # Vorfilter für _BEDIENUNG_WERT_RE: jedes Verb bzw. Hauptwort der Bedienung (Nachbesserung 10, GP-V01: „öffnen“,

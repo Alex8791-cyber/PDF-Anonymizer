@@ -262,6 +262,38 @@ _SACHETIKETT_RE = re.compile(
     r"(?<![\wäöüß])(?:Beruf|Tätigkeit|Berufsbezeichnung|Tarif|Tarifname|Produkt|Produktname|Sparte|Marke|Typ|"
     r"Modell|Hersteller|Fahrzeug|Diagnose|Verwendungszweck|Leistungsart|Optionen|Bausteine?|Deckung|Zahlweise|"
     r"Vertragsart|Versicherungsart|Dokumentart|Status)(?:[ \t]*/[ \t]*[\wäöüß]+)?[ \t]*:[ \t]*$")
+_SACHETIKETT_LAENGE = 40                  # länger als jedes Etikett von _SACHETIKETT_RE (Berufsbezeichnung: 17)
+_WORTZEICHEN_RE = re.compile(r"[\wäöüß]")
+
+
+def _sachetikett_davor(text: str, zeilenanfang: int, start: int) -> bool:
+    """`_SACHETIKETT_RE.search(text[zeilenanfang:start])`, ohne bei jedem Namen die ganze Zeile zu lesen (Nachbesserung
+    11, A10-LZ-01; Ergebnis gleich): ein Treffer endet an `start` mit „:“ und Leerraum; davor stehen höchstens
+    „/ Wort“ (ganzes Wort) und ein Etikett. Gesucht wird nur ab einer Stelle vor dem frühesten möglichen Anfang."""
+    j = start
+    while j > zeilenanfang and text[j - 1] in " \t":
+        j -= 1
+    if j == zeilenanfang or text[j - 1] != ":":
+        return False
+    d = j - 1
+    while d > zeilenanfang and text[d - 1] in " \t":
+        d -= 1
+    g = d                                   # Ende des Etiketts ohne „/ Wort“
+    k = d
+    while k > zeilenanfang and _WORTZEICHEN_RE.match(text, k - 1):
+        k -= 1
+    while k > zeilenanfang and text[k - 1] in " \t":
+        k -= 1
+    if k > zeilenanfang and text[k - 1] == "/":
+        g = k - 1
+        while g > zeilenanfang and text[g - 1] in " \t":
+            g -= 1
+    w0 = max(zeilenanfang, g - _SACHETIKETT_LAENGE)
+    if w0 == zeilenanfang:
+        return _SACHETIKETT_RE.search(text[zeilenanfang:start]) is not None
+    return _SACHETIKETT_RE.search(text, w0, start) is not None
+
+
 _SACHETIKETT_WERT_RE = re.compile(
     r"(?<![\wäöüß])(?:Beruf|Tätigkeit|Berufsbezeichnung|Tarif|Tarifname|Produkt|Produktname|Sparte|Marke|Typ|"
     r"Modell|Hersteller|Fahrzeug|Diagnose|Verwendungszweck|Leistungsart|Zahlweise|Vertragsart|Versicherungsart|"
@@ -1123,7 +1155,7 @@ def _plausibel(text: str, start: int, ende: int, regel: bool = False) -> bool:
         if len(teile) == 1 and teile[0].isupper() and len(teile[0]) <= 4:
             return False                      # Kürzel wie RLV, BU, KFZ (Versalien-Namen kommen über die Regeln)
         zeilenanfang = text.rfind("\n", 0, start) + 1
-        if _SACHETIKETT_RE.search(text[zeilenanfang:start]):
+        if _sachetikett_davor(text, zeilenanfang, start):
             return False                      # "Beruf / Arbeitgeber: Polier, …"
         if len(teile) == 1 and re.search(r"(?<![\wäöüß])(?:am|an der|im|ob der|in der|vor der)[ \t]+$", vorher):
             return False                      # "Hofheim am Taunus", "Frankfurt am Main"
