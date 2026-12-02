@@ -267,8 +267,11 @@ _EINTRAG_ENDE_RE = re.compile(r"[ \t]*(?:\n|\t|\(|;|,|/|$)")
 def _allerwelt_nachname(wort: str, vorname: str, text: str, s: int) -> bool:
     """Ist ein Allerweltswort vor ", <Vorname>" ein Familienname (Nachbesserung 11)? Ein Wort, das ein Familienname
     sein kann (personenkontext.allerwelt_familienname), vor einem sicheren Vornamen der Wissensbasis; ein Zeit- oder
-    Kalenderwort ("Morgen, Anna") nur direkt hinter einem Personenwort ("Kunde Morgen, Anna")."""
-    if not _sicherer_vorname(vorname) or not personenkontext.allerwelt_familienname(wort, wissen):
+    Kalenderwort ("Morgen, Anna") nur direkt hinter einem Personenwort ("Kunde Morgen, Anna"); ein Gruß- oder
+    Dankeswort nie (Vorab-Nachbesserung N11, V-C: „Viele Grüße, Marit“, „Danke, Anna“ – personenkontext.grusswort):
+    dort ist nur der Vorname ein Name, und die Form folgt wieder den Regeln vor Nachbesserung 11."""
+    if not _sicherer_vorname(vorname) or not personenkontext.allerwelt_familienname(wort, wissen) \
+            or personenkontext.grusswort(wort, wissen):
         return False
     if wort.casefold() in personenkontext.ZEITWOERTER or wort.casefold() in personenkontext.KALENDERWOERTER:
         return personenkontext.PERSONENWORT_DAVOR_RE.search(text, max(0, s - 30), s) is not None

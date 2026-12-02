@@ -604,6 +604,26 @@ def ist_gruss_zeile(zeile: str) -> bool:
     return bool(GRUSS_RE.search(zeile or "") or GRUSS_ZEILE_RE.match(zeile or ""))
 
 
+# Gruß- und Dankeswort (Vorab-Nachbesserung N11, V-C): die Wortfamilien Gruß/grüßen und Dank/danken, Anrede- und
+# Abschiedswörter einer Grußformel und ihre Kurzformen („Viele Grüße, Marit“, „Danke, Anna“, „Hallo, Petra“, „LG, Ute“)
+GRUSSWORT_RE = re.compile(r"(?i)gr(?:ü|ue|u)(?:ß|ss)(?:e|en)?|dank(?:e|en|es|eschön|esehr)?|hallo|hi|hey|liebe[rs]?|"
+                          r"servus|moin|ciao|tsch(?:ü|ue)ss?|hochachtungsvoll|herzlichst|freundlichst|mfg|lg|vg|bg")
+
+
+def grusswort(wort: str, wissen=None) -> bool:
+    """Ist das Wort ein Gruß- oder Dankeswort (GRUSSWORT_RE), das kein Familienname der Wissensbasis ist? Es ist nie der
+    Familienname der Form „Familienname, Vorname“ („Viele Grüße, Marit“: Marit ist der Name, „Grüße“ nicht) – eine
+    Regel für die Erkennung (detektoren/wissen_namen.py) und die Selbstkontrolle (allerwelt_namenslagen). Ein
+    Familienname der Wissensbasis („Hey“) bleibt einer."""
+    if not wort or GRUSSWORT_RE.fullmatch(wort) is None:
+        return False
+    wissen = _wissen_oder_modul(wissen)
+    try:
+        return wissen is None or not wissen.ist_nachname(wort)
+    except Exception:  # pragma: no cover - Wissensbasis beschädigt
+        return False
+
+
 def _zelle_um(text: str, start: int, ende: int) -> tuple:
     """(Anfang, Ende) der Tabellenzelle bzw. Zeile um [start, ende) – Zellen trennt ein Tabulator."""
     a = max(text.rfind("\n", 0, start), text.rfind("\t", 0, start)) + 1
@@ -1169,7 +1189,9 @@ def allerwelt_namenslagen(text: str, wissen=None) -> list:
                                               "gewöhnliches Wort)"))
     if "," in text:
         for m in _NL_KOMMA_RE.finditer(text):
-            if kandidat(m) and (m.group(2) is None or vorname_sicher(m.group(2))):
+            # V-C: ein Gruß- oder Dankeswort vor dem Komma ist kein Familienname („Viele Grüße, [PERSON A]“)
+            if kandidat(m) and not grusswort(m.group(1), wissen) \
+                    and (m.group(2) is None or vorname_sicher(m.group(2))):
                 aus.append((m.start(1), m.end(1), "möglicher Familienname vor einem Vornamen (zugleich gewöhnliches "
                                                   "Wort)"))
     if "Familie" in text:

@@ -1409,6 +1409,20 @@ class Wert(NamedTuple):
     ende: int
     kategorie: str
     gruppe: str | None = None
+    # eigene Quelle statt der des Detektors (_WertAufzaehlung) – ein Klassenattribut, kein Feld: ein Wert bleibt das
+    # Viertupel (start, ende, kategorie, gruppe)
+    quelle = None
+
+
+# Name aus der Aufzählung hinter einer Personenrolle (V-D, _aufzaehlung_namen) – auch ein Gesundheitswort ist dort ein
+# Name (analyse._gesundheitsbegriff_als_name behält ihn)
+QUELLE_AUFZAEHLUNG = "struktur.etikett_wert.aufzaehlung"
+
+
+class _WertAufzaehlung(Wert):
+    """Wert mit der Quelle QUELLE_AUFZAEHLUNG (V-D)."""
+    __slots__ = ()
+    quelle = QUELLE_AUFZAEHLUNG
 
 
 _BIC_RE = re.compile(r"[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?(?![\w])")
@@ -1796,6 +1810,129 @@ _KALENDERNAME_RE = re.compile(r"[ \t]*([A-ZÄÖÜ](?:[a-zäöüß]+|[A-ZÄÖÜ]{
 # als ganzer Wert ein Name ("Familienname: Summe", "Geburtsname: Stand"; Nachprüfung NP-15)
 _NACHNAME_FELD_RE = re.compile(r"^(?:nachname|familienname|familien name|zuname|geburtsname|geb name|ehename)$")
 
+# Vorab-Nachbesserung N11 (V-D): Aufzählung hinter dem Etikett einer Personenrolle („Zeugen: Krebs, Fieber“, „Beteiligte:
+# Husten und Blase“, „Teilnehmer: Regen, Wald, Sonne“). Personenrolle: ein Personen-Etikett der Wissensbasis, das kein
+# Namens- oder Unterschriftsfeld, kein Gremium (Nr. 6), keine Organisations- oder Betriebsrolle und kein Gesundheitswort
+# ist. Glied: höchstens zwei großgeschriebene Wörter, davor Anrede, Titel, Initiale oder ein Personenwort („Herr Krebs“,
+# „Nachbarin Wald“), dahinter eine Rolle in Klammern; Trenner Komma, Semikolon, Schrägstrich, „&“, „und“, „sowie“
+_AUFZ_NAMENSFELD_RE = re.compile(r"(?i)name|unterschrift|initialen|signature|^nom\b|prénoms|^vorn\.")
+_AUFZ_PRAEFIX_RE = re.compile(r"(?:(?:Herrn?|Frau|Hr\.|Fr\.|Fam\.|Familie|Eheleute|Dr\.|Prof\.|Dipl\.-[A-Za-zäöü]+\.|"
+                              r"[A-ZÄÖÜ]\.)[ \t]+)*")
+_AUFZ_WORT = r"[A-ZÄÖÜ][a-zäöüß'’]+(?:-[A-ZÄÖÜ][a-zäöüß'’]+)*(?![\wäöüß\-])"
+_AUFZ_GLIED_RE = re.compile(rf"({_AUFZ_WORT})(?:[ \t]+({_AUFZ_WORT}))?")
+_AUFZ_KLAMMER_RE = re.compile(r"[ \t]*\([^()\n]{0,40}\)")
+_AUFZ_TRENNER_RE = re.compile(r"[ \t]*(?:,|;|/|&|\+)[ \t]*|[ \t]+(?:und|sowie)[ \t]+")
+_AUFZ_ADJEKTIV_RE = re.compile(r"(?i)(?:lich|isch|ig|bar|sam|haft|los|voll|weise)$")
+# Mengen-, Verweis- und Antwortwörter am Anfang eines Werts („Alle Mitarbeiter“, „Mehrere Passanten“, „Siehe Anlage“,
+# „Ja, siehe Bericht“): kein Name
+_AUFZ_MENGENWORT_RE = re.compile(r"(?i)alle[nrs]?|beide[nrs]?|einige[nrs]?|etliche[nrs]?|mehrere[nr]?|viele[nrs]?|"
+                                 r"wenige[nrs]?|weitere[nrs]?|sonstige[nrs]?|andere[nrs]?|diverse[nr]?|"
+                                 r"verschiedene[nr]?|übrige[nrs]?|sämtliche[nrs]?|jede[mnrs]?|kein(?:e[mnrs]?)?|"
+                                 r"niemand|ja|nein|nicht|siehe|vgl|laut|gemäß|unbekannt(?:e[nrs]?)?")
+
+
+def _personenrolle(et: Etikett) -> str | None:
+    """Art des Etiketts für die Aufzählungsregel (V-D): "vorgang" (Rolle in einem Vorgang: Zeugen, Beteiligte,
+    Anwesende, Teilnehmer, Geschädigte, Unfallgegner, Kunde …), "beruf" (Beruf oder Behandler: Fahrer, Mitarbeiter,
+    Heilpraktiker, Arzt – dahinter steht auch die Aufzählung von Leistungen einer Tarifübersicht: „Heilpraktiker:
+    Akupunktur, Homöopathie“) oder None (Namens- und Unterschriftsfelder, Gremien nach Nr. 6, Organisations- und
+    Betriebsrollen, Gesundheitswörter als Etikett: „Ergotherapie:“)."""
+    eintrag = et.eintrag or ""
+    if "person" not in et.arten or _ORG_ROLLEN_RE.match(eintrag) or _GREMIUM_RE.search(eintrag) \
+            or _AUFZ_NAMENSFELD_RE.search(eintrag) or _BETRIEB_ENDUNG_RE.search(eintrag.rstrip(". ")):
+        return None
+    kopf = re.split(r"[ /]", re.sub(r"\(.*?\)|/-?in\b", "", eintrag).strip() or eintrag)[-1]
+    if not kopf or personenkontext.org_gestalt(kopf) or kopf.casefold() in _FIRMEN_TOKEN:
+        return None
+    if _wissen is not None and _wissen.ist_diagnose(kopf):
+        return None
+    if personenkontext.BEHANDLER_DAVOR_RE.search(kopf + " ") or _wissen is not None and _wissen.ist_beruf(kopf):
+        return "beruf"
+    return "vorgang"
+
+
+def _glied_name(w: str, rolle: str = "vorgang") -> bool:
+    """Ist das Wort w als Glied einer Aufzählung hinter einer Personenrolle ein Name (V-D)? Ja: Vor- und Nachnamen der
+    Wissensbasis (auch mehrdeutig: „Krebs“) und Alltagswörter, die ein Familienname sein können („Regen“, „Wald“);
+    hinter einer Rolle im Vorgang (rolle "vorgang") auch Gesundheitswörter („Fieber“) und unbekannte großgeschriebene
+    Wörter („Husten“, „Blase“) – hinter einem Beruf oder Behandler nicht (Leistungen einer Tarifübersicht; dort meldet
+    die Selbstkontrolle ein unbekanntes Wort im Personenkontext). Nein: Leer-, Funktions-, Kalender- und Zeitwörter
+    („keine“, „Montag“), Personen-, Familien- und Rollenwörter („Nachbar“, „Ehefrau“, „Versicherungsnehmer“),
+    Organisationen, Betriebe und Sachen („Außendienst“, „Polizei“, „Werkstatt“, „Lkw“), Berufe und Orte ohne
+    Namenseintrag, Etiketten, Substantive mit Substantiv- oder Adjektivendung."""
+    k = w.casefold()
+    if k in kennungsformen.KEIN_NAMENSWERT or k in kennungsformen.FUNKTIONSWOERTER or k in _FIRMEN_TOKEN \
+            or _AUFZ_MENGENWORT_RE.fullmatch(w):
+        return False
+    if personenkontext.ist_personenwort(w) or personenkontext.FAMILIE_RE.fullmatch(w) \
+            or personenkontext.org_gestalt(w) or _BETRIEB_ENDUNG_RE.search(w) or personenkontext.SACHWORT_RE.fullmatch(w):
+        return False
+    if wort_bekannter_name(w):
+        return True
+    if k in personenkontext.KALENDERWOERTER or k in personenkontext.ZEITWOERTER:
+        return False
+    if _wissen is None:
+        return wort_namensartig(w)
+    try:
+        name = _wissen.ist_vorname(w) or _wissen.ist_nachname(w)
+        # ein Etikett auch in der Mehrzahl („Zeugen: Namen, Anschriften“ – die Feldnamen eines Vordrucks)
+        formen = {w} | ({w[:-1]} if len(w) > 4 and w.endswith(("n", "s", "e")) else set()) \
+            | ({w[:-2]} if len(w) > 5 and w.endswith(("en", "er", "es")) else set())
+        if not name and (_wissen.ist_beruf(w) or _wissen.ist_ort(w) or _wissen.ist_anrede_titel(w)
+                         or _wissen.ist_allowlist(w)
+                         or any(_wissen.index(f"etiketten_{art}").eintrag_fuer(f) for art in ARTEN for f in formen)):
+            return False
+        if name:
+            return True
+        if _wissen.ist_diagnose(w) or _wissen.ist_medikament(w):
+            return rolle == "vorgang"
+        if _wissen.ist_allerweltswort(w):
+            return personenkontext.allerwelt_familienname(w, _wissen)
+    except Exception:
+        return True
+    return rolle == "vorgang" and _namensform(w) and not _AUFZ_ADJEKTIV_RE.search(w) and not re.search(
+        r"(?i)(?:ung|ungen|heit|keit|schaft|tion|ität|ismus|nis|tum|chen|ende[nr]?|ene[nr]?)$", w)
+
+
+def _aufzaehlung_namen(text: str, i: int, e: int, rolle: str = "vorgang") -> list:
+    """Namen einer Aufzählung hinter einer Personenrolle (V-D): je Glied die Wörter, die Namen sind (_glied_name), als
+    ein Wert; ein Personenwort vorn („Nachbarin Wald“) gehört nicht dazu, ein Glied mit Rechtsform dahinter ist eine
+    Firma („Gegner: Wohnbau GmbH“). Ein Glied endet an einem Trenner, an einer Rolle in Klammern oder am Ende des Werts
+    – sonst ist der Wert ein Satz („Zeugen: Liegen nicht vor“); aus zwei Wörtern ist es ein Name nur, wenn beide Namen
+    sind („Siehe Anlage“, „Mehrere Passanten“: nein). Nach einem Namen aus Vor- und Familienname ist ein einzelnes Wort
+    ohne Anrede nur dann ein weiteres Glied, wenn es ein Name der Wissensbasis ist – sonst eine Angabe zur Person
+    („Zeuge: Hans Maier, Linienbus“). Die Aufzählung endet am ersten Teil, der kein Glied mit Trenner ist („Zeugen:
+    Krebs, Fieber und die Nachbarin“: Krebs, Fieber)."""
+    aus, pos, voll = [], i, False
+    while pos < e:
+        vor_praefix = pos
+        pos = _AUFZ_PRAEFIX_RE.match(text, pos, e).end()
+        g = _AUFZ_GLIED_RE.match(text, pos, e)
+        if g is None or strasse_spanne(text, pos, e) is not None:
+            break                                     # „Rechnungssteller: Dr. Hans Huber, Hauptstraße 1, …“: Anschrift
+        if voll and pos == vor_praefix and not g.group(2) and not wort_bekannter_name(g.group(1)):
+            break                                     # „Hans Maier, Linienbus“: eine Angabe zur Person
+        pos = g.end()
+        firma = _JURISTISCH_DAHINTER_RE.match(text, pos, e)
+        if firma is not None:
+            pos = firma.end()                          # „Wohnbau GmbH“: eine Firma, kein Name
+        k = _AUFZ_KLAMMER_RE.match(text, pos, e)
+        if k is not None:
+            pos = k.end()
+        t = _AUFZ_TRENNER_RE.match(text, pos, e)
+        if firma is None and (t is not None or not text[pos:e].strip(" \t.")):
+            woerter = [(g.start(n), g.end(n)) for n in (1, 2) if g.group(n)]
+            if len(woerter) == 2 and (personenkontext.ist_personenwort(g.group(1))
+                                      or _wissen is not None and _wissen.ist_anrede_titel(g.group(1))):
+                woerter = woerter[1:]                 # „Nachbarin Wald“, „Familie Regen“: das Rollenwort davor
+            if all(_glied_name(text[a:b], rolle) for a, b in woerter):
+                a, b = woerter[0][0], woerter[-1][1]
+                aus.append(_WertAufzaehlung(a, b, "namen", text[a:b] if len(woerter) > 1 else None))
+                voll = voll or len(woerter) > 1
+        if t is None:
+            break
+        pos = t.end()
+    return aus
 
 
 def _namens_werte(text: str, i: int, e: int, et: Etikett, mit_trenner: bool) -> list:
@@ -1864,6 +2001,20 @@ def _namens_werte(text: str, i: int, e: int, et: Etikett, mit_trenner: bool) -> 
                 aus.append(Wert(ort[0], ort[1], "ort"))   # "Einweisender Arzt: Dr. …, Gaimersheim"
             break
         pos = sp.ende
+    # nur hinter „Etikett:“ – in einer Tabelle steht in der Nachbarzelle des Kopfs der nächste Spaltenkopf („Mieter ⇥⇥
+    # Objekt ⇥⇥ Miete“), kein Wert
+    rolle = _personenrolle(et) if mit_trenner and not org and ":" in text[et.ende:i] else None
+    if rolle is not None:
+        # V-D: jedes Glied der Aufzählung, auch ein Gesundheits- oder Alltagswort („Zeugen: Krebs, Fieber“) und das
+        # zweite und weitere Glied hinter einem Einzelnamen („Beteiligte: Husten und Blase“)
+        aufz = _aufzaehlung_namen(text, i, e, rolle)
+        gleich = {(w.start, w.ende) for w in aufz}
+        # derselbe Name schon gelesen („Unfallgegner: Fieber“): als Glied der Aufzählung kennzeichnen – auch ein
+        # Gesundheitswort bleibt dort ein Name (analyse._gesundheitsbegriff_als_name)
+        aus = [_WertAufzaehlung(*w) if w.kategorie == "namen" and (w.start, w.ende) in gleich else w
+               for w in aus]
+        belegt = [(w.start, w.ende) for w in aus]
+        aus += [w for w in aufz if not any(a < w.ende and w.start < b for a, b in belegt)]
     return aus
 
 
@@ -2471,8 +2622,8 @@ def kennung_zwischen(seite, lg: Lage, et: Etikett, kennung_starts: frozenset) ->
 def _global(dok, nr: int, werte: list, quelle: str, sicherheit: float) -> list:
     aus = []
     for w in werte:
-        aus.append(Treffer(dok.global_(nr, w.start), dok.global_(nr, w.ende), w.kategorie, quelle, sicherheit,
-                           w.gruppe))
+        aus.append(Treffer(dok.global_(nr, w.start), dok.global_(nr, w.ende), w.kategorie, w.quelle or quelle,
+                           sicherheit, w.gruppe))
     return aus
 
 

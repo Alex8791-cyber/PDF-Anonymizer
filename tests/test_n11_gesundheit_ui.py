@@ -637,7 +637,10 @@ def _icd_klammer_sicher_einfach(text, m, a, b, sa, sb, dokument):
     stueck = text[fa:fb]
     if wk._GESUNDHEIT_WORT_RE.search(stueck) or wk._GESUNDHEIT_DOKWORT_RE.search(stueck):
         return True
-    if not wk._sach_vor_klammer(text, s) and wk._person_oder_abwesenheit(text, min(a, sa), max(b, sb)):
+    # Vorab-Nachbesserung N11 (V-A): ein Code direkt hinter einem Wort eines Personennamens ist ein Diagnoseschlüssel
+    name = wk._name_vor_klammer(text, s, dokument)
+    if name or (not wk._sach_vor_klammer(text, s, dokument, name)
+                and wk._person_oder_abwesenheit(text, min(a, sa), max(b, sb))):
         return True
     if not wk._gesundheitswoerter_in(text, min(fa, sa), max(fb, sb)):
         return False

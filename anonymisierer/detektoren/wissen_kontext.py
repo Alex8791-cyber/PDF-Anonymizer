@@ -1100,6 +1100,7 @@ class _Dokumentkontext:
         self.klammern: list = []            # (Position der Klammer, art) der Codes in Klammern, sortiert
         self.sichere_zeilen: set = set()    # Zeilenanfänge mit einem sicheren Code in Klammern
         self.briefkopf_zeilen: dict = {}    # Zeilenanfang -> kann Briefkopf-Aufzählung tragen (_briefkopf_zeile)
+        self.namen_belegt: dict = {}        # Wort -> im Text als Teil eines Personennamens belegt (_als_name_belegt)
 
     def ohne_person(self) -> bool:
         """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Personenetikett mit Wert („VN: KAYA DENIZ“,
@@ -1328,10 +1329,136 @@ def _gesundheitswoerter_in(text: str, a: int, b: int) -> bool:
                for v in wissen.index(liste).finde(stueck))
 
 
-def _marke_davor(text: str, s: int) -> bool:
-    """Steht direkt vor dem Code eine Fahrzeugmarke mit Modell („BMW 320d Touring (G21)“, „VW Golf (5G)“)?"""
-    davor = text[max(0, s - 40):s]
-    return any(v.ende >= len(davor.rstrip(" \t(")) - 30 for v in wissen.index("fahrzeugmarken").finde(davor))
+# Vorab-Nachbesserung N11 (V-A): Marke mit Modell oder Sachwort direkt vor einem Code – nur in derselben Zeile und nur
+# unmittelbar vor der Klammer (Gestalt „BMW 320d Touring (G21)“): zwischen Marke und Klammer höchstens
+# _MODELL_TEILE_MAX Modellangaben – ein Wort mit Großbuchstabe am Anfang („Touring“, „T-Modell“, „X5“), eine Zahl mit
+# Buchstaben („320d“, „724“, „1.4“), ein kleingeschriebenes Wort mit Ziffer, Großbuchstabe oder Bindestrich darin
+# („xDrive30d“, „e-tron“) oder ein einzelner Buchstabe („E 220 d“); ein Satzwort („im“, „bis“) oder ein Datum
+# („03.02.–14.02.“) beendet die Modellangabe
+_MODELL_TEIL_RE = re.compile(r"[ \t]+(?:[A-ZÄÖÜ][\wäöüß\-+/]*|\d+(?:[.,]\d+)?[A-Za-z0-9\-+]*|"
+                             r"[a-zäöü][\wäöüß]*?[0-9A-ZÄÖÜ\-][\wäöüß\-+]*|[a-zäöü])(?=[ \t]|$)")
+_MODELL_TEILE_MAX = 4
+_MARKE_FENSTER = 40
+# Personenmerkmal direkt vor einem Wort (V-A): Initiale („O. Lindner“), Anrede oder Titel, auch als Kette („Frau
+# Lindner“, „Herrn Dr. med. Fendt“, „Familie Opel“)
+_INITIALE_DAVOR_RE = re.compile(r"(?<![\wäöüß.])[A-ZÄÖÜ]\.[ \t]*$")
+_ANREDE_TITEL_DAVOR_RE = re.compile(
+    r"(?<![\wäöüß])(?:Herrn?|Frau|Hr\.|Fr\.|Fam\.|Familie|Eheleute|"
+    r"(?:Dr|Prof|Dipl|Ing|med|dent|jur|rer|nat|phil|vet|habil)\.(?:-[A-ZÄÖÜ][a-zäöüß]{1,6}\.)?)[ \t]*$")
+_WORT_VOR_NAME_RE = re.compile(r"([A-ZÄÖÜ][\wäöüß'’\-]*)[ \t]+$")
+_WORT_VOR_KLAMMER_RE = re.compile(r"([A-ZÄÖÜ][\wäöüß'’\-]*)[ \t]*$")
+_VORNAME_HINTER_KOMMA_RE = re.compile(r"[ \t]*,[ \t]*([A-ZÄÖÜ][a-zäöüß'’\-]+)")
+_SACHWORT_DAVOR_RE = re.compile(r"(?<![\wäöüß\-])([\wäöüßÄÖÜ\-]+)[ \t]+$")
+
+
+def _klammer_vor(text: str, s: int) -> int:
+    """Position der Klammer vor dem Code an s („(F32)“, „( F32)“) – ohne Klammer s selbst."""
+    if text[s - 1:s] == "(":
+        return s - 1
+    if text[max(0, s - 2):s] == "( ":
+        return s - 2
+    return s
+
+
+def _personenteil_davor(text: str, za: int, s: int) -> bool:
+    """Ist das Wort an s (Anfang seiner Zeile za) nach dem, was in derselben Zeile direkt davor steht, Teil eines
+    Personennamens (V-A): Initiale („O. Lindner“), Anrede oder Titel („Frau Lindner“, „Herrn Dr. Fendt“), ein Vorname
+    der Wissensbasis („Ole Lindner“, auch mehrdeutig: „Max Fendt“), ein Personenwort oder Personenetikett („Kollegin
+    Opel“, „Zeuge Ford“, „Mitarbeiter: Lindner“)?"""
+    vor = text[max(za, s - 60):s]
+    if not vor.strip():
+        return False
+    if _INITIALE_DAVOR_RE.search(vor) or _ANREDE_TITEL_DAVOR_RE.search(vor):
+        return True
+    m = _WORT_VOR_NAME_RE.search(vor)
+    if m is not None:
+        try:
+            if wissen.ist_vorname(m.group(1)):
+                return True
+        except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
+            return True
+    rest = vor.rstrip(" \t:")
+    if not rest or personenkontext.PERSONENWORT_DAVOR_RE.search(rest + " "):
+        return bool(rest)
+    try:
+        return any(v.ende == len(rest) and v.text[:1].isupper() for v in wissen.index("etiketten_person").finde(rest))
+    except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
+        return True
+
+
+def _als_name_belegt(text: str, wort: str, dokument=None) -> bool:
+    """Steht das Wort irgendwo im Text als Teil eines Personennamens – mit Personenmerkmal davor (_personenteil_davor)
+    oder vor „, Vorname“ („Lindner, Ole“)? Einmal je Wort und Text (dokument.namen_belegt); ohne dokument nein (sonst
+    je Code ein Durchlauf über den Text)."""
+    speicher = getattr(dokument, "namen_belegt", None)
+    if speicher is None or not wort[:1].isupper() or not wort.replace("-", "").isalpha():
+        return False
+    if wort not in speicher:
+        belegt = False
+        for m in re.finditer(rf"(?<![\wäöüß\-]){re.escape(wort)}(?![\wäöüß\-])", text):
+            komma = _VORNAME_HINTER_KOMMA_RE.match(text, m.end())
+            try:
+                vorname = komma is not None and wissen.ist_vorname(komma.group(1))
+            except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
+                vorname = True
+            if vorname or _personenteil_davor(text, text.rfind("\n", 0, m.start()) + 1, m.start()):
+                belegt = True
+                break
+        speicher[wort] = belegt
+    return speicher[wort]
+
+
+def _name_vor_klammer(text: str, s: int, dokument=None) -> bool:
+    """Steht direkt vor der Klammer des Codes an s ein Wort, das Teil eines Personennamens ist (V-A: „Frau Lindner
+    (E11)“, „Herr Max Zimmer (F32)“, „Kollegin Opel (J20)“) – nach dem Personenmerkmal davor oder, ohne Sachwort davor
+    („Waschmaschine Bosch“), weil es im Dokument als Name belegt ist („Mitarbeiter: Ole Lindner ⏎ Lindner (F41)
+    fehlt“)? Ein solcher Code steht bei einer Person: nie Marke, Modell oder Sachwort."""
+    k = _klammer_vor(text, s)
+    if k == s:
+        return False
+    za = text.rfind("\n", 0, k) + 1
+    m = _WORT_VOR_KLAMMER_RE.search(text, max(za, k - _MARKE_FENSTER), k)
+    if m is None or (m.start() > za and (text[m.start() - 1].isalnum() or text[m.start() - 1] in "-'’")):
+        return False
+    if _personenteil_davor(text, za, m.start()):
+        return True
+    if not _als_name_belegt(text, m.group(1), dokument):
+        return False
+    sache = _SACHWORT_DAVOR_RE.search(text, max(za, m.start() - 40), m.start())
+    return sache is None or personenkontext.SACHWORT_RE.fullmatch(sache.group(1)) is None
+
+
+def _marke_davor(text: str, s: int, dokument=None) -> bool:
+    """Steht unmittelbar vor dem Code an s (bzw. seiner Klammer) in derselben Zeile eine Fahrzeugmarke, höchstens von
+    Modellangaben gefolgt (_MODELL_TEIL_RE: „BMW 320d Touring (G21)“, „VW Golf (5G)“, „Kühlschrank Liebherr (K22)“)?
+    Vorab-Nachbesserung N11 (V-A): bis dahin zählte jede Marke in den 40 Zeichen davor, auch über den Zeilenumbruch –
+    „Mitarbeiter: Ole Lindner ⏎ Ihre Abwesenheit im März (F32)“ las den Code als Modellcode. Ein Wort, das Teil eines
+    Personennamens ist (_personenteil_davor), ist nie Marke; allein oder nur von Vornamen gefolgt („Lindner (F41)“,
+    „Claas Ida (M51)“) auch dann nicht, wenn es im Dokument als Name belegt ist (_als_name_belegt) – mit einer echten
+    Modellangabe („Opel Astra (K12)“) bleibt es die Marke."""
+    k = _klammer_vor(text, s)
+    za = text.rfind("\n", 0, k) + 1
+    a = max(za, k - _MARKE_FENSTER)
+    davor = text[a:k]
+    ende = len(davor.rstrip(" \t"))
+    for v in wissen.index("fahrzeugmarken").finde(davor, nur_gross=True):
+        bs = a + v.start
+        if bs > za and (text[bs - 1].isalnum() or text[bs - 1] in "-'’"):
+            continue                                  # Teil eines Worts („Müller-Lindner“) oder vom Fenster zerteilt
+        rest, pos, teile = davor[v.ende:ende], 0, 0
+        while pos < len(rest) and teile <= _MODELL_TEILE_MAX:
+            t = _MODELL_TEIL_RE.match(rest, pos)
+            if t is None:
+                break
+            teile, pos = teile + 1, t.end()
+        if pos < len(rest) or teile > _MODELL_TEILE_MAX:
+            continue                                  # dazwischen ein Satz, keine Modellangabe
+        if _personenteil_davor(text, za, bs):
+            continue                                  # „Frau Lindner (E11)“, „Ole Ford 1972 (F32)“
+        if all(wissen.ist_vorname(t) for t in rest.split()) and _als_name_belegt(text, v.text, dokument):
+            continue                                  # „Mitarbeiter: Ole Lindner ⏎ Lindner (F41) fehlt“, „Claas Ida (M51)“
+        return True
+    return False
 
 
 def _diagnose_direkt_davor(text: str, s: int) -> bool:
@@ -1349,12 +1476,19 @@ def _diagnose_direkt_davor(text: str, s: int) -> bool:
     return False
 
 
-def _sach_vor_klammer(text: str, s: int) -> bool:
-    """Steht direkt vor der Klammer des Codes an s eine Marke mit Modell („BMW 320d Touring (G21)“) oder ein Sach- bzw.
-    Ordnungswort („Zimmer (B12)“, „Fehlercode (E24)“, „Tarif (T30)“) – vorhandene Regeln _marke_davor und
-    _OBJEKT_VOR_CODE_RE?"""
-    k = s - 1 if text[s - 1:s] == "(" else s - 2
-    return _marke_davor(text, s) or _OBJEKT_VOR_CODE_RE.search(text[max(0, k - 30):k].rstrip()) is not None
+def _sach_vor_klammer(text: str, s: int, dokument=None, name: bool | None = None) -> bool:
+    """Steht direkt vor der Klammer des Codes an s – in derselben Zeile – eine Marke mit Modell („BMW 320d Touring
+    (G21)“) oder ein Sach- bzw. Ordnungswort („Zimmer (B12)“, „Fehlercode (E24)“, „Tarif (T30)“) – vorhandene Regeln
+    _marke_davor und _OBJEKT_VOR_CODE_RE? Nie, wenn dort ein Wort steht, das Teil eines Personennamens ist
+    (_name_vor_klammer: „Frau Zimmer (F32)“, „Herr Max Feld (M54)“; V-A). name: Ergebnis von _name_vor_klammer, falls
+    schon bekannt."""
+    if name is None:
+        name = _name_vor_klammer(text, s, dokument)
+    if name:
+        return False
+    k = _klammer_vor(text, s)
+    za = text.rfind("\n", 0, k) + 1
+    return _marke_davor(text, s, dokument) or _OBJEKT_VOR_CODE_RE.search(text[max(za, k - 30):k].rstrip()) is not None
 
 
 def _person_oder_abwesenheit(text: str, a: int, b: int) -> bool:
@@ -1405,8 +1539,12 @@ def _icd_klammer_sicher(text: str, m, a: int, b: int, sa: int, sb: int, dokument
     fa, fb = max(0, s - 140), min(len(text), e + 100)
     if zeile["wort"] or _gesundheitswort_in(text, fa, a) or _gesundheitswort_in(text, b, fb):
         return True
-    if not _sach_vor_klammer(text, s) and (zeile["person"] or _person_oder_abwesenheit(text, sa, min(a, sb))
-                                            or _person_oder_abwesenheit(text, max(b, sa), sb)):
+    # V-A: ein Code direkt hinter einem Wort, das Teil eines Personennamens ist („Frau Lindner (E11)“), steht bei einer
+    # Person – sonst zählt die Person in Zeile oder Satz nur ohne Marke oder Sachwort direkt davor
+    name = _name_vor_klammer(text, s, dokument)
+    if name or (not _sach_vor_klammer(text, s, dokument, name)
+                and (zeile["person"] or _person_oder_abwesenheit(text, sa, min(a, sb))
+                     or _person_oder_abwesenheit(text, max(b, sa), sb))):
         return True
     x0, x1 = min(fa, sa), max(fb, sb)
     if not (zeile["gesund"] or (x0 < a and _gesundheitswoerter_in(text, x0, a))
@@ -1440,7 +1578,7 @@ def _icd_codes(text: str, etikett_bereiche, dokument) -> list:
             klammern.append((m.start(), m.end(), art, klammer))
             continue
         gesund = _gesundheitswoerter_in(text, min(a, sa), max(b, sb))
-        if _OBJEKT_VOR_CODE_RE.search(text[max(0, s - 20):s]) or _marke_davor(text, s):
+        if _OBJEKT_VOR_CODE_RE.search(text[max(a, s - 20):s]) or _marke_davor(text, s, dokument):
             continue
         punkt = "." in m.group(1)
         if gesund and (punkt or _CODE_LISTE_RE.search(text[max(a, s - 12):s])):
@@ -1998,9 +2136,32 @@ def _mehrwort_beugung_re() -> re.Pattern | None:
     return _MEHRWORT_BEUGUNG[0]
 
 
+# Lage einer Maßeinheit (V-B): direkt hinter einer Zahl („15,625 ms“, „114 ms je Aufruf“) bzw. hinter „in“, „pro“, „je“
+# („Antwortzeit in ms“) – und dahinter ein Bindestrich oder Schrägstrich („ms-Bereich“, „ms/Schritt“)
+_EINHEIT_DAVOR_RE = re.compile(r"(?:\d|(?<![^\W\d_])(?:in|pro|je))[ \t\u00a0\u202f]?$")
+_EINHEIT_DAHINTER_RE = re.compile(r"[-/]")
+
+
+def _schreibweise_passt(eintrag: str, gefunden: str, text: str = "", s: int = 0, e: int = 0) -> bool:
+    """Vorab-Nachbesserung N11 (V-B): Ein Kürzel der Wissensbasis aus zwei Großbuchstaben („MS“) ist in anderer
+    Schreibweise an der Stelle einer Maßeinheit kein Kürzel – „15,625 ms“, „114 ms je Aufruf“, „ms-Bereich“ sind
+    Millisekunden (_EINHEIT_DAVOR_RE/_EINHEIT_DAHINTER_RE); in Versalien („MS“, „MS-Schub“) und sonst („Diagnose: ms“,
+    „leidet an ms“) bleibt es eins. Die Suche der Wissensbasis vergleicht ohne Groß- und Kleinschreibung; längere
+    Kürzel („COPD“, „KHK“, „HIV“, „AIDS“, „COVID-19“) treffen wie auf allen Bezugsständen in jeder Schreibweise
+    („copd“, „Hiv“, „Aids“), Einträge mit Kleinbuchstaben ohnehin."""
+    buchstaben = [c for c in eintrag if c.isalpha()]
+    if len(buchstaben) != 2 or any(c.islower() for c in buchstaben):
+        return True
+    if all(c.isupper() for c in gefunden if c.isalpha()):
+        return True
+    return not (_EINHEIT_DAVOR_RE.search(text, max(0, s - 4), s) or _EINHEIT_DAHINTER_RE.match(text, e))
+
+
 def _kandidaten(text: str, liste: str, kategorie: str) -> list:
-    """Vorkommen der Wissensbasis und abgeleitete Formen, die keines überlappen: [(start, ende, text, abgeleitet)]."""
-    aus = [(v.start, v.ende, v.text, False) for v in wissen.index(liste).finde(text)]
+    """Vorkommen der Wissensbasis und abgeleitete Formen, die keines überlappen: [(start, ende, text, abgeleitet)].
+    Ein Kürzel aus zwei Großbuchstaben in anderer Schreibweise nicht als Maßeinheit (_schreibweise_passt, V-B)."""
+    aus = [(v.start, v.ende, v.text, False) for v in wissen.index(liste).finde(text)
+           if _schreibweise_passt(v.eintrag, v.text, text, v.start, v.ende)]
     belegt = sorted((s, e) for s, e, _, _ in aus)
     for s, e, wort, zweifel in _ableitungen(text, kategorie):
         if not any(a < e and s < b for a, b in belegt):

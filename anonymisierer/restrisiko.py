@@ -4599,7 +4599,15 @@ class _Seitenpruefung:
             teil_laenge = max(len(t) for t in w.split("-"))
             if ocr_wort and not (5 <= len(w) and teil_laenge <= 14):
                 continue                                # OCR-Bruchstücke ("Fran", "Versicherurigsnehmer")
-            if titel or (platzhalter and teil_laenge <= 14) or (etikett and not ocr_wort) or (rolle and not ocr_wort):
+            # Vorab-Nachbesserung N11 (V-E): auf Zeilen der Texterkennung zählen Etikett und Rolle sonst nicht (dort
+            # liest die OCR viele Bruchstücke) – ein Versalwort, das kein bekanntes Wort ist, hinter einem Rollen- oder
+            # Personenwort bzw. Etikett ist aber ein Name in Versalien („Zeuge KINDL hat …“, „Kunde PFANZELT“): gemeldet,
+            # nie geschwärzt (auf der Textebene meldet dieselbe Regel ihn schon über etikett/rolle)
+            versal_rolle = ocr_wort and w.isupper() and (
+                etikett or rolle or personenkontext.PERSONENWORT_DAVOR_RE.search(text, max(0, s - 30), s) is not None) \
+                and not self._versalwort_bekannt(w)
+            if titel or (platzhalter and teil_laenge <= 14) or (etikett and not ocr_wort) or (rolle and not ocr_wort) \
+                    or versal_rolle:
                 self.neu(s, e, "unbekannter Eigenname im Personenkontext", "name")
             elif geboren:
                 self.neu(s, e, "möglicher Geburtsname (hinter »geb.«)", "name")
@@ -4877,6 +4885,21 @@ class _Seitenpruefung:
         if (vn or nn) and not tit:
             return False                                # Name der Wissensbasis – hier steht eine Person
         return bool(tit or part or aw or allow or self.w.ist_etikett(wort))
+
+    def _versalwort_bekannt(self, w: str) -> bool:
+        """Ist das Versalwort ("UNFALL", "VERTRIEB", "POLIZEI") in gewöhnlicher Schreibweise ein bekanntes Wort – feste
+        Listen, harmloses Wort (Beruf, Organisationseinheit, Hauptwort-Endung, Zusammensetzung) oder ein Wort des
+        Wortschatzes des Sprachmodells? Für V-E (Versalwort der Texterkennung hinter einer Rolle); ein Name der
+        Wissensbasis meldet die Selbstkontrolle schon über die Regeln davor. Ein seltenes Wort außerhalb des Wortschatzes
+        („Fahrer ANGESCHNALLT“) bleibt unbekannt – dann eine Meldung zu viel, nie eine Schwärzung."""
+        titel = w[:1] + w[1:].lower()
+        if self._bekanntes_wort(titel) or self._wort_harmlos(titel):
+            return True
+        try:
+            from .detektoren import wissen_kontext
+            return any(wissen_kontext._wortschatz_rang(form) is not None for form in (titel, titel.lower()))
+        except Exception:  # pragma: no cover - Sprachmodell fehlt: nur die Wissensbasis
+            return False
 
     def _satz_hat(self, s: int, e: int, muster) -> bool:
         """Steht muster im Satz um text[s:e] (bis zum Satzende bzw. Zeilenumbruch, höchstens 160 Zeichen weit)?"""

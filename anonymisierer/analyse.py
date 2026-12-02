@@ -326,11 +326,17 @@ _ANREDE_DAVOR_RE = re.compile(r"(?<![\wäöüß])(?:Herrn?|Frau|Hr\.|Fr\.|Dr\.|P
 _WORT_RE = re.compile(r"[^\W\d_][\w'’\-]*")
 
 
+# Name aus der Aufzählung hinter einer Personenrolle (= detektoren/struktur.QUELLE_AUFZAEHLUNG; Vorab-Nachbesserung
+# N11, V-D: „Zeugen: Krebs, Fieber“ – dort ist auch ein Gesundheitswort ein Name)
+QUELLE_AUFZAEHLUNG = "struktur.etikett_wert.aufzaehlung"
+
+
 def _gesundheitsbegriff_als_name(wissen, text: str, t) -> bool:
     """Ein Namens-Treffer, der ganz aus Diagnosen/Medikamenten der Wissensbasis besteht („Distale Radiusfraktur“ als
     Tabellenzelle), ist ein Fehltreffer – sonst schwärzte er einen Teil einer abgewählten, also lesbar gewollten
-    Diagnose als [PERSON …]. Ausnahmen: Kundenliste, bekannter Vor-/Nachname („Krebs“) und Anrede davor."""
-    if t.kategorie != "namen" or t.quelle == "kundenliste" or wissen is None:
+    Diagnose als [PERSON …]. Ausnahmen: Kundenliste, bekannter Vor-/Nachname („Krebs“), Anrede davor und ein Glied der
+    Aufzählung hinter einer Personenrolle („Zeugen: Krebs, Fieber“, QUELLE_AUFZAEHLUNG)."""
+    if t.kategorie != "namen" or t.quelle in ("kundenliste", QUELLE_AUFZAEHLUNG) or wissen is None:
         return False
     wort = text[t.start:t.ende]
     try:
