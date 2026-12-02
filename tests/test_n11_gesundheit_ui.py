@@ -499,21 +499,24 @@ def test_ue02_gegenprobe_fremde_person_neben_der_organzeile(text):
         assert _zustand_in(funde, wert) == "geschwaerzt", (wert, _gesund(funde), wk.organ_zonen(text))
 
 
-@pytest.mark.parametrize("text", [
-    T04,
+@pytest.mark.parametrize("text, zustand", [
+    (T04, "angeboten"),
     # offen endende Aufzählung über zwei Zeilen
-    _UE02_TARIF + "Vorstand: Dr. Cornelius Waldhäusl (Vorsitzender), Henrike Stadlmayr,\n"
-    "Ottmar Brandlhuber · Sitz: Freising · Amtsgericht München HRB 204411",
-    _UE02_TARIF + _UE02_FUSS + "Vorstand: Dr. Cornelius Waldhäusl (Vorsitzender), Henrike Stadlmayr, Ottmar Brandlhuber",
-    # Kopfspalte neben dem Absender (ohne Kundin)
-    "Isarwinkel Krankenversicherung VaG\t\tVorstand: Dr. Alois Gruberbichler\n"
-    "Hauptstraße 1, 83209 Prien\t\tAufsichtsrat: Mechthild Unterholzner\n"
-    "Amtsgericht Traunstein VR 118\t\tUSt-IdNr. DE 131 220 774\n\n" + _UE02_TARIF,
+    (_UE02_TARIF + "Vorstand: Dr. Cornelius Waldhäusl (Vorsitzender), Henrike Stadlmayr,\n"
+     "Ottmar Brandlhuber · Sitz: Freising · Amtsgericht München HRB 204411", "angeboten"),
+    (_UE02_TARIF + _UE02_FUSS + "Vorstand: Dr. Cornelius Waldhäusl (Vorsitzender), Henrike Stadlmayr, Ottmar Brandlhuber",
+     "angeboten"),
+    # Kopfspalte neben dem Absender (ohne Kundin). Zusammenführung der Nachbesserung 11 (A10-P05, Strang Namen): die
+    # Registernummer „VR 118“ zeigt einen Verein, kein Unternehmen – die Organnamen bleiben Personenbezug wie in 0.9.1
+    # (Schutz steigt; mit „HRB“ angeboten: tests/test_n11_integration.py)
+    ("Isarwinkel Krankenversicherung VaG\t\tVorstand: Dr. Alois Gruberbichler\n"
+     "Hauptstraße 1, 83209 Prien\t\tAufsichtsrat: Mechthild Unterholzner\n"
+     "Amtsgericht Traunstein VR 118\t\tUSt-IdNr. DE 131 220 774\n\n" + _UE02_TARIF, "geschwaerzt"),
 ])
-def test_ue02_nur_organe_bleibt_angebot(text):
+def test_ue02_nur_organe_bleibt_angebot(text, zustand):
     funde = _funde(text)
     wert = "Schutzimpfungen" if text is T04 else "Physiotherapie"
-    assert _zustand_in(funde, wert) == "angeboten", (_gesund(funde), wk.organ_zonen(text))
+    assert _zustand_in(funde, wert) == zustand, (_gesund(funde), wk.organ_zonen(text))
 
 
 T04_VOLL = T04.replace("Vorsorge:", "Heilpraktiker: Akupunktur, Homöopathie und Osteopathie bis 800 EUR je Jahr.\n"

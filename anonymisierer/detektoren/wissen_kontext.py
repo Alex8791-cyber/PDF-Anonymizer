@@ -420,10 +420,38 @@ def organ_zonen(text: str) -> list:
     return zusammen
 
 
+def organ_zonen_unternehmen(text: str) -> list:
+    """Die Organzonen (organ_zonen) nur in den Pflichtangaben eines Unternehmens. Zusammenführung der Nachbesserung 11:
+    Nr. 6 gilt nur für Organe eines Unternehmens (A10-P05, personenkontext._organ_kein_unternehmen); Vorstand und
+    Aufsichtsrat eines Vereins, einer Genossenschaft oder einer Partnerschaft bleiben auch für Nr. 2 Personenbezug wie
+    in 0.9.1. Block einer Zone: ihre Zeilen und bis zu zwei Nachbarzeilen je Seite, ohne Leerzeile dazwischen."""
+    zonen = organ_zonen(text)
+    if not zonen:
+        return zonen
+    zeilen = text.split("\n")
+    anfaenge, pos = [], 0
+    for z in zeilen:
+        anfaenge.append(pos)
+        pos += len(z) + 1
+    aus = []
+    for a, b in zonen:
+        i = bisect.bisect_right(anfaenge, a) - 1
+        j = bisect.bisect_right(anfaenge, max(a, b - 1)) - 1
+        for _ in range(2):
+            if i > 0 and zeilen[i - 1].strip():
+                i -= 1
+            if j + 1 < len(zeilen) and zeilen[j + 1].strip():
+                j += 1
+        block = [[(anfaenge[k], anfaenge[k] + len(zeilen[k]))] for k in range(i, j + 1)]
+        if not personenkontext._organ_kein_unternehmen(text, block):
+            aus.append((a, b))
+    return aus
+
+
 def _ohne_organzonen(text: str) -> list:
-    """Die Abschnitte (start, ende) des Texts außerhalb der Organzonen (organ_zonen)."""
+    """Die Abschnitte (start, ende) des Texts außerhalb der Organzonen eines Unternehmens (organ_zonen_unternehmen)."""
     aus, frei_ab = [], 0
-    for a, b in organ_zonen(text):
+    for a, b in organ_zonen_unternehmen(text):
         if a > frei_ab:
             aus.append((frei_ab, a))
         frei_ab = max(frei_ab, b)

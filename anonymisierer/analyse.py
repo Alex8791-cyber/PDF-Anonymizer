@@ -1235,7 +1235,7 @@ def _organ_zeilen(text: str) -> list:
     return [(anfaenge[i], enden[min(i + 1, len(enden) - 1)]) for i in nummern]
 
 
-def _nur_organnamen(dok, funde: list) -> set:
+def _nur_organnamen(dok, funde: list, kundenliste=None, immer=()) -> set:
     """Abnahme 10, A10-UE-02: id() der angehakten Namensfunde, die nur als Organe in Pflichtangaben stehen – jede Stelle
     hinter einem Organ-Etikett einer Seite mit Pflichtangabe (Amtsgericht, HRB, Sitz …), in den Folgezeilen nur unter
     einer reinen Etikettzeile („Vorstand: ⇥ Aufsichtsrat:“) oder einer offen endenden Aufzählung –, auch wo sie
@@ -1243,17 +1243,26 @@ def _nur_organnamen(dok, funde: list) -> set:
     nicht als Personenbezug (wie die lesbaren Organe, GU-06). Die Zonen bestimmt wissen_kontext.organ_zonen (dieselben
     wie für die Gesundheitsdaten): eine andere Rolle oder Anrede beendet sie; nennt die Seite außerhalb die Rolle („Für
     den Geschäftsführer ist … versichert“) oder einen Nachnamen daraus oder trägt eine Zone ein Personenmerkmal (geb.,
-    Anschrift …), zählen alle Namen. Treffer der Kunden- oder Immer-Liste zählen weiter."""
+    Anschrift …), zählen alle Namen. Treffer der Kunden- oder Immer-Liste zählen weiter.
+    Zusammenführung der Nachbesserung 11 (Strang Namen): nur Organe eines Unternehmens (A10-P05,
+    wissen_kontext.organ_zonen_unternehmen); steht ein Kunde oder ein Name der Immer-Liste im Organblock – auch in
+    Kurzform („Dr. R. Danner“, A10-L01: dok.organ_gesperrt, _organ_kurzform_treffer; kundenliste, immer: die des
+    Laufs) –, zählen alle Namen."""
     from .detektoren import wissen_kontext
+    if getattr(dok, "organ_gesperrt", False):
+        return set()
     zonen: dict = {}
     for nr, s in enumerate(getattr(dok, "seiten", None) or ()):
         text = s.text or ""
         if not personenkontext.ORGAN_ETIKETT_RE.search(text) or not personenkontext._PFLICHTANGABE_RE.search(text):
             continue
-        seitenzonen = wissen_kontext.organ_zonen(text)
+        seitenzonen = wissen_kontext.organ_zonen_unternehmen(text)
         if seitenzonen:
             zonen[nr] = seitenzonen
     if not zonen:
+        return set()
+    immer_namen = _immer_namen(immer)
+    if any(_organ_kurzform_treffer(dok.seiten[nr].text or "", z, kundenliste, immer_namen) for nr, z in zonen.items()):
         return set()
     aus = set()
     for f in funde:
@@ -1905,7 +1914,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
         #                                              Personenbezug der Gesundheitsdaten (Organe zählen nicht, GU-06)
     funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel, person_genannt = _gesundheit_einordnen(
         funde, vermutet_anbieten, bool(getattr(dok, _GESUNDHEIT_PERSON, False)),
-        _nur_organnamen(dok, funde) if angebote else set())
+        _nur_organnamen(dok, funde, kundenliste, immer_schwaerzen) if angebote else set())
     angeboten |= gesund_angeboten
     if angebote:
         funde += _firmenanschriften(dok, funde, aktive)
