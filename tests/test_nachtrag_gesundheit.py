@@ -407,16 +407,20 @@ def test_gu11_ohne_ki_gemeldet_mit_ki_nur_ueber_die_geschlossene_liste(satz, wor
     assert grund in ki.KI_MEHRDEUTIG                          # Nr. 7: die KI darf diese Klasse entlasten
     verdacht = [v for v in pruefe_text(satz, profil="hoch") if v.text == wort]
     assert [v.grund for v in verdacht] == [grund], pruefe_text(satz, profil="hoch")
-    assert ki.mehrdeutigkeit(verdacht[0], satz, verdacht[0].start) == ki.KI_MEHRDEUTIG[grund]
+    # Nachbesserung 11 (NR7-1, Schutz steigt): entlastbar ist nur ein Wort mit Alltags-, Sach-, Geräte-, Marken-, Tier-
+    # oder Rollenbedeutung der Wissensbasis; diese Wörter haben keine („Waltig“, „Pfanzelt“ sind Familiennamen, die die
+    # Wissensbasis nicht kennt) – die Stelle bleibt auch mit KI gemeldet (0.9.1: Klasse der KI, mit „nein“ entlastet)
+    assert ki.mehrdeutigkeit(verdacht[0], satz, verdacht[0].start) is None
 
 
 @pytest.mark.parametrize("satz, wort, grund", GU11_SAETZE[:2] + GU11_SAETZE[4:5])
 def test_gu11_mit_ki_entfaellt_die_meldung_sichtbar(lms, satz, wort, grund):
-    """Mit KI (Urteil „nein“) entfällt die Meldung – als „KI: unbedenklich“ weiter sichtbar (Strang KI); ohne KI bleibt
-    sie (Test oben)."""
+    """0.9.1: mit KI (Urteil „nein“) entfiel die Meldung (als „KI: unbedenklich“ sichtbar). Nachbesserung 11 (NR7-1,
+    Schutz steigt): diese Wörter haben keine Alltagsbedeutung der Wissensbasis – die Meldung bleibt auch mit KI; echt
+    mehrdeutige Wörter („Beim Bauer …“) entlastet die KI weiter (tests/test_n11_ki.py)."""
     verdacht = [v for v in pruefe_text(satz, profil="hoch") if v.text == wort]
     bleibt, weg = ki.verdacht_filtern(verdacht, {verdacht[0].seite: satz})
-    assert [v.text for v in weg] == [wort] and bleibt == []
+    assert weg == [] and [v.text for v in bleibt] == [wort]
 
 
 @pytest.mark.parametrize("satz, wort", [

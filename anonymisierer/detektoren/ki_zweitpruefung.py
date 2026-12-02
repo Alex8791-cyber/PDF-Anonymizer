@@ -72,6 +72,14 @@ _DOSIS_RE = re.compile(r"(?i)\b\d+(?:[.,]\d+)?\s?(?:mg|µg|mcg|g|ml|i\.?\s?e\.?|
 _GESTALT_KATEGORIEN = ("iban", "steuerid", "svnr", "kvnr", "kindergeld", "steuernr", "fin", "kreditkarte", "ausweis",
                        "mandat", "email", "kfz", "telefon")
 _KENNUNG_TEIL_RE = re.compile(r"(?<![\w])(?=[\w./\-]*\d)[\w][\w./\-]*(?:[ \t](?=[\w./\-]*\d)[\w][\w./\-]*)*")
+# Nachbesserung 11 (KI-17): eine Kennung direkt hinter einem Ausweiswort derselben Zeile („legte den Personalausweis
+# L01X00T47 vor“, „Reisepass C01X00T47“) ist eine Ausweisnummer; eine Kennung in Gestalt einer amtlichen Ausweis-/
+# Passnummer (9 Zeichen des amtlichen Zeichenvorrats, wahlweise mit Prüfziffer) wird als Ausweisnummer geschwärzt,
+# wenn „Vertrags-/Kundennummern“ abgewählt ist (_angehakt) – vorher blieb sie dann ungeschwärzt
+_AUSWEIS_WORT_RE = re.compile(r"(?i)\b(?:personalausweis|ausweis|reisepass|kinderreisepass|pass|passport|"
+                              r"f(?:ü|ue)hrerschein|aufenthaltstitel|aufenthaltserlaubnis)(?:es)?\b[^\w\n]{0,6}$")
+_AUSWEIS_WERT_RE = re.compile(r"(?=[A-Z0-9]*\d)[A-Z0-9]{6,14}")
+_AUSWEIS_GESTALT_RE = re.compile(r"[CFGHJKLMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}\d?")
 _BETRAG_RE = re.compile(r"^\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?$|^\d+,\d{2}$")
 
 
@@ -192,6 +200,8 @@ def _kennung(wert: str, umfeld: str = "") -> list:
         gestalt = _gestalt_kategorie(wert, umfeld)
         if gestalt is not None:
             return [(gestalt, wert, wert)]
+        if _AUSWEIS_WORT_RE.search(umfeld) and _AUSWEIS_WERT_RE.fullmatch(wert):
+            return [("ausweis", wert, wert)]
         woerter = wert.split()
         if len(woerter) > 1 and re.search(r"[.:]$", woerter[0]) and not any(ch.isdigit() for ch in woerter[0]):
             return _kennung(" ".join(woerter[1:]), umfeld + woerter[0] + " ")   # Etikett davor: "Kundennr. 4711"
@@ -456,6 +466,9 @@ def nie_frei_anbieten(wert: str, teile: list) -> list:
     behalten = set()
     for _, w, s in teile:
         if s and s in roh_wert:
+            # auch das ganze Bindestrich-Wort eines behaltenen Teils („Kaiser-Friedrich-Promenade 4“): es ist nicht
+            # verworfen (Nachbesserung 11, Gegenprobe zu OB-1: es wurde sonst zusätzlich als Name angeboten)
+            behalten |= {x.casefold() for x in re.findall(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", f"{w} {s}")}
             behalten |= {x.casefold() for x in re.findall(r"[^\W\d_]+", f"{w} {s}")}
     aus = []
     for roh in roh_wert.split():
@@ -482,11 +495,92 @@ def nur_anbieten(art: str, kategorie: str, such: str, roh: str) -> bool:
     return False
 
 
+# Nachbesserung 11 (UEB-1, Rest von KI-11): auch kurze Werte, deren Gestalt nicht zur genannten Art passt, nur anbieten
+# (schwärzen -> anbieten, nie verwerfen): eine Gesundheitsangabe ohne jedes medizinische Wort (kein Begriff und keine
+# Ableitung der Wissensbasis, keine Dosis, kein ICD-Code, kein Wort medizinischer Wortbildung – „Regen“, „Keller“,
+# „Schadenmeldung vom 12. Mai 2026“, „Bitte Unterlagen bis Freitag senden.“) und eine Straße ohne Gestalt einer Straße
+# (keine Straßen-Endung, keine Hausnummer hinter dem Namen – „Betrag 1.250“, „00 EUR“, „Rechnung Nr. 4 vom
+# Installateur“). Was die Regeln dort finden, bleibt geschwärzt (Obermenge, OB-1).
+_MEDIZIN_RE = re.compile(
+    r"(?i)(?:itis|osen?|algien?|pathien?|ämien?|urie|plegie|parese|ektomie|tomie|skopie|therapien?|frakturen|"
+    r"fraktur|ruptur|luxation|syndrome?|insuffizienz|stenosen?|karzinome?|sarkome?|tumore?n?|zysten?|infarkte?|"
+    r"embolien?|thrombosen?|sklerosen?|allergien?|infektionen|infektion|entzündungen|entzündung|erkrankungen|"
+    r"erkrankung|krankheiten|krankheit|leiden|störungen|störung|schmerzen|schmerz|beschwerden|verletzungen|"
+    r"verletzung|lähmungen|lähmung|schwäche|sucht|traumata|trauma)\b"
+    r"|krank|ärzt|arzt|klinik|therap|diagnos|befund|medikament|symptom|operation|operiert|patient|\breha|psych|"
+    r"depress|diabet|krebs|demenz|epilep|asthma|husten|fieber|grippe|migräne|schwanger|behinder|pflegegrad|\bgdb\b|"
+    r"prothese|implantat|rollstuhl|hörgerät|brille|morbus|zustand\s+nach|\bz\.\s?n\.|unfähig|blutdruck|herz|lunge|"
+    r"niere|leber|wirbel|bandscheib|gelenk|knochen|zahn|zähne|impf|virus|viren|bakteri|tablette|spritze|infusion|"
+    r"dialyse|chemo|bestrahl|leidet|litt\b|gebrochen|geprellt|verstaucht|blut")
+_ICD_RE = re.compile(r"(?<![\w.])[A-TV-Z]\d{2}(?:\.\d{1,2})?(?![\w])")
+_STRASSEN_ENDUNG_RE = re.compile(r"(?i)(?:stra(?:ss|ß)e|str\.?|weg|gasse|platz|allee|ring|damm|ufer|chaussee|steig|"
+                                 r"pfad|markt|graben|zeile|anger|wall|kai|steg)(?![^\W\d_])")
+_HAUSNUMMER_ENDE_RE = re.compile(r"^(?:[^\W\d_][\w'’.\-]*[ \t]+){1,5}\d{1,4}[ \t]?[a-zA-Z]?"
+                                 r"(?:[ \t]*[-/][ \t]*\d{1,4}[ \t]?[a-zA-Z]?)?$")
+_KEINE_STRASSE_RE = re.compile(r"(?i)(?<![^\W\d_])(?:nr|nummer|seite|betrag|summe|rechnung|vertrag|euro|eur|kunde|"
+                               r"vorgang|akte|jahr|tag|monat)(?![^\W\d_])|€")
+
+
+def _medizinisch(text: str) -> bool:
+    """Hat der Wert die Gestalt einer Gesundheitsangabe: ein Begriff oder eine Ableitung der Wissensbasis, eine Dosis,
+    ein ICD-Code oder ein Wort medizinischer Wortbildung (Endungen wie „-itis“, „-algie“, Wortteile wie „krank“,
+    „schmerz“, „therap“)? Im Zweifel ja (der Wert bleibt dann geschwärzt wie bisher)."""
+    try:
+        if wissen.ist_diagnose(text) or wissen.ist_medikament(text):
+            return True
+        if _DOSIS_RE.search(text) or _ICD_RE.search(text) or _MEDIZIN_RE.search(text):
+            return True
+        return any(ki._gesundheit_abgeleitet(w) for w in re.findall(r"[^\W\d_]{5,}", text))
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: wie bisher schwärzen
+        return True
+
+
+def _strassen_gestalt(text: str) -> bool:
+    """Hat ein Anschriftteil die Gestalt einer Straße: eine Straßen-Endung, ein Treffer der Straßenregel der Muster über
+    den Großteil des Werts oder Name(n) mit Hausnummer am Ende („Am Gries 7“, „An der Leiten 3b“) – ohne Betrag,
+    Nummern-Etikett oder Zeitangabe?"""
+    if _STRASSEN_ENDUNG_RE.search(text):
+        return True
+    try:
+        if any(s.ende - s.start >= 0.6 * len(text) for s in muster.stellen("strasse", text)):
+            return True
+    except Exception:  # noqa: BLE001 - ein Muster darf die KI-Prüfung nie stören
+        return True
+    return bool(_HAUSNUMMER_ENDE_RE.match(text.strip())) and not _KEINE_STRASSE_RE.search(text) \
+        and not _BETRAG_IM_TEXT_RE.search(text)
+
+
+def gestalt_unpassend(art: str, kategorie: str, such: str) -> bool:
+    """Passt die Gestalt eines kurzen Werts nicht zur genannten Art (UEB-1)? Dann nur anbieten. Gesundheit: kein
+    medizinisches Wort und entweder ein einzelnes Alltags-, Sach-, Orts-, Berufs- oder Etikettwort (auch eines, das
+    zugleich Familienname ist: angeboten, nie frei) oder mehrere Wörter. Anschrift: eine „Straße“ ohne Straßengestalt."""
+    such = " ".join(str(such or "").split())
+    if not such:
+        return False
+    if art == "gesundheit" and kategorie in ("diagnose", "medikament"):
+        if _medizinisch(such):
+            return False
+        woerter = such.split()
+        if len(woerter) > 1:
+            return True
+        w = woerter[0].strip(_ANGEBOT_RAND)
+        return bool(w) and (wissen.ist_allerweltswort(w) or wissen.ist_mehrdeutig(w) or wissen.ist_ort(w)
+                            or bool(wissen.ist_beruf(w)) or bool(_KALENDER_RE.match(w))
+                            or wissen.normalisieren(w) in wissen.menge("sachnamen")
+                            or wissen.normalisieren(w) in wissen.menge("etiketten_person"))
+    if art == "anschrift" and kategorie == "strasse":
+        return not _strassen_gestalt(such)
+    return False
+
+
 # Nachbesserung 10, Runde 1 (Torverletzung V-T8-03, q11b „alltag“): ein einzelnes Wort, das das Modell als Namen
 # nennt, steht direkt hinter einem unbestimmten Artikel oder „im/am/ins/ans“ („ein Hagelschauer“, „im Innendienst“) –
 # dort ein Hauptwort. Ohne Vor- oder Familiennamen der Wissensbasis und ohne Gestalt eines Familiennamens (Endung,
-# mundartlich „-l“) nur anbieten wie ein ganzer Satz (schwärzen -> melden); „beim/vom/zum“ (Hausnamen) zählen nicht
-_HAUPTWORT_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:ein|eine|einen|einem|einer|eines|im|am|ins|ans)[ \t]+$")
+# mundartlich „-l“) nur anbieten wie ein ganzer Satz (schwärzen -> melden); „beim/vom/zum“ (Hausnamen) zählen nicht.
+# Nachbesserung 11 (UEB-1): ebenso hinter einem bestimmten Artikel („die Glasvitrine“) – ein Name mit Artikel
+# („der Brandstetter“, „die Huber“, „der Zettl“) hat dort seinen Beleg und bleibt geschwärzt
+_HAUPTWORT_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:ein|eine|einen|einem|einer|eines|im|am|ins|ans|der|die|das|den|"
+                                 r"dem|des)[ \t]+$")
 _MUNDART_L_RE = re.compile(r"(?:[bcdfgkmnprstwxzß]|ch)l$")
 
 
@@ -514,6 +608,8 @@ def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
     bisher = ki.kategorie_fuer(art, wert)
     if bisher in aktive and bisher not in ("strasse", "plzort"):
         return bisher
+    if kategorie == "vertrag" and "ausweis" in aktive and _AUSWEIS_GESTALT_RE.fullmatch(str(wert).strip()):
+        return "ausweis"                              # KI-17: Gestalt einer amtlichen Ausweisnummer
     return None
 
 
@@ -550,7 +646,8 @@ def ki_zweitpruefung(dok, kontext):
             # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04)
             angebote = nie_frei_anbieten(roh, teile)
             for kategorie, wert, such in teile + angebote:
-                angebot = unpassend or (kategorie, wert, such) in angebote or nur_anbieten(art, kategorie, such, roh)
+                angebot = unpassend or (kategorie, wert, such) in angebote or nur_anbieten(art, kategorie, such, roh) \
+                    or gestalt_unpassend(art, kategorie, such)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
                     je_such = gesucht.setdefault(modus_fuer(kategorie), {})

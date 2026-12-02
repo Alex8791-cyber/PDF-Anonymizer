@@ -524,7 +524,9 @@ def test_ki_test_werkzeug_einsatzbereit(lmstudio, capsys):
     lmstudio.funde = [{"text": "Quirin Sedlbauer", "art": "name", "sicher": True},
                       {"text": "KV-2024-88812", "art": "kennung", "sicher": True},
                       {"text": "DE89 3704 0044 0532 0130 00", "art": "iban", "sicher": True}]
-    lmstudio.urteile = [{"nr": 1, "urteil": "nein"}]
+    # Nachbesserung 11 (KIT-1): die Plausibilitätsprobe fragt drei Stellen (Wetter, „Kunde Regen“, „Kunde Sedlbauer“) –
+    # ein brauchbares Modell urteilt nein, ja, ja (vorher genügte ein Modell, das immer „nein“ sagt)
+    lmstudio.urteile = [{"nr": 1, "urteil": "nein"}, {"nr": 2, "urteil": "ja"}, {"nr": 3, "urteil": "ja"}]
     assert _ki_test_modul().main(["--url", lmstudio.url]) == 0
     ausgabe = capsys.readouterr().out
     assert "Geladenes Modell: qwen3-27b" in ausgabe and "einsatzbereit" in ausgabe
