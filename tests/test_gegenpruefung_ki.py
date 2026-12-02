@@ -1094,7 +1094,9 @@ def test_ki14_ki_test_schreibt_umgeleitet_in_cp1252(lms, tmp_path):
     lms.funde = [{"text": "Quirin Sedlbauer", "art": "name", "sicher": True},
                  {"text": "KV-2024-88812", "art": "kennung", "sicher": True},
                  {"text": "DE89 3704 0044 0532 0130 00", "art": "iban", "sicher": True}]
-    lms.urteile = [{"nr": 1, "urteil": "nein"}]
+    # Nachbesserung 11 (KIT-1): ein brauchbares Modell urteilt nach dem Zusammenhang (Person davor -> „ja“) – ein
+    # Modell, das immer „nein“ sagt, gilt nicht mehr als einsatzbereit
+    lms.urteile = _nahkontext
     rc = _ki_test_aufruf(lms.url, tmp_path / "ok.txt")
     text = (tmp_path / "ok.txt").read_bytes().decode("cp1252")
     assert rc == 0 and "Traceback" not in text and "einsatzbereit" in text and "Geladenes Modell: probe-llm" in text

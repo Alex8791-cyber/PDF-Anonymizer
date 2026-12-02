@@ -2568,8 +2568,11 @@ def _ki_verdacht_filtern(lauf, verdacht: list) -> list:
     seitentexte = {nr: getattr(s, "text", "") for nr, s in enumerate(seiten)}
     schluessel = _ki.dokument_schluessel(lauf.analyse_modell or lauf.modell)
     try:
+        # Nachbesserung 11 (INJ-1): auch Anweisungen in Nebenkanälen (Dokumenteigenschaften, Anmerkungen,
+        # Formularfelder, Lesezeichen, Anhänge) der Originaldatei setzen die Entlastung aus
+        zusatz = _ki.nebentexte(modell, getattr(lauf, "pdf_pfad", None))
         pruefung = _ki.verdacht_pruefen(verdacht, seitentexte, abbruch=lauf.abbruch, seiten=seiten,
-                                        dokument=schluessel)
+                                        dokument=schluessel, zusatztexte=zusatz)
     except _ki.KiAbbruch:
         lauf.abbruch_pruefen()
         return verdacht

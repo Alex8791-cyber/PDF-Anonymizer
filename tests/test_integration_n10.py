@@ -201,9 +201,12 @@ def test_b_hof_schadenwort_ist_die_erlaubte_art_hof_oder_familienname(lms):
     text = "Schadenschilderung\nBeim Bollesen ist der Keller vollgelaufen."
     v = _verdacht(text, GRUND_HOF)
     assert text[v.start:v.ende] == "Bollesen"
-    assert ki.mehrdeutigkeit(v, text, v.start) == ki.MEHRDEUTIG_HOFNAME
+    # Nachbesserung 11 (NR7-1): entlastbar ist nur echte Mehrdeutigkeit – ein Wort ohne Alltags-, Sach-, Berufs-,
+    # Marken-, Tier- oder Gerätebedeutung („Bollesen“) bleibt gemeldet (vorher mit Urteil „nein“ entlastet); die Art
+    # Hof- oder Familienname gilt weiter für Hofnamen mit Alltagsbedeutung (tests/test_n11_ki.py)
+    assert ki.mehrdeutigkeit(v, text, v.start) is None
     bleibt, weg = ki.verdacht_filtern([v], {0: text})
-    assert [x.text for x in weg] == ["Bollesen"] and len(lms.urteilsanfragen()) == 1
+    assert weg == [] and bleibt == [v] and lms.urteilsanfragen() == []
 
 
 @pytest.mark.parametrize("wort", ["Diabetiker", "Epileptikerin", "depressiv", "zuckerkrank", "Antidepressiva",

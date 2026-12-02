@@ -1603,8 +1603,11 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     for t in freigegeben:
         _melde(meldungen, hinweise, "hinweis", "NIE_FREIGABE", f"Durch NIE-Liste freigegeben: {t}")
 
-    # 2) Personen und Pseudonyme aus den Namens-Treffern
-    namen_treffer = sorted((t for t in behalten if t.kategorie == "namen"), key=lambda t: t.start)
+    # 2) Personen und Pseudonyme aus den Namens-Treffern – ein bloßes KI-Angebot ist kein Beleg einer Person
+    #    (Nachbesserung 11, OB-1: als Variante einer Person verdrängte es den Namensbestandteil der Regeln, „Anton Vogel“ ⏎
+    #    „Vogel“ allein blieb lesbar)
+    namen_treffer = sorted((t for t in behalten if t.kategorie == "namen" and t.quelle != _QUELLE_KI_ANGEBOT),
+                           key=lambda t: t.start)
     roh_schluessel = {}
     for t in namen_treffer:
         roh_schluessel.setdefault(fund_schluessel(text[t.start:t.ende], "name"), t)
@@ -1764,17 +1767,34 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     #    anderen Stelle (Arbeitgeber „Meier Bau GmbH“, Ort in „99423 Weimar“) seine eigene Stelle: wählt die Nutzerin
     #    die größere Stelle ab, bleibt der Name trotzdem nie lesbar.
     getrennt = nur_hinweis | (aktive & _gesundheit_kategorien())
-    # KI-Funde mit unpassender Gestalt (ganzer Satz, ganze Seite; V-T8-03) nur angeboten und für sich: sie verlängern
-    # keine Stelle der Regeln und nehmen keiner etwas weg
-    # (mit ihrer Weitergabe im Dokument: dieselbe Zeichenfolge an anderer Stelle; die Kandidaten der Regeln bleiben)
-    angebot_schluessel = {k.schluessel for k in kandidaten if k.quelle == _QUELLE_KI_ANGEBOT}
-    ki_angebot = [k for k in kandidaten if k.schluessel in angebot_schluessel
-                  and (k.quelle == _QUELLE_KI_ANGEBOT or k.quelle in _NEUTRALE_QUELLEN)]
-    if ki_angebot:
-        kandidaten = [k for k in kandidaten if not (k.schluessel in angebot_schluessel and (
-            k.quelle == _QUELLE_KI_ANGEBOT or k.quelle in _NEUTRALE_QUELLEN))]
+    # Nachbesserung 11 (OB-1, Obermenge durch Bauart): die Regeln bilden ihre Stellen wie ohne KI, ein KI-Fund ergänzt nur.
+    # Ein Schlüssel mit Beleg der Regeln (Treffer einer Regel, Namensbestandteil, Titel) behält alle seine Kandidaten –
+    # auch Weitergabe und KI-Treffer desselben Werts – in den Stellen der Regeln (bei Schlüsselgleichheit gewinnt der Fund
+    # der Regeln, angehakt). Schlüssel nur der KI werden je für sich zusammengeführt und liegen nur dort, wo keine Stelle
+    # der Regeln sie ganz deckt: passende KI-Funde (angehakt) und bloße KI-Angebote (unpassende Gestalt: ganzer Satz, ganze
+    # Seite, Hauptwort, Alltagswort; V-T8-03/04, nur angeboten). So verlängert, verdrängt, verkürzt oder wählt kein KI-Fund
+    # eine Stelle der Regeln ab – vorher schluckte ein angebotener Satz die Weitergabe-Stelle eines Namens (lesbar), und
+    # ein KI-Fund mit Etikett („Kennzeichen LA-QS 123“) änderte den Text eines Funds der Regeln für die Weitergabe.
+    regel_schluessel = {k.schluessel for k in kandidaten
+                        if k.quelle not in (_QUELLE_KI, _QUELLE_KI_ANGEBOT) and k.quelle not in _NEUTRALE_QUELLEN}
+    passend_schluessel = {k.schluessel for k in kandidaten if k.quelle == _QUELLE_KI} - regel_schluessel
+    angebot_schluessel = ({k.schluessel for k in kandidaten if k.quelle == _QUELLE_KI_ANGEBOT}
+                          - regel_schluessel - passend_schluessel)
+    ki_angebot = [k for k in kandidaten if k.schluessel in angebot_schluessel]
+    ki_passend = [k for k in kandidaten if k.schluessel in passend_schluessel and k.kategorie not in getrennt]
+    if ki_angebot or ki_passend:
+        kandidaten = [k for k in kandidaten if k.schluessel not in angebot_schluessel
+                      and not (k.schluessel in passend_schluessel and k.kategorie not in getrennt)]
     stellen = _zusammenfuehren([k for k in kandidaten if k.kategorie not in getrennt])
-    stellen += _eingebettete_namen(stellen, [k for k in kandidaten if k.kategorie == "namen"], personen.zuordnung)
+    if ki_passend:
+        regel_belegt = sorted((s, e) for s, e, *_ in stellen)        # zusammengeführt: ohne Überlappung
+        regel_anfaenge = [b[0] for b in regel_belegt]
+        for st in _zusammenfuehren(ki_passend):
+            i = bisect_right(regel_anfaenge, st[0])
+            if not (i and regel_belegt[i - 1][1] >= st[1]):
+                stellen.append(st)                                # ganz in einer Stelle der Regeln: schon geschwärzt
+    stellen += _eingebettete_namen(stellen, [k for k in kandidaten + ki_passend if k.kategorie == "namen"],
+                                   personen.zuordnung)
     belegte = sorted((s, e) for s, e, *_ in stellen)         # Stellen, die angehakt geschwärzt werden
     anfaenge = [b[0] for b in belegte]
     max_ende, m = [], -1
@@ -1822,7 +1842,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     # nur angebotene KI-Namen (V-T8-03: Hauptwort statt Name, ganzer Satz) bekommen ihre Buchstaben hinter allen
     # anderen – ein nicht geschwärztes Wort verschiebt so nicht die Buchstaben der geschwärzten Namen (q11b „alltag“)
     ki_nur = {schl[1] for schl, eintrag in je_fund.items() if eintrag["kategorie"] == "namen" and profil != "maximal"
-              and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}}
+              and schl in angebot_schluessel and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}}
     namens_ersatz = personen.pseudonyme([k for k in reihenfolge if k not in ki_nur])
     if ki_nur:
         je_person = {personen.zuordnung.get(k): v for k, v in namens_ersatz.items() if personen.zuordnung.get(k)}
@@ -1861,8 +1881,10 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             anzeige = _anzeige(kategorie)
             ersatz = _platzhalter(kategorie)
         nur_angeboten = kategorie in nur_hinweis
-        # KI-Fund mit unpassender Gestalt (V-T8-03): nur angeboten – außer in „maximal“ (dort wird alles geschwärzt)
-        ki_angeboten = profil != "maximal" and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}
+        # KI-Fund mit unpassender Gestalt (V-T8-03): nur angeboten – außer in „maximal“ (dort wird alles geschwärzt) und
+        # außer der Schlüssel hat einen Beleg der Regeln oder einen passenden KI-Fund (OB-1: dann gewinnt dieser)
+        ki_angeboten = profil != "maximal" and schl in angebot_schluessel \
+            and eintrag["eigene"] - _NEUTRALE_QUELLEN == {_QUELLE_KI_ANGEBOT}
         if ki_angeboten:
             hinweis = _hinweise_verbinden(HINWEIS_KI_ANGEBOT, hinweis)
         gesund = _ist_gesundheit(kategorie)
@@ -3181,11 +3203,15 @@ def weitergabe_anwenden(ergebnisse: list) -> int:
         nie = _NieHuellen(dok, ziel.get("nie") or [])
         nur_hinweis = _nur_angeboten(ziel)
         getrennt = nur_hinweis | _gesundheit_kategorien()
-        belegt = _belegte_stellen([f for f in ziel["funde"] if f["kategorie"] not in getrennt])
-        belegt_angebot = _belegte_stellen([f for f in ziel["funde"] if f["kategorie"] in getrennt])
+        # Nachbesserung 11 (OB-1): ein bloßes KI-Angebot (abgewählt – eine Entscheidung des Programms, nicht der
+        # Nutzerin) sperrt die Weitergabe eines geschwärzten Werts nicht: sonst blieb die Vertragsnummer aus Datei A in
+        # Datei B lesbar, wo das Modell die ganze Zeile als Kennung nannte. Seine eigenen Stellen bleiben (keine Doppel)
+        sperrend = [f for f in ziel["funde"] if not _nur_ki_angebot(f)]
+        belegt = _belegte_stellen([f for f in sperrend if f["kategorie"] not in getrennt])
+        belegt_angebot = _belegte_stellen([f for f in sperrend if f["kategorie"] in getrennt])
         # Namen blockiert nur eine Namens- oder IMMER-Stelle: in einer Stelle einer anderen Kategorie (Arbeitgeber,
         # Ort, E-Mail) bekommt ein Name seine eigene Stelle – wie in der Analyse (_eingebettete_namen)
-        belegt_namen = _belegte_stellen([f for f in ziel["funde"] if f["kategorie"] in ("namen", "begriff")])
+        belegt_namen = _belegte_stellen([f for f in sperrend if f["kategorie"] in ("namen", "begriff")])
         vorhandene = {(f["kategorie"], fund_schluessel(f["text"], modus_fuer(f["kategorie"]))): f
                       for f in ziel["funde"]}
         for quelle in gueltig:
@@ -3216,6 +3242,7 @@ def weitergabe_anwenden(ergebnisse: list) -> int:
                 an = not angebot and not (ziel_fund is not None and _alle_abgewaehlt(ziel_fund))
                 ziel_belegt = (belegt_angebot if kategorie in getrennt
                                else belegt_namen if kategorie == "namen" else belegt)
+                eigene_lagen = _belegte_stellen([ziel_fund]) if ziel_fund is not None else {}
                 texte = list(dict.fromkeys([fund["text"]] + [st.get("text") or "" for st in fund.get("stellen", [])
                                                              if st.get("an", True)]))
                 neue = []
@@ -3226,7 +3253,7 @@ def weitergabe_anwenden(ergebnisse: list) -> int:
                         if nie.umhuellt(s, e):
                             continue
                         for nr, ls, le in dok.lokal(s, e):
-                            if _ueberlappt(ziel_belegt, nr, ls, le):
+                            if _ueberlappt(ziel_belegt, nr, ls, le) or _ueberlappt(eigene_lagen, nr, ls, le):
                                 continue
                             neue.append({"seite": nr, "start": ls, "ende": le, "an": an,
                                          "text": dok.seiten[nr].text[ls:le]})

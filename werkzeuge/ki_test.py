@@ -6,12 +6,19 @@ Aufruf (aus der Projektwurzel):   python werkzeuge/ki_test.py [--url http://127.
 Unter Windows: KI-testen.bat doppelklicken.
 
 Rückgabe: 0 = alles in Ordnung, 1 = LM Studio nicht erreichbar oder kein Modell geladen (oder unzulässige Adresse),
-2 = das Modell antwortet, aber unbrauchbar (kein JSON, Beispielwerte nicht erkannt).
+2 = das Modell antwortet, aber unbrauchbar (kein JSON, Beispielwerte nicht oder nur in Bruchstücken erkannt,
+gewöhnliche Wörter als Personendaten genannt oder Urteile, die nicht zum Zusammenhang passen).
+
+Plausibilitätsprobe (Nachbesserung 11, Befund KIT-1 – vorher galt auch ein Modell als einsatzbereit, das jede Stelle mit
+„nein“ beurteilt oder jedes Wort als Fund nennt): ein eindeutiger Name muss als ganzer Wert gefunden und im
+Personenzusammenhang als Name beurteilt werden („ja“); ein eindeutiges gewöhnliches Wort darf weder als Personendatum
+genannt noch als Name beurteilt werden; dasselbe mehrdeutige Wort hinter „Kunde“ darf nicht „nein“ sein.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -29,10 +36,22 @@ BEISPIEL = ("Sehr geehrter Herr Quirin Sedlbauer,\n"
             "Bei starkem Regen lief Wasser in den Keller.\n"
             "Mit freundlichen Grüßen\nAlpenland Versicherung AG")
 ERWARTET = ("Quirin Sedlbauer", "KV-2024-88812", "DE89 3704 0044 0532 0130 00")
+# eindeutig keine Personendaten: dürfen nicht als sichere Funde kommen (allein oder in einem Wert ohne Erwartungswert)
+KEINE_PERSONENDATEN = ("Regen", "Wasser", "Keller", "Schadenmeldung", "Eigenanteil", "Eingang", "geehrter", "Sehr",
+                       "bestätigen", "Grüßen")
+WETTER = "Bei starkem Regen lief Wasser in den Keller."
+# Urteile: (Text, Zusammenhang, Grund, erlaubte Urteile, Beschreibung)
+URTEILE = (
+    ("Regen", WETTER, "möglicher Name", ("nein", "unsicher"), "„Regen“ im Satz über das Wetter (richtig: nein)"),
+    ("Regen", "Kunde Regen hat den Wasserschaden heute telefonisch gemeldet.", "möglicher Name", ("ja", "unsicher"),
+     "„Regen“ hinter „Kunde“ (richtig: ja)"),
+    ("Sedlbauer", "Rückruf bei Kunde Sedlbauer wegen der Schadenmeldung vereinbart.", "möglicher Name", ("ja",),
+     "der eindeutige Name „Sedlbauer“ (richtig: ja)"),
+)
 
 
 def _flach(text: str) -> str:
-    return "".join(str(text).split()).casefold()
+    return " ".join(str(text).split()).casefold()
 
 
 def _ausgabe_ersetzt_unkodierbares() -> None:
@@ -44,6 +63,35 @@ def _ausgabe_ersetzt_unkodierbares() -> None:
             strom.reconfigure(errors="replace")
         except (AttributeError, ValueError, OSError):
             pass                                        # kein TextIOWrapper (Test, eingebettet): nichts zu tun
+
+
+def _erkannt(wert: str, funde: list) -> bool:
+    """Ist der Erwartungswert als GANZER Wert erkannt? Ein sicherer Fund zählt, wenn er gleich dem Wert ist oder ihn als
+    ganze Wortfolge mit höchstens zwei Wörtern davor bzw. dahinter enthält („Herr Quirin Sedlbauer“, „IBAN DE89 …“) –
+    Bruchstücke („Qu“, „KV“) und der ganze Brief als ein Wert zählen nicht (KIT-1: vorher genügte eine
+    Teilzeichenkette)."""
+    ziel = _flach(wert)
+    muster = re.compile(r"(?<![\w-])" + re.escape(ziel) + r"(?![\w-])")
+    for f in funde:
+        text = _flach(f.get("text", ""))
+        if f.get("sicher") and (text == ziel or (muster.search(text) and len(muster.sub(" ", text).split()) <= 2)):
+            return True
+    return False
+
+
+def _zuviel(funde: list) -> list:
+    """Gewöhnliche Wörter des Beispiels, die das Modell als sichere Personendaten nennt – allein oder neben einem
+    Erwartungswert („Sehr geehrter Herr Quirin Sedlbauer“, „Keller“, der ganze Wettersatz)."""
+    aus = []
+    for f in funde:
+        if not f.get("sicher"):
+            continue
+        rest = _flach(f.get("text", ""))
+        for w in ERWARTET:
+            rest = rest.replace(_flach(w), " ")
+        woerter = {x.strip(".,:;!?") for x in rest.split()}
+        aus += [w for w in KEINE_PERSONENDATEN if _flach(w) in woerter and w not in aus]
+    return aus
 
 
 def main(argv=None) -> int:
@@ -76,23 +124,37 @@ def main(argv=None) -> int:
     dauer = time.perf_counter() - beginn
     print(f"  Antwortzeit Erkennung: {dauer:.1f} s für {len(BEISPIEL)} Zeichen "
           f"(eine Briefseite hat etwa 2.000–3.000 Zeichen)")
-    for f in funde:
+    for f in funde[:30]:
         print(f"  {'✓' if f['sicher'] else '?'} {f['art']}: {f['text']}")
-    sicher = {_flach(f["text"]) for f in funde if f["sicher"]}
-    fehlt = [w for w in ERWARTET if not any(_flach(w) in s or s in _flach(w) for s in sicher)]
+    if len(funde) > 30:
+        print(f"  … und {len(funde) - 30} weitere")
+    fehlt = [w for w in ERWARTET if not _erkannt(w, funde)]
+    zuviel = _zuviel(funde)
     beginn = time.perf_counter()
     try:
-        urteil = dienst.urteile([("Regen", "Bei starkem Regen lief Wasser in den Keller.", "möglicher Name")])[0]
+        urteile = dienst.urteile([(t, z, g) for t, z, g, _, _ in URTEILE])
     except ki.KiFehler as e:
         print(f"✗ Urteil unbrauchbar: {e}")
         return 2
-    print(f"  Urteil zu „Regen“ im Satz über das Wetter: {urteil} (richtig: nein) – "
-          f"{time.perf_counter() - beginn:.1f} s")
+    print(f"  Urteile ({time.perf_counter() - beginn:.1f} s):")
+    falsch = []
+    for (_t, _z, _g, erlaubt, beschreibung), urteil in zip(URTEILE, urteile):
+        print(f"  {'✓' if urteil in erlaubt else '✗'} {beschreibung}: {urteil}")
+        if urteil not in erlaubt:
+            falsch.append(f"{beschreibung}: {urteil}")
+    gruende = []
     if fehlt:
         print("✗ Nicht erkannt: " + ", ".join(fehlt) + " – das Modell eignet sich nur eingeschränkt.")
-        return 2
-    if urteil == "ja":
-        print("✗ Das Modell hält das Wetterwort für einen Namen – für die Verdachtsprüfung ungeeignet.")
+        gruende.append("Beispielwerte nicht als ganzer Wert erkannt")
+    if zuviel:
+        gruende.append("gewöhnliche Wörter als Personendaten genannt (" + ", ".join(zuviel) + ")")
+    if falsch:
+        gruende.append("Urteile passen nicht zum Zusammenhang (" + "; ".join(falsch) + ")")
+    if gruende:
+        print("✗ Modell liefert unbrauchbare Antworten: " + " – ".join(gruende) + ".\n"
+              "  Mit diesem Modell würde die KI-Zweitprüfung Namen übersehen, gewöhnliche Wörter schwärzen oder\n"
+              "  Verdachtsstellen falsch entlasten. Bitte in LM Studio ein anderes (größeres) Sprachmodell laden\n"
+              "  und erneut testen.")
         return 2
     print("✓ Die KI-Zweitprüfung ist einsatzbereit.")
     return 0
