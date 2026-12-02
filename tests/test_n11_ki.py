@@ -419,6 +419,17 @@ def _v(text, wort, grund, nr=0):
     ("Rückfrage bei Anna\nRegen zum Antrag.", "Regen", GRUND_MEHRDEUTIG),
     ("Mit freundlichen Grüßen\nWald", "Wald", GRUND_MEHRDEUTIG),
     ("Viele Grüße\nRegen", "Regen", GRUND_MEHRDEUTIG),
+    # Unterschrift: allein in der Zeile bzw. Grußformel mitten in der Vorzeile (Satz A, Modell immer „nein“)
+    ("Vielen Dank für die schnelle Hilfe.\nHerzlichst\nStihl", "Stihl", GRUND_MARKE_PERSON),
+    ("Schöne Grüße aus Kroatien\nSiemens", "Siemens", GRUND_MARKE_PERSON),
+    ("Sonnige Grüße aus 83334 Inzell\nBraun, Bauleiter", "Braun", GRUND_MARKE_PERSON),
+    ("Herzlichst\nStihl, Bauleiter", "Stihl", GRUND_MARKE_PERSON),
+    ("Mit freundlichen Grüßen\nIhre\nRegen", "Regen", GRUND_MEHRDEUTIG),
+    ("Der Brand wurde gelöscht.\nWecker", "Wecker", GRUND_MUNDART),
+    # nie lockerer als 0.9.1: die Gründe der Art „Alltagswort oder Familienname“ nur bei einem Alltagswort der
+    # Wissensbasis – ein Gerät („der Wecker“) bleibt dort gemeldet (unter „zugleich Gerät oder Tier?“ entlastbar)
+    ("Der Wecker hat den Schaden gemeldet.", "Wecker", GRUND_MUNDART),
+    ("Laut Kunde Toaster ist alles in Ordnung.", "Toaster", GRUND_ALLTAG),
 ])
 def test_nr7_1_vornamen_klare_familiennamen_und_personenzusatz_nie_entlastet(lms, satz, wort, grund):
     v = _v(satz, wort, grund)

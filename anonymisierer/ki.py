@@ -953,7 +953,10 @@ _PERSON_DAVOR_RE = re.compile(r"(?:(?<![^\W\d_])(?:Familie|Fam\.|Eheleute|Ehepaa
                               r"|(?<![^\W\d_])[A-ZÄÖÜ]\.)[ \t]*$")
 # dahinter: Initiale („Liebherr K.“), „, Vorname“ oder Vorname („Regen, Anna“, „Regen Anna“)
 _DAHINTER_RE = re.compile(r"[ \t]*(,[ \t]*)?([A-ZÄÖÜ]\.(?![^\W\d_])|[A-ZÄÖÜ][^\W\d_]*(?:[-'’][^\W\d_]+)*)")
-_GRUSS_ZEILE_RE = re.compile(r"(?i)(?:grü(?:ß|ss)en?|grüße|gruß|hochachtungsvoll|beste[nm]? dank)[ \t.,!]*$")
+# Grußformel in der Vorzeile – auch mitten in ihr („Schöne Grüße aus Kroatien“, „Herzlichst“, „MfG“) – oder „Ihr/Ihre“
+# allein vor der Unterschrift
+_GRUSS_ZEILE_RE = re.compile(r"(?i)(?<![^\W\d_])(?:grü(?:ß|ss)(?:e|en)?|gruß|hochachtungsvoll|herzlichst|mfg|lg|vg|"
+                             r"servus|ciao|tschüss|tschuess|beste[nm]?\s+dank)(?![^\W\d_])|^[ \t]*ihre?[ \t.,]*$")
 # Anschrift: Präposition (und Artikel) am Zeilenanfang vor dem Wort („An der Leiten“, „In der Point“, „Am Gries“) mit
 # Hausnummer bzw. Postleitzahl dahinter oder in der Folgezeile oder einem Anschrift-Etikett in der Vorzeile
 _PRAEP_ZEILENANFANG_RE = re.compile(r"(?i)^[ \t]*(?:[^\n:]{0,40}:[ \t]*)?(?:an|in|auf|am|im|zum|zur|beim|vom|unter|"
@@ -1009,9 +1012,10 @@ def mehrdeutigkeit(v, seitentext: str | None = None, pos: int | None = None) -> 
     geschlossenen Liste; nie ein Seiten- oder Bereichsverdacht, ein Straßenname, ein Gesundheitsbegriff oder eine
     Konfession (Art. 9). Nachbesserung 11 (NR7-1/NR7-2) – entlastbar ist nur echte Mehrdeutigkeit, für jeden Grund der
     Liste: das Wort hat eine Alltags-, Sach-, Berufs-, Marken-, Tier- oder Gerätebedeutung (_alltagsbedeutung), ist
-    kein bekannter Vorname („Wastl“, „Sepp“, „Resi“), hat weder davor (auch am Ende der Vorzeile) Anrede, Titel,
-    Vorname, Initiale, „Familie“ oder eine Grußformel noch dahinter Initiale oder Vorname („Liebherr K.“, „Regen,
-    Anna“) und steht nicht in einer Anschrift („An der Leite ⏎ 7, 84036 Kumhausen“)."""
+    kein bekannter Vorname („Wastl“, „Sepp“, „Resi“), steht nicht allein in seiner Zeile (Unterschrift, Liste), hat
+    weder davor (auch am Ende der Vorzeile) Anrede, Titel, Vorname, Initiale, „Familie“ oder eine Grußformel (auch
+    „Schöne Grüße aus …“ in der Vorzeile) noch dahinter Initiale oder Vorname („Liebherr K.“, „Regen, Anna“) und steht
+    nicht in einer Anschrift („An der Leite ⏎ 7, 84036 Kumhausen“)."""
     art = KI_MEHRDEUTIG.get(str(_feld(v, "grund") or "").strip())
     text = str(_feld(v, "text") or "").strip()
     if art is None or _feld(v, "start", -1) is None or _feld(v, "start", -1) < 0 or not _EIN_WORT_RE.fullmatch(text) \
@@ -1029,12 +1033,16 @@ def mehrdeutigkeit(v, seitentext: str | None = None, pos: int | None = None) -> 
     try:
         if wissen.ist_vorname(text) or not _alltagsbedeutung(text, wissen):
             return None                               # Vorname („der Wastl“) oder klarer Familienname („der Ströbl“)
+        if art == MEHRDEUTIG_ALLTAGSWORT and not (wissen.ist_allerweltswort(text) or wissen.ist_mehrdeutig(text)):
+            return None                               # wie 0.9.1: dieser Grund nur bei einem Alltagswort („der Wecker“)
     except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: nicht entlasten
         return None
     if seitentext is not None and pos is not None:
         ende = pos + len(text)
         za, ze = _zeile_um(seitentext, pos, ende)
         zeile = seitentext[za:pos]
+        if not zeile.strip() and not seitentext[ende:ze].strip(" \t.,;:!?"):
+            return None                               # allein in seiner Zeile (Unterschrift, Liste): kein Satz
         if _ANREDE_DAVOR_RE.search(zeile) or _PERSON_DAVOR_RE.search(zeile):
             return None                               # „Frau Regen“, „Herrn Dr. Halter“, „A. Regen“, „Familie Regen“
         vorher = re.search(r"([^\W\d_][\w'’-]*)[ \t]+$", zeile)
