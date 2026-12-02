@@ -1,0 +1,48 @@
+# Medizinische Fachgebiete, Behandlungsarten und Behandler, die die Art einer Behandlung verraten
+# (Psychiatrie, Onkologie, Suchtmedizin, Reproduktionsmedizin, Entwöhnung, Heilpraktiker): im Briefkopf oder
+# in der Abrechnung eines Schreibens an eine genannte Person Gesundheitsdaten nach Art. 9 DSGVO (Abnahme 10, A10-V01).
+# Teil der Wissensbasis des PDF-Anonymisierers (Lizenz MIT, Herkunft: QUELLEN.md).
+# Ein Eintrag je Zeile, sortiert nach Vergleichsform; Kommentare nur hier im Kopf.
+# Pflege: Einträge ergänzen, dann  python werkzeuge/wissen_pflegen.py --schreiben  ausführen.
+Allergologie
+Andrologie
+Angiologie
+Diabetologie
+Endokrinologie
+Entwöhnung
+Gastroenterologie
+Geriatrie
+Gerontopsychiatrie
+Gynäkologie
+Hämatologie
+Hämatoonkologie
+Heilpraktiker
+Hepatologie
+Infektiologie
+Kardiologie
+Kinder- und Jugendpsychiatrie
+Kinderwunschzentrum
+Naturheilkunde
+Nephrologie
+Neurochirurgie
+Neurologie
+Neuropsychologie
+Nuklearmedizin
+Onkologie
+Palliativmedizin
+Phlebologie
+Pneumologie
+Proktologie
+Psychiatrie
+Psychosomatik
+Psychosomatische Medizin
+Radioonkologie
+Reproduktionsmedizin
+Rheumatologie
+Schmerzmedizin
+Sexualmedizin
+Suchtmedizin
+Transplantationsmedizin
+Transplantationsnachsorge
+Tropenmedizin
+Urologie

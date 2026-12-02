@@ -1207,6 +1207,7 @@ Morbus Wilson
 MRSA
 MRSA-Infektion
 MRT
+MS
 Mukopolysaccharidose
 Mukoviszidose
 multimodale Schmerztherapie
@@ -1730,6 +1731,7 @@ stationäre Behandlung
 stationäre psychiatrische Behandlung
 stationäre Rehabilitation
 stationärer Aufenthalt
+Stent
 Stentimplantation
 Sterilisation
 Sterilität

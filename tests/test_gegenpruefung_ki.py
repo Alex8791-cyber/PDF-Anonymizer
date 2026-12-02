@@ -549,6 +549,7 @@ def test_ki05_oberflaeche_zeigt_entlastete_stellen(gui_umgebung, monkeypatch, tm
     dialoge = Dialoge()
     for art in ("showinfo", "showwarning", "showerror", "askyesno", "askokcancel"):
         monkeypatch.setattr(gui.messagebox, art, dialoge._fang(art))
+    monkeypatch.setattr(gui, "lange_frage", dialoge._fang_lang())
     haken = threading.excepthook
     app = gui.AnonymisiererApp(root, einstellungen={})
     try:

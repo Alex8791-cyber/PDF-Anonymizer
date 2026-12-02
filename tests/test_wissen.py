@@ -18,6 +18,7 @@ MINDESTGROESSE = {
     "berufe": 2500,
     "diagnosen": 1500,
     "medikamente": 500,
+    "fachgebiete": 30,
     "versicherer_und_organisationen": 600,
     "etiketten_person": 250,
     "etiketten_kennung": 350,

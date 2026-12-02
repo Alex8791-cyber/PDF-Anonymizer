@@ -314,19 +314,25 @@ G09A_PRAXIS_KOPF = ("Praxis Dr. med. Viktoria Ambrosch · Orthopädie · Osteopa
                     "Die Patientin befindet sich seit 09/2026 in meiner Behandlung.\nTraunstein, 19.11.2026")
 
 
-@pytest.mark.parametrize("text, werte", [
-    (G09A_PRAXIS_KOPF, ["Osteopathie", "Akupunktur"]),
+# Abnahme 10, A10-P03 (verschärft): die Aufzählung wird nur ohne Personenbezug im Dokument angeboten; in Attest,
+# Bescheinigung und Bericht an einen genannten Patienten verrät sie seine Behandlung und wird geschwärzt (bis 0.9.1
+# angeboten – die registrierten GU-09-Tausche mit Patient sind zurückgenommen)
+@pytest.mark.parametrize("text, werte, zustand", [
+    (G09A_PRAXIS_KOPF, ["Osteopathie", "Akupunktur"], "geschwaerzt"),
     ("Dr. med. Benedikt Ostermaier – Facharzt für Allgemeinmedizin – Chirotherapie – Sportmedizin\n"
-     "Attest für Herrn Valentin Stöckl: arbeitsunfähig vom 10.11. bis 21.11.2026", ["Chirotherapie"]),
+     "Attest für Herrn Valentin Stöckl: arbeitsunfähig vom 10.11. bis 21.11.2026", ["Chirotherapie"], "geschwaerzt"),
     ("Dr. med. Benedikt Ostermaier – Facharzt für Allgemeinmedizin – Chirotherapie – Akupunktur\n"
      "Bahnhofstraße 12, 83395 Freilassing\nSchadenmeldung Praxisinventarversicherung\n"
      "Einbruch in die Praxisräume am 12.11.2026, entwendet: Laptop, Ultraschallgerät, Kasse mit 340 EUR.",
-     ["Chirotherapie", "Akupunktur"]),
+     ["Chirotherapie", "Akupunktur"], "angeboten"),
     ("Gemeinschaftspraxis Dr. Brandhuber\nManuelle Therapie · Chirotherapie\nPatient: Jaroslav Wendtland",
-     ["Chirotherapie"]),
+     ["Chirotherapie"], "geschwaerzt"),
 ])
-def test_gu09_leistungsaufzaehlung_im_briefkopf_angeboten(text, werte):
-    _angeboten_mit_grund(text, werte)
+def test_gu09_leistungsaufzaehlung_im_briefkopf_angeboten(text, werte, zustand):
+    if zustand == "angeboten":
+        _angeboten_mit_grund(text, werte)
+    else:
+        _geschwaerzt(text, werte)
 
 
 @pytest.mark.parametrize("text, werte", [
@@ -358,11 +364,13 @@ def test_gu09_behandlerzeile_und_praxisname_bleiben_geschwaerzt(text, werte):
 
 @pytest.mark.parametrize("text, angeboten, geschwaerzt", [
     # Praxisname mit Bindestrich-Ergänzung: kein Aufzählungsglied („Physiotherapie- und …“), dahinter eine Aufzählung
+    # (Abnahme 10, A10-P03, verschärft: mit Patient im Dokument auch die Aufzählung geschwärzt – die Trennerregel ohne
+    # Patient prüft tests/test_n11_gesundheit_ui.py)
     ("Praxis Huber für Physiotherapie- und Ergotherapie · Lymphdrainage · Fango\nPatient: Jonas Eibl\n"
-     "Behandlung seit 03/2026", ["Lymphdrainage"], ["Physiotherapie", "Ergotherapie"]),
+     "Behandlung seit 03/2026", [], ["Lymphdrainage", "Physiotherapie", "Ergotherapie"]),
     # Trenner „ - “ nur mit Leerzeichen auf beiden Seiten
     ("Praxis Dr. med. Ines Holzner - Osteopathie - Akupunktur\nPatientin: Hannelore Zwickl\nin meiner Behandlung",
-     ["Osteopathie", "Akupunktur"], []),
+     [], ["Osteopathie", "Akupunktur"]),
 ])
 def test_gu09_aufzaehlungsglied_nur_mit_trennern(text, angeboten, geschwaerzt):
     funde = _funde(text)
@@ -381,11 +389,13 @@ def test_gu09_mittelpunkt_im_scan_als_doppelpunkt_gelesen(monkeypatch):
             "Ärztliche Bescheinigung zur Vorlage beim Versicherer\nPatientin: Hannelore Zwickl, geb. 04.05.1961\n"
             "Die Patientin befindet sich seit 09/2026 in meiner Behandlung.")
     aktive = _aktive("hoch")
+    # Abnahme 10, A10-P03 (verschärft): die Bescheinigung nennt eine Patientin – Text und Scan geschwärzt (bis 0.9.1
+    # im Scan angeboten); die Trennerregel ohne Patientin prüft tests/test_n11_gesundheit_ui.py
     funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
-    assert _zustand_in(funde, "Osteopathie") == "geschwaerzt" and _zustand_in(funde, "Akupunktur") == "angeboten"
+    assert _zustand_in(funde, "Osteopathie") == "geschwaerzt" and _zustand_in(funde, "Akupunktur") == "geschwaerzt"
     monkeypatch.setattr(wk, "_ocr_bereiche", lambda dok: [(0, len(dok.text))])
     funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
-    assert _zustand_in(funde, "Osteopathie") == "angeboten" and _zustand_in(funde, "Akupunktur") == "angeboten"
+    assert _zustand_in(funde, "Osteopathie") == "geschwaerzt" and _zustand_in(funde, "Akupunktur") == "geschwaerzt"
 
 
 # ----------------------------------------------------------------------
