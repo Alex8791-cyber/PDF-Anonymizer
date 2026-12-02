@@ -106,6 +106,9 @@ QUELLE_GESUNDHEIT_VERMUTET = "wissen.gesundheit.vermutet"   # nur allgemeine Fac
 # trägt die Quelle QUELLE_GESUNDHEIT_VERMUTET; die Analyse bietet solche Stellen in „Hoch“ auch mit Personenbezug im
 # Dokument nur an (Gegenprüfung GU-05 bis GU-09)
 ARTEN_ATTRIBUT = "gesundheit_arten"
+# nennt der Text eine Person (Personenzeile, Personenetikett, Name – _Dokumentkontext.ohne_person)? Dann nennt kein
+# Hinweis der Analyse einen angebotenen Fachbegriff „ohne Bezug zu einer Person“ (Abnahme 10, A10-P01)
+PERSON_ATTRIBUT = "gesundheit_person"
 # Fachbegriff ganz ohne Zusammenhang: nur in einem Dokument mit Personenbezug gemeldet (angeboten), sonst verworfen
 # (Gegenprüfung GP-V02/GP-L06: „Prellung“ einer Geschädigten ohne Kontextwort blieb still)
 QUELLE_GESUNDHEIT_OHNE_KONTEXT = "wissen.gesundheit.ohne_kontext"
@@ -179,6 +182,25 @@ _PS_ROLLE_BESITZ_RE = re.compile(
 _PS_ICH_RE = re.compile(r"(?<![\wäöüß])(?:ich|Ich)(?![\wäöüß])")
 # zwei großgeschriebene Wörter, überlappend („Physiotherapie Eva Lorch“: auch „Eva Lorch“)
 _PS_ZWEI_WOERTER_RE = re.compile(rf"(?<![\wäöüß])({_NAMENSWORT})(?=[ \t]+({_NAMENSWORT}))")
+_WORTKETTE_RE = re.compile(r"[\wäöüß'’\-]+")
+_ZWEITES_WORT_RE = re.compile(rf"[ \t]+({_NAMENSWORT})")
+_ERSTES_WORT_RE = re.compile(r"(?<![\wäöüß])[A-ZÄÖÜ](?=[\wäöüß'’\-])")
+
+
+def _zwei_woerter(text: str, a: int, b: int):
+    """Die Treffer von _PS_ZWEI_WOERTER_RE.finditer(text, a, b) als (Anfang, erstes Wort, zweites Wort, Ende) – linear:
+    der Ausdruck prüft in einer Kette mit Bindestrichen („Ab-Ab-Ab-…“) jede großgeschriebene Stelle bis zum Kettenende
+    (quadratisch; seit Abnahme 10 läuft _person_locker über jeden Text mit Gesundheitsbegriff). Das erste Wort reicht
+    immer bis zum Ende seiner Kette – je Kette passt also höchstens ihre erste gültige Stelle, und nur, wenn hinter der
+    Kette Leerraum und ein großgeschriebenes Wort folgen."""
+    for kette in _WORTKETTE_RE.finditer(text, a, b):
+        anfang, ende = kette.span()
+        zweites = _ZWEITES_WORT_RE.match(text, ende, b)
+        if zweites is None:
+            continue
+        erstes = _ERSTES_WORT_RE.search(text, anfang, ende)
+        if erstes is not None:
+            yield erstes.start(), text[erstes.start():ende], zweites.group(1), zweites.end(1)
 # Verben, mit denen ein Satz einer Person einen Zustand, ein Leiden oder eine Behandlung zuschreibt
 _ZUSTAND_VERB_RE = re.compile(
     r"(?<![\wäöüß])(?:hat|hatte|hätte|habe|haben|hatten|ist|war|wäre|bin|sind|waren|wird|wurde|wurden|leidet|litt|"
@@ -203,13 +225,33 @@ _ANTWORT_JA_ANFANG_RE = re.compile(r"(?i)[ \t]*(?:(?:wenn|falls)[ \t]+)?ja[ \t]*
                                    r"erläuterung(?:en)?|einzelheiten|grund|details?)")
 
 
-def _antwort_ja_davor(text: str, za: int, s: int) -> bool:
-    """_ANTWORT_JA_DAVOR_RE in text[za:s]. Ohne Fragezeichen davor in der Zeile und ohne eine der Formen am
-    Zeilenanfang kann sie nicht passen – die Zeile wird dann nicht je Begriff ganz durchsucht (bei sehr langen Zeilen
-    quadratisch, Torverletzung V-T5-01)."""
+# die erste Form von _ANTWORT_JA_DAVOR_RE ohne den Rest der Zeile und die beiden Formen am Zeilenanfang (A10-LZ-01);
+# der Teil vor dem Kästchen endet nicht in Leerraum (dieselben Treffer, aber Leerraum nach „?“ nur einmal durchsucht)
+_ANTWORT_JA_FRAGE_RE = re.compile(r"(?i)\?(?:[^\n?]*?[^\n? \t])??(?:\[[xX]\]|☒|☑)?[ \t]*(?<![\wäöüß])ja(?![\wäöüß])"
+                                  r"[ \t]*[,:–\-]")
+_ANTWORT_JA_ZEILENANFANG_RE = re.compile(r"(?i)[ \t]*(?:(?:wenn|falls)[ \t]+)?ja[ \t]*:|[ \t]*(?:angaben|antwort|"
+                                         r"erläuterung(?:en)?|einzelheiten|grund|details?)(?:[ \t]+[^\n:]{0,30})?[ \t]*:")
+
+
+def _antwort_ja_davor(text: str, za: int, s: int, zwischen=None) -> bool:
+    """_ANTWORT_JA_DAVOR_RE in text[za:s] (za: Anfang der Zeile von s). Ohne Fragezeichen davor in der Zeile und ohne
+    eine der Formen am Zeilenanfang kann sie nicht passen – die Zeile wird dann nicht je Begriff ganz durchsucht (bei
+    sehr langen Zeilen quadratisch, Torverletzung V-T5-01). Mit `zwischen` (_Dokumentkontext) einmal je Zeile: das
+    Ende des ersten Treffers der Frageform („…? ja, …“) und der Form am Zeilenanfang; der Ausschnitt bis s passt genau
+    dann, wenn eines davon nicht hinter s liegt (die Frageform reicht nie über ein weiteres Fragezeichen, die Formen am
+    Anfang enden am ersten Doppelpunkt) – gleiches Ergebnis, linear (A10-LZ-01)."""
     if text.find("?", za, s) < 0 and not _ANTWORT_JA_ANFANG_RE.match(text, za, s):
         return False
-    return _ANTWORT_JA_DAVOR_RE.search(text[za:s]) is not None
+    speicher = getattr(zwischen, "ja_davor_zeilen", None)
+    if speicher is None:
+        return _ANTWORT_JA_DAVOR_RE.search(text[za:s]) is not None
+    enden = speicher.get(za)
+    if enden is None:
+        _, zb = _zeilen_grenzen(text, za)
+        frage = _ANTWORT_JA_FRAGE_RE.search(text, za, zb)
+        anfang = _ANTWORT_JA_ZEILENANFANG_RE.match(text[za:zb])
+        enden = speicher[za] = (frage.end() if frage else len(text) + 1, za + anfang.end() if anfang else len(text) + 1)
+    return min(enden) <= s
 
 
 def _fortsetzung(vorige: str, naechste: str) -> bool:
@@ -266,13 +308,13 @@ def _personen_in(text: str, a: int, b: int) -> list:
             if rx is _PS_ANREDE_RE and _GRUSS_DAVOR_RE.search(text[max(0, m.start() - 16):m.start()]):
                 continue
             aus.append((m.start(), m.end()))
-    for m in _PS_ZWEI_WOERTER_RE.finditer(text, a, b):
+    for start, erstes, zweites, ende in _zwei_woerter(text, a, b):
         try:
-            vorname = wissen.ist_vorname(m.group(1)) and not wissen.ist_vorname_mehrdeutig(m.group(1))
+            vorname = wissen.ist_vorname(erstes) and not wissen.ist_vorname_mehrdeutig(erstes)
         except Exception:  # Wissensbasis nicht lesbar: kein Vorname
             vorname = False
-        if vorname and not _ist_gesundheitswort(m.group(2)):
-            aus.append((m.start(), m.end(2)))
+        if vorname and not _ist_gesundheitswort(zweites):
+            aus.append((start, ende))
     return sorted(aus)
 
 
@@ -282,17 +324,114 @@ def _person_locker(text: str, a: int, b: int) -> bool:
     „Leistungsübersicht Juni“ ⏎ „Depression bei Max Quandel“ blieb sonst nur angeboten)."""
     if _personen_in(text, a, b):
         return True
-    for m in _PS_ZWEI_WOERTER_RE.finditer(text, a, b):
+    for _start, erstes, zweites, _ende in _zwei_woerter(text, a, b):
         try:
-            name = wissen.ist_vorname(m.group(1)) and not wissen.ist_allerweltswort(m.group(2))
+            name = wissen.ist_vorname(erstes) and not wissen.ist_allerweltswort(zweites)
         except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
             return True
-        if name and not _ist_gesundheitswort(m.group(2)):
+        if name and not _ist_gesundheitswort(zweites):
             return True
     return False
 
 
-def _personensatz(text: str, s: int, e: int, sa: int, sb: int) -> str | None:
+# Rolle eines Organs im Fließtext („Für den Geschäftsführer ist Psychotherapie … versichert“): die Angabe betrifft dann
+# das Organ selbst – seine Namen in den Pflichtangaben zählen als Personenbezug (Abnahme 10, n2_43)
+ORGAN_ROLLE_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:geschäftsführer(?:in|innen|s)?|geschäftsführung|vorstand\w*|vorstände\w*|vorsitzende[nrs]?|"
+    r"aufsichtsrat\w*|inhaber(?:in|s)?|gesellschafter(?:in|s)?|prokurist(?:in|en)?)(?![\wäöüß])")
+
+
+# eine andere Rolle hinter den Organen derselben Zeile („Vorstand: Dr. Cornelius Waldhäusl, Prokurist Jan Quast“): dort
+# enden die Organnamen
+_KEIN_ORGAN_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:prokurist\w*|prokura|handlungsbevollmächtigt\w*|bevollmächtigt\w*|ansprechpartner\w*|"
+    r"sachbearbeit\w*|kundenbetreuer\w*|berater\w*|vertreter\w*)(?![\wäöüß])")
+# Spalten einer Zeile (Tabulator, zwei Leerzeichen, Mittelpunkt, senkrechter Strich) und offenes Zeilenende einer
+# Organ-Aufzählung („…, Henrike Stadlmayr,“ ⏎ „Ottmar Brandlhuber“)
+_ZONE_SPALTEN_RE = re.compile(r"\t+|[ ]{2,}|[·|]")
+_ZONE_OFFEN_RE = re.compile(r"(?:,|&|(?<![\wäöüß])(?:und|sowie))[ \t]*$")
+_ZONE_ANREDE_RE = re.compile(r"(?<![\wäöüß])(?:Herrn?|Frau)(?![\wäöüß])")
+
+
+def _nur_etiketten(zeile: str) -> bool:
+    """Steht in der Zeile nur eine Reihe von Etiketten ohne Wert („Vorstand: ⇥ Aufsichtsrat: ⇥ Sitz der Gesellschaft:“,
+    Kopfspalte „Vorstand:“)? Nur dann folgen die Organnamen in den nächsten Zeilen."""
+    teile = [t.strip() for t in _ZONE_SPALTEN_RE.split(zeile) if t.strip()]
+    return bool(teile) and all(t.endswith(":") for t in teile)
+
+
+def organ_zonen(text: str) -> list:
+    """A10-UE-02: Bereiche (start, ende) der Organnamen in den Pflichtangaben eines Texts mit Pflichtangabe (Amtsgericht,
+    HRB, Sitz …): ab dem Organ-Etikett (Vorstand:, Aufsichtsrat:, Geschäftsführer: …) bis zum Zeilenende – bzw. nur bis
+    zu einer anderen Rolle in derselben Zeile („Prokurist Jan Quast“). Folgezeilen (bis zu zwei, bis zur Leerzeile)
+    gehören nur dazu, wenn die Etikettzeile nur Etiketten trägt (mehrspaltige Fußzeile „Vorstand: ⇥ Aufsichtsrat:“,
+    Kopfspalte „Vorstand:“) oder offen endet (Komma, „und“), und nie eine Zeile mit einer anderen Rolle oder Anrede.
+    Was vor dem Etikett steht (zusammengeführte Spalten: „Rosalinde Huberbauer ⇥ Aufsichtsrat: …“), gehört nicht dazu.
+    Die Namen dort sind für Nr. 2 kein Personenbezug, auch wo sie geschwärzt bleiben (Scan, mehrspaltig). Keine Zonen,
+    wenn der Text außerhalb die Rolle eines Organs nennt („Für den Geschäftsführer ist … versichert“) oder einen
+    Nachnamen daraus („Spende an die Waldhäusl-Stiftung“), oder wenn eine Zone ein Personenmerkmal trägt („geb.“,
+    „Anschrift“, „erkrankt“ – wie personenkontext für Nr. 6): dann geht es um die Person selbst."""
+    if not personenkontext.ORGAN_ETIKETT_RE.search(text) or not personenkontext._PFLICHTANGABE_RE.search(text):
+        return []
+    zeilen = text.split("\n")
+    anfaenge, pos = [], 0
+    for z in zeilen:
+        anfaenge.append(pos)
+        pos += len(z) + 1
+    zonen = []
+    for i, z in enumerate(zeilen):
+        m = personenkontext.ORGAN_ETIKETT_RE.search(z)
+        if m is None:
+            continue
+        andere = _KEIN_ORGAN_RE.search(z, m.end())
+        if andere is not None:
+            zonen.append((anfaenge[i] + m.start(), anfaenge[i] + andere.start()))
+            continue
+        j, etiketten = i, _nur_etiketten(z)
+        while (j < min(i + 2, len(zeilen) - 1) and zeilen[j + 1].strip()
+               and (etiketten or _ZONE_OFFEN_RE.search(zeilen[j]))
+               and not _KEIN_ORGAN_RE.search(zeilen[j + 1]) and not _ZONE_ANREDE_RE.search(zeilen[j + 1])):
+            j += 1
+        zonen.append((anfaenge[i] + m.start(), anfaenge[j] + len(zeilen[j])))
+    zusammen: list = []
+    for a, b in sorted(zonen):
+        if zusammen and a <= zusammen[-1][1]:
+            zusammen[-1] = (zusammen[-1][0], max(zusammen[-1][1], b))
+        else:
+            zusammen.append((a, b))
+    if any(personenkontext._ORGAN_PERSONENMERKMAL_RE.search(text[a:b]) for a, b in zusammen):
+        return []
+    aussen, frei_ab = [], 0
+    for a, b in zusammen:
+        if a > frei_ab:
+            aussen.append((frei_ab, a))
+        frei_ab = max(frei_ab, b)
+    aussen.append((frei_ab, len(text)))
+    if any(ORGAN_ROLLE_RE.search(text, a, b) for a, b in aussen):
+        return []
+    try:
+        nachnamen = {zweites.casefold() for a, b in zusammen for _s, erstes, zweites, _e in _zwei_woerter(text, a, b)
+                     if len(zweites) >= 3 and wissen.ist_vorname(erstes)}
+    except Exception:  # Wissensbasis nicht lesbar: im Zweifel Personenbezug
+        return []
+    aussen_text = "\n".join(text[a:b] for a, b in aussen).casefold()
+    if any(n in aussen_text for n in nachnamen):
+        return []
+    return zusammen
+
+
+def _ohne_organzonen(text: str) -> list:
+    """Die Abschnitte (start, ende) des Texts außerhalb der Organzonen (organ_zonen)."""
+    aus, frei_ab = [], 0
+    for a, b in organ_zonen(text):
+        if a > frei_ab:
+            aus.append((frei_ab, a))
+        frei_ab = max(frei_ab, b)
+    aus.append((frei_ab, len(text)))
+    return [(a, b) for a, b in aus if a < b] or [(0, 0)]
+
+
+def _personensatz(text: str, s: int, e: int, sa: int, sb: int, zwischen=None) -> str | None:
     """Schreibt der Satz text[sa:sb] den Begriff text[s:e] einer Person zu? "stark": Person, dann ein Zustandsverb
     höchstens vier Wörter vor dem Begriff („Frau Lorch hat Krebs“, „Herr Mayr nimmt Marcumar“, „Bei Herrn Huber wurde
     C34.1 festgestellt“, „…, dass Herr Meier Diabetiker ist“) oder ein Besitzwort direkt davor („Ihre
@@ -301,7 +440,7 @@ def _personensatz(text: str, s: int, e: int, sa: int, sb: int) -> str | None:
     if _BESITZ_DAVOR_RE.search(text[max(sa, s - 40):s]):
         return "stark"
     za, _ = _zeilen_grenzen(text, s)
-    if _antwort_ja_davor(text, za, s) or _frage_antwort(text, s, e, sa, sb) == "ja":
+    if _antwort_ja_davor(text, za, s, zwischen) or _frage_antwort(text, s, e, sa, sb, zwischen=zwischen) == "ja":
         return "stark"                           # Antwort „ja“ auf eine Gesundheitsfrage: Angabe über die Person
     personen = [p for p in _personen_in(text, sa, s) if p[1] <= s]
     if not personen:
@@ -358,6 +497,50 @@ _PERSOENLICHES_GESUNDHEITSDOKUMENT_RE = re.compile(
     r"entlassungsbericht|entlassungsbrief|behandlungsbericht|operationsbericht|heil-[ \t]*und[ \t]+kostenplan|"
     r"kostenplan|bescheinigung|arbeitsunfähigkeitsbescheinigung|au-bescheinigung|attest|krankmeldung|rezept|"
     r"laborbefund|liquidation|rechnung)(?![\wäöüß])|(?i:rechnung[ \t]+vom|rechnungsdatum|rechnungsnummer)")
+# Titel eines Bescheids über die Leistung für eine Person (A10-P01): „Kostenzusage vom …“, „Leistungszusage“, „Ihr
+# Antrag auf Kostenübernahme“, „Beihilfebescheid“, „Bewilligung“, „Genehmigung Heil- und Kostenplan“, „Mitteilung der
+# Pflegekasse“ – jeder Satz darin beschreibt den Fall (wie ein persönliches Gesundheitsdokument)
+_BESCHEID_TITEL_RE = re.compile(
+    r"(?im)^[ \t]*(?:(?:ihr|ihre|unser|unsere)[ \t]+)?(?:[\wäöüß\-]*bescheid\w*|kostenzusage\w*|leistungszusage\w*|"
+    r"(?:antrag[ \t]+auf[ \t]+)?kostenübernahme\w*|bewilligung\w*|genehmigung\w*|ablehnung\w*|leistungsmitteilung\w*|"
+    r"leistungsentscheidung\w*|erstattungsübersicht\w*|erstattungsmitteilung\w*|kostenerstattung\w*|"
+    r"mitteilung[ \t]+der[ \t]+(?:pflege|kranken)kasse)(?![\wäöüß])")
+# Personenetikett mit Wert (Abnahme 10, A10-P01 bis P03, LK-01): „VN: KAYA DENIZ“, „Mitarbeiter: Kaya“, „Kontoinhaber
+# Beitragseinzug: Ohlendorf, Malte“, „Versicherungsnehmer: Herr Rupert Haindl“ – das Dokument nennt eine Person, auch
+# wenn ihr Name nicht als Vor- und Nachname erkannt wird; ein leeres Feld („Name: ______“) zählt nicht. Vor dem Etikett
+# Zeilenanfang, ·, |, ; oder Leerraum mit Tabulator bzw. aus mindestens zwei Zeichen – nur ab seinem Anfang geprüft
+# (sonst je Stelle eines langen Leerraums bis zu seinem Ende: quadratisch, test_l3_pathologische_zeilen_wachsen_linear)
+_PERSONENETIKETT_RE = re.compile(
+    r"(?m)(?:^[ \t]*|[·|;][ \t]*|(?<![ \t])(?:\t|[ \t]{2})[ \t]*)(?:Versicherungsnehmer(?:in)?|VN|VP|"
+    r"Versicherte[rn]?(?:[ \t]+Person)?|"
+    r"versicherte[ \t]+Person|Patient(?:in)?|Antragsteller(?:in)?|zu[ \t]+versichernde[ \t]+Person|Mitarbeiter(?:in)?|"
+    r"Arbeitnehmer(?:in)?|Beschäftigte[rn]?|Kund(?:e|in)|Kontoinhaber(?:in)?|Beihilfeberechtigte[rn]?|"
+    r"Geschädigte[rn]?|Verletzte[rn]?|Mitglied)(?:[ \t]+[\wäöüß.()\-]+){0,3}[ \t]*:[ \t]*"
+    r"(?:(?:Herrn?|Frau|Hr\.|Fr\.)[ \t]+)?(?:(?:Dr|Prof)\.[ \t]*)*[A-ZÄÖÜ][\wäöüß'’\-]+")
+# Fall- oder Bescheidmarke (A10-P01): ein Satz, der einen Fall oder Bescheid einer Person beschreibt, ist keine
+# allgemeine Tarif- oder Leistungsbeschreibung („für die beantragte Psychotherapie übernehmen wir …“, „Für die
+# verordnete Physiotherapie erstatten wir 80 %“, „Krankentagegeld wegen Depression“, „Leistungsausschluss wegen
+# Vorerkrankung: …“, „Nicht versichert ist eine Berufsunfähigkeit infolge Tinnitus“) – auch kausal (wegen, infolge,
+# aufgrund); die reine Tarifbeschreibung („Ihr Tarif erstattet Zahnersatz zu 80 %“, GU-05) hat keine
+_FALL_MARKE_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:beantragt\w*|verordnet\w*|verordnung\w*|bewilligt\w*|bewilligung\w*|genehmigt\w*|"
+    r"genehmigung\w*|abgelehnt\w*|ablehnung\w*|kostenzusage\w*|leistungszusage\w*|kostenübernahme\w*|zugesagt\w*|"
+    r"\w*bescheid(?:e|es|s)?|bescheinigt\w*|erstattung[ \t]+für|eingereicht\w*|einreichung\w*|anfrage\w*|wegen|infolge|"
+    r"aufgrund|auf[ \t]+grund|vorerkrank\w*|\w*ausschluss|\w*ausschlüsse|risikozuschlag\w*|beihilfefähig\w*|"
+    r"dessen[ \t]+folgen|deren[ \t]+folgen|folgen[ \t]+de[rs][ \t]+bestehenden)(?![\wäöüß])")
+# dieselben Marken ohne die bloß kausalen Wörter, im Umfeld eines Begriffs (wie das Fenster auf dad88a5: „Für die
+# verordnete Physiotherapie erstatten wir 80 %.“ ⏎ „Für die Lymphdrainage übernehmen wir …“) – nur in Dokumenten mit Person
+_FALL_UMFELD_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:beantragt\w*|verordnet\w*|verordnung\w*|bewilligt\w*|bewilligung\w*|genehmigt\w*|"
+    r"genehmigung\w*|abgelehnt\w*|ablehnung\w*|kostenzusage\w*|leistungszusage\w*|kostenübernahme\w*|zugesagt\w*|"
+    r"\w*bescheid(?:e|es|s)?|anfrage\w*|vorerkrank\w*|\w*ausschluss|\w*ausschlüsse|risikozuschlag\w*)(?![\wäöüß])")
+# Abwesenheits-, Arbeitsunfähigkeits- und Krankheitswörter (A10-P02): ein Code in Klammern neben ihnen ist ein
+# Diagnoseschlüssel („Fehlzeit 03.02.–14.02. (F32)“, „Ausfallzeiten: 12 Tage (M54)“, „Ihre Abwesenheit … (F43)“)
+_ABWESENHEIT_RE = re.compile(
+    r"(?<![\wäöüß])(?:AU(?![\wäöüß])|AU-[\wäöüß]+|(?i:fehl(?:zeit|tag)\w*|abwesen\w*|ausfall\w*|ausgefallen|"
+    r"arbeitsunfähig\w*|krank|kranke[nrs]?|krankgeschrieben|krankschreibung\w*|krankmeldung\w*|krankenstand|"
+    r"krankheit(?:en)?|krankheitsbedingt\w*|krankheitstag\w*|erkrankt\w*|erkrankung\w*|kur|kuren|kuraufenthalt\w*|"
+    r"reha|rehabilitation\w*|rehaklinik\w*)(?![\wäöüß]))")
 # Bedingungen, Produktinformationsblätter, Leistungsbeschreibungen (Titel oder Gliederung): ein Fachbegriff ohne
 # Person und ohne Ereignis ist dort eine Beschreibung des Versicherungsschutzes (GU-06: „Schwangerschaft“,
 # „Psychotherapie“, „Entbindung“ in einem PIB; „Bandscheibenvorfall“, „Depression“ in AVB zur Berufsunfähigkeit)
@@ -496,6 +679,64 @@ def _antwort_zellen(text: str, pos: int, ende: int) -> tuple:
     return " ".join(antwort), i < len(zellen)
 
 
+_ANTWORT_REST_MIN = 200                # kürzere Reste prüft _antwort direkt
+
+
+def _antwort_teile_zeile(text: str, a: int, b: int) -> tuple:
+    """Einmal je Zeile text[a:b] (A10-LZ-01): die Teile einer Antwort wie _antwort_teile (Kästchen, Beschriftung,
+    anderer Text – ohne Trenner und ohne das Wort „Antwort“) mit Anfang und Ende, alle Grenzen der Zerlegung und je
+    Teil, ob ab ihm noch anderer Text, ein Kästchen oder ein „ja“ bzw. ein „ja“ neben einem angekreuzten Kästchen
+    folgt (rechts daneben, links daneben ab dem nächsten Teil)."""
+    teile, grenzen = [], []
+    for m in _ANTWORT_TEIL_RE.finditer(text, a, b):
+        grenzen.append((m.start(), m.end()))
+        if m.group(1):
+            k = m.group(1)
+            teile.append((m.start(), "kaestchen", k in _KAESTCHEN_AN or "x" in k.lower()))
+        elif m.group(2):
+            teile.append((m.start(), "marke", m.group(2).lower()))
+        elif m.group(4) and m.group(4).casefold() != "antwort":
+            teile.append((m.start(), "text", m.group(4)))
+    n = len(teile)
+    text_ab, kj_ab, rechts_ab, links_ab = [False] * (n + 1), [False] * (n + 1), [False] * (n + 1), [False] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        _, art, wert = teile[i]
+        text_ab[i] = text_ab[i + 1] or art == "text"
+        kj_ab[i] = kj_ab[i + 1] or art == "kaestchen" or (art == "marke" and wert == "ja")
+        ja = art == "marke" and wert == "ja"
+        rechts_ab[i] = rechts_ab[i + 1] or (ja and i + 1 < n and teile[i + 1][1] == "kaestchen" and teile[i + 1][2])
+        links_ab[i] = links_ab[i + 1] or (ja and i > 0 and teile[i - 1][1] == "kaestchen" and teile[i - 1][2])
+    return [x for x, _, _ in teile], grenzen, text_ab, kj_ab, rechts_ab, links_ab
+
+
+def _antwort_im_rest(text: str, pos: int, zb: int, scan: bool, zwischen):
+    """_antwort(text[pos:zb], scan) für den Rest einer langen Zeile ohne Tabulator, aus den einmal je Zeile berechneten
+    Teilen (_antwort_teile_zeile) – für jeden Begriff den ganzen Rest zu zerlegen war quadratisch (frage_nein: 64k
+    Zeichen 36,8 s, A10-LZ-01). Steht im Rest anderer Text, kann die Antwort nur „ja“ oder None sein; das entscheiden
+    die Merkmale ab dem ersten Teil des Rests. False: nicht so berechenbar (kurzer Rest, Tabulator, ohne anderen Text,
+    Teil über die Grenze pos) – dann gilt der bisherige Weg."""
+    speicher = getattr(zwischen, "antwort_zeilen", None)
+    if speicher is None or zb - pos < _ANTWORT_REST_MIN or text.find("	", pos, zb) >= 0:
+        return False
+    za, _ = _zeilen_grenzen(text, max(0, pos - 1))
+    zeile = speicher.get(za)
+    if zeile is None:
+        zeile = speicher[za] = _antwort_teile_zeile(text, za, zb)
+    anfaenge, grenzen, text_ab, kj_ab, rechts_ab, links_ab = zeile
+    g = bisect.bisect_left(grenzen, (pos, -1))
+    if g > 0 and grenzen[g - 1][1] > pos:
+        return False                                  # ein Teil der Zerlegung reicht über pos
+    i = bisect.bisect_left(anfaenge, pos)
+    if not text_ab[i]:
+        return False                                  # nur Kästchen und ja/nein: der bisherige Weg (kurz)
+    rest_kopf = text[pos:zb]
+    m = _ANTWORT_TEXT_RE.match(rest_kopf)
+    text_ja = m is not None and m.group(1).lower() == "ja"
+    if scan:
+        return "ja" if text_ja or kj_ab[i] else None
+    return "ja" if text_ja or rechts_ab[i] or links_ab[i + 1] else None
+
+
 def _erlaeuterung_folgt(text: str, fa: int, zb: int, dokument) -> bool:
     """Folgt der Frage (Anfang ihres Satzes fa, Ende ihrer Antwortzeile zb) eine Erläuterung: eine Folgezeile
     „Erläuterung: …“, „Angaben …“, „Wenn ja: …“ oder ein Verweis auf ihre Nummer („Angaben zu Frage 4“)?"""
@@ -517,7 +758,7 @@ def _fragenummer_verweise(text: str) -> dict:
     return aus
 
 
-def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None) -> str | None:
+def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None, zwischen=None) -> str | None:
     """Steht der Begriff im Fragetext einer Gesundheitsfrage („Leiden Sie an Diabetes?  nein“, Tabellenzeile
     „Herzinfarkt oder Schlaganfall ⇥⇥ ☐ ja ⇥⇥ ☒ nein“), und wie lautet die Antwort in DERSELBEN Zeile bzw. Zelle
     (_antwort)? "nein": keine Angabe über die Person (GU-08) – nur eindeutig und ohne Erläuterung, auch keine
@@ -525,12 +766,19 @@ def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None) -
     Angabe über sie (die Frage verrät die Diagnose) – auch als Antwort in der Folgezeile; "leer": keine Antwort (ein
     Vordruck); None: keine Frage oder keine eindeutige Antwort (der Begriff bleibt, was er ist – im Zweifel
     geschwärzt). Im Scan (OCR-Text) zählen Kästchen nicht. Ohne `dokument` nie "nein" (die Aufrufer ohne Dokument
-    – _personensatz – fragen nur nach "ja")."""
+    – _personensatz – fragen nur nach "ja"). zwischen: Zwischenspeicher je Zeile (_Dokumentkontext, sonst dokument)
+    für die Antwort im Rest einer langen Zeile (_antwort_im_rest, A10-LZ-01)."""
+    if zwischen is None:
+        zwischen = dokument
     if text[sb - 1:sb] == "?":
         _, zb = _zeilen_grenzen(text, sb - 1)
-        bereich, weiter = _antwort_zellen(text, sb, zb)
         scan = dokument is not None and dokument.im_scan(sb, zb)
-        antwort = _antwort(bereich, scan)
+        antwort = _antwort_im_rest(text, sb, zb, scan, zwischen)
+        if antwort is not False:
+            bereich, weiter = text[sb:zb], False
+        else:
+            bereich, weiter = _antwort_zellen(text, sb, zb)
+            antwort = _antwort(bereich, scan)
         if antwort == "leer" and not bereich.strip() and zb < len(text):
             # nichts hinter dem Fragezeichen: eine Antwort „ja“ in der Folgezeile zählt, ein „nein“ dort ist dieser
             # Frage nicht eindeutig zugeordnet
@@ -549,9 +797,103 @@ def _frage_antwort(text: str, s: int, e: int, sa: int, sb: int, dokument=None) -
         bereich, weiter = _antwort_zellen(text, tab, zb)
         antwort = _antwort(bereich, dokument is not None and dokument.im_scan(tab, zb))
         frage_anfang = a
-    if antwort == "nein" and (dokument is None or weiter or _erlaeuterung_folgt(text, frage_anfang, zb, dokument)):
+    if antwort == "nein" and (dokument is None or weiter or _erlaeuterung_folgt(text, frage_anfang, zb, dokument)
+                              or not _nein_eindeutig(text, s, e, zb, dokument)):
         return None
     return antwort
+
+
+# Abnahme 10, A10-P04: ein „nein“ ist nur eindeutig, wenn die nächste nicht leere Zeile wieder eine Frage ist
+# (Fragezeichen, Fragenummer, Tabellenzeile mit Antwortkästchen) oder der Frageblock bzw. Text endet – und kein
+# Bemerkungs-, Anmerkungs- oder Sonstiges-Block und kein Klammerzusatz außerhalb der Fragen denselben Begriff nennt oder
+# ein Zeit-, Arzt-, Behandlungs- oder Diagnosewort enthält („Leiden Sie an Migräne? nein“ ⏎ „seit Mai 2024 in Behandlung
+# bei Dr. Weber“; „Bemerkungen des Vermittlers: Kunde hat seit 2019 einen Diabetes Typ 1“; „(Ausnahme:
+# Schwangerschaftsdiabetes 2021, ausgeheilt)“). Sonst bleibt der Begriff, was er ohne Antwort wäre (im Zweifel geschwärzt).
+_ERLAEUTERUNG_INHALT_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:seit\w*|jahr\w*|monat\w*|woche\w*|damals|früher|zuletzt|vor[ \t]+\d+|bis[ \t]+\d+|"
+    r"(?:19|20)\d{2}|\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|januar|februar|märz|april|mai|juni|juli|august|september|"
+    r"oktober|november|dezember|dr|arzt\w*|ärzt\w*|\w*arzt|\w*ärztin|praxis\w*|klinik\w*|krankenhaus\w*|"
+    r"therapeut\w*|heilpraktiker\w*|\w*behandl\w*|\w*therap\w*|medikament\w*|tablette\w*|spray\w*|tropfen|insulin\w*|"
+    r"\w*operat\w*|operiert\w*|op|kur|reha\w*|eingestellt|einnahme\w*|nimmt|nahm|genommen|nutzt|diagnos\w*|"
+    r"befund\w*|festgestellt|erkrank\w*|krank\w*|leide\w*|litt|chronisch\w*|ausgeheilt|beschwerde\w*|verdacht\w*|"
+    r"symptom\w*|anfall\w*|anfälle|schub|schübe)(?![\wäöüß])")
+_BEMERKUNG_ZEILE_RE = re.compile(r"(?i)^[ \t•·\-–*]*(?:bemerkung(?:en)?|anmerkung(?:en)?|sonstige[s]?|ergänzung(?:en)?|"
+                                 r"zusatz|zusätze|notiz(?:en)?|hinweis(?:e)?|weitere[ \t]+angaben)(?![\wäöüß])")
+_FRAGEZEILE_ANFANG_RE = re.compile(r"[ \t•·\-–*]*(?:\d{1,2}|[a-zA-Z])[.)][ \t]")
+_KLAMMER_ZUSATZ_RE = re.compile(r"\([^()\n]*\)|\([^()\n]*$")
+_WORT_IN_ERLAEUTERUNG_RE = re.compile(r"[\wäöüßÄÖÜ]+")
+
+
+def _ist_fragezeile(zeile: str) -> bool:
+    """Ist die Zeile (der Anfang) einer Gesundheitsfrage: Fragezeichen, Fragenummer („4.“, „b)“) oder Tabellenzeile
+    mit Antwortkästchen bzw. ja/nein in den Zellen hinter dem Fragetext?"""
+    if "?" in zeile or _FRAGEZEILE_ANFANG_RE.match(zeile):
+        return True
+    if "\t" not in zeile.strip():
+        return False
+    teile = _antwort_teile(zeile.strip().split("\t", 1)[1])
+    return bool(teile) and all(art != "text" for art, _ in teile)
+
+
+def _naechste_zeile_frage_oder_ende(text: str, zb: int) -> bool:
+    """Ist die nächste nicht leere Zeile hinter zb (Ende der Antwortzeile) wieder eine Frage, oder endet der Text bzw.
+    (hinter einer Leerzeile) der Frageblock – ohne Bemerkung, Erläuterung, Klammerzusatz oder Zeit-, Arzt-,
+    Behandlungs- oder Diagnosewort in dieser Zeile?"""
+    pos, leer = zb, False
+    while pos < len(text):
+        na, nb = _zeilen_grenzen(text, pos + 1)
+        if na > len(text) - 1 and na == nb:
+            break
+        zeile = text[na:nb]
+        if zeile.strip():
+            if _ist_fragezeile(zeile):
+                return True
+            return leer and not (_BEMERKUNG_ZEILE_RE.match(zeile) or _ERLAEUTERUNG_RE.match(zeile)
+                                 or zeile.lstrip().startswith("(") or _ERLAEUTERUNG_INHALT_RE.search(zeile))
+        leer = True
+        pos = nb
+    return True                                       # Ende des Texts
+
+
+def _erlaeuterungen(text: str) -> list:
+    """Einmal je Text: Bemerkungs-, Anmerkungs- und Sonstiges-Blöcke (Zeile mit dem Etikett und die Folgezeilen bis zur
+    Leerzeile oder nächsten Frage – nicht einer bestimmten Fragenummer zugeordnete) und Klammerzusätze außerhalb der
+    Fragen, je als (casefold-Wörter, Zeit-/Arzt-/Behandlungs-/Diagnosewort?, Text)."""
+    zeilen = text.split("\n")
+    aus, i = [], 0
+    while i < len(zeilen):
+        zeile = zeilen[i]
+        if _BEMERKUNG_ZEILE_RE.match(zeile) and not _FRAGENUMMER_VERWEIS_RE.search(zeile):
+            block = [zeile]
+            j = i + 1
+            while j < len(zeilen) and zeilen[j].strip() and not _ist_fragezeile(zeilen[j]):
+                block.append(zeilen[j])
+                j += 1
+            aus.append("\n".join(block))
+            i = j
+            continue
+        frage = _ist_fragezeile(zeile) or (i + 1 < len(zeilen) and "?" in zeilen[i + 1]
+                                           and _fortsetzung(zeile, zeilen[i + 1]))
+        if not frage and "(" in zeile:
+            aus.extend(m.group(0) for m in _KLAMMER_ZUSATZ_RE.finditer(zeile))
+        i += 1
+    return [(frozenset(w.casefold() for w in _WORT_IN_ERLAEUTERUNG_RE.findall(t)),
+             _ERLAEUTERUNG_INHALT_RE.search(t) is not None, t.casefold()) for t in aus]
+
+
+def _nein_eindeutig(text: str, s: int, e: int, zb: int, dokument) -> bool:
+    """A10-P04: siehe _ERLAEUTERUNG_INHALT_RE – die nächste Zeile ist eine Frage oder das Ende, und keine Erläuterung
+    im Dokument nennt den Begriff text[s:e] oder ein Zeit-, Arzt-, Behandlungs- oder Diagnosewort."""
+    if not _naechste_zeile_frage_oder_ende(text, zb):
+        return False
+    erlaeuterungen = dokument.erlaeuterungen()
+    if not erlaeuterungen:
+        return True
+    if dokument.erlaeuterung_mit_inhalt:
+        return False
+    begriff = text[s:e].casefold()
+    woerter = _WORT_IN_ERLAEUTERUNG_RE.findall(begriff)
+    return not any(all(w in menge for w in woerter) and begriff in roh for menge, _, roh in erlaeuterungen)
 
 
 _FENSTER_DAVOR = 200                  # Zeichen vor einem Begriff, in denen die Regeln „am Ende davor“ suchen
@@ -617,6 +959,39 @@ def _briefkopf_zeile(text: str, a: int, b: int, dokument=None) -> bool:
     return ja
 
 
+# Bezug eines Dokuments auf die Behandlung einer Person (A10-P03): Rechnung, Termin, Befund, Attest, Bescheinigung,
+# Behandlungs- oder Therapieplan, Aufnahme, Überweisung, Verordnung, Bericht – dann verrät auch die Leistungsaufzählung
+# im Briefkopf der Praxis die Behandlung; Räume und Einrichtung der Praxis („Wasserschaden im Behandlungsraum“) nicht
+_BEHANDLUNGSBEZUG_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:\w*rechnung\w*|liquidation\w*|termin\w*|\w*befund\w*|attest\w*|\w*bescheinigung\w*|"
+    r"\w*plan|\w*pläne|aufnahme\w*|überweisung\w*|verordnung\w*|\w*bericht|\w*berichte|arztbrief\w*|rezept\w*|"
+    r"behandlung(?!s?(?:raum|räume|zimmer|liege|stuhl|stühle|einheit|platz|plätze|gerät))\w*|behandelt\w*|"
+    r"patient\w*|sprechstunde\w*|nachsorge\w*|wiedervorstellung\w*)(?![\wäöüß])")
+# Empfänger einer Anschrift: „Herrn“ bzw. „Frau“ allein in der Zeile, darunter Vor- und Nachname
+_EMPFAENGER_RE = re.compile(r"(?m)^[ \t]*(?:Herrn?|Frau)[ \t]*\n[ \t]*(?:(?:Dr|Prof)\.[ \t]*)*[A-ZÄÖÜ][\wäöüß'’\-]+[ \t]+"
+                            r"[A-ZÄÖÜ]")
+_TITEL_DAVOR_RE = re.compile(r"(?<![\wäöüß])(?:Dr|Prof|Dipl|med|dent)\.")
+
+
+def _briefkopf_ohne_person(text: str, dokument) -> bool:
+    """Siehe _Dokumentkontext.briefkopf_ohne_person (einmal je Text)."""
+    if dokument.persoenlich or dokument.personenzeile or dokument.personenetikett:
+        return False
+    if _PS_ANREDE_RE.search(text) or _BEHANDLUNGSBEZUG_RE.search(text):
+        return False
+    a = 0
+    while a <= len(text):
+        b = text.find("\n", a)
+        b = len(text) if b < 0 else b
+        zeile = text[a:b]
+        # Zeilen des Briefkopfs (Praxiswort oder Titel: „Praxis Dr. med. Anna Weber“, „Dr. Anselm Kronawitter ·
+        # Dipl.-Psych. Ruth Wagenhuber“) nennen den Behandler, nicht den Patienten
+        if not (_PRAXIS_RE.search(zeile) or _TITEL_DAVOR_RE.search(zeile)) and _person_locker(text, a, b):
+            return False
+        a = b + 1
+    return True
+
+
 def _tarifsatz(text: str, s: int, e: int, sa: int, sb: int) -> bool:
     """Tarif- oder Leistungsbeschreibung: der Satz nennt Tarif, Leistung, Erstattung, Wartezeit … – ohne Ereignis
     (Datum, Betrag mit Cent, Vergangenheit, Rechnung) und ohne Person („Ihr Tarif erstattet Zahnersatz zu 80 %“,
@@ -638,14 +1013,30 @@ def _bedingungssatz(text: str, sa: int, sb: int) -> bool:
     return not _EREIGNIS_RE.search(text[sa:sb]) and not _person_locker(text, sa, sb)
 
 
+def _fall_oder_bescheid(text: str, s: int, e: int, sa: int, sb: int) -> bool:
+    """A10-P01: beschreibt der Satz text[sa:sb] einen Fall oder Bescheid einer Person (Fall-/Bescheidmarke, kausale
+    Verknüpfung, Ausschluss, Vorerkrankung), oder steht im Umfeld des Begriffs (wie das Fenster auf dad88a5, 140 Zeichen
+    davor, 100 dahinter) eine Fall-/Bescheidmarke oder ein Wort eines Krankheitsgeschehens (verordnet, behandelt,
+    Patient …)? Nur für Dokumente, die eine Person nennen."""
+    if _FALL_MARKE_RE.search(text, sa, sb):
+        return True
+    a, b = max(0, s - 140), min(len(text), e + 100)
+    return _FALL_UMFELD_RE.search(text, a, b) is not None or _GESUNDHEIT_WORT_RE.search(text, a, b) is not None
+
+
 def _allgemein(text: str, s: int, e: int, sa: int, sb: int, dokument) -> bool:
     """Allgemeiner Zusammenhang, in dem ein Fachbegriff keine Angabe über eine Person ist (GU-05, GU-06, GU-08,
-    GU-09). dokument: _dokument_kontext."""
+    GU-09). dokument: _dokument_kontext. Abnahme 10: Personenbezug geht vor „allgemein“ – in einem persönlichen
+    Gesundheitsdokument nie (außer der Fragetext mit eindeutigem „nein“, GU-08), die Briefkopf-Aufzählung nur ohne
+    Personenbezug im Dokument (A10-P03, briefkopf_ohne_person), in einem Dokument mit Person kein Satz mit Fall- oder
+    Bescheidmarke (A10-P01, _fall_oder_bescheid)."""
     if _frage_antwort(text, s, e, sa, sb, dokument) == "nein":
         return True
-    if _im_briefkopf(text, s, e, dokument.kopf_ende, dokument):
-        return True
     if dokument.persoenlich:
+        return False
+    if _im_briefkopf(text, s, e, dokument.kopf_ende, dokument):
+        return dokument.briefkopf_ohne_person()
+    if not dokument.ohne_person() and _fall_oder_bescheid(text, s, e, sa, sb):
         return False
     return _tarifsatz(text, s, e, sa, sb) or (dokument.bedingungen and _bedingungssatz(text, sa, sb))
 
@@ -657,17 +1048,25 @@ class _Dokumentkontext:
     ICD-Codes (Nachtrag GU-07) mit den Zeilen, in denen ein sicherer Code in Klammern steht."""
 
     def __init__(self, text: str, bereiche, persoenlich: bool, kopf_ende: int, bedingungen: bool,
-                 personenzeile: bool, ocr=()):
+                 personenzeile: bool, ocr=(), personenetikett: bool = False, titel_persoenlich: bool = False):
         self.text = text
         self.bereiche = bereiche
         self.persoenlich = persoenlich
         self.kopf_ende = kopf_ende
         self.bedingungen = bedingungen
         self.personenzeile = personenzeile
+        self.personenetikett = personenetikett       # Personenetikett mit Wert (_PERSONENETIKETT_RE)
+        self.titel_persoenlich = titel_persoenlich   # Abrechnung, Rezept, Heil- und Kostenplan … als Titel
         self.ocr = sorted(ocr or ())
         self._ocr_anfaenge = [x for x, _ in self.ocr]
         self._ohne_person = None
+        self._briefkopf_frei = None
+        self._erlaeuterungen = None
+        self.erlaeuterung_mit_inhalt = False
         self._verweise = None
+        self._zeilen_merkmale: dict = {}  # Zeilenanfang -> _zeilen_merkmale
+        self.antwort_zeilen: dict = {}    # Zeilenanfang -> _antwort_teile_zeile (A10-LZ-01)
+        self.ja_davor_zeilen: dict = {}   # Zeilenanfang -> Enden der Formen von _antwort_ja_davor (A10-LZ-01)
         self.codes: list = []               # (start, ende, art) aller ICD-Codes (_icd_codes)
         self.codes_klammer: list = []       # (start, ende, art, Position der Klammer) der Codes in Klammern
         self.klammern: list = []            # (Position der Klammer, art) der Codes in Klammern, sortiert
@@ -675,10 +1074,35 @@ class _Dokumentkontext:
         self.briefkopf_zeilen: dict = {}    # Zeilenanfang -> kann Briefkopf-Aufzählung tragen (_briefkopf_zeile)
 
     def ohne_person(self) -> bool:
-        """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Name im ganzen Text (_person_locker)."""
+        """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Personenetikett mit Wert („VN: KAYA DENIZ“,
+        Abnahme 10) noch ein Name im Text (_person_locker) – außer in den Organzeilen der Pflichtangaben (A10-UE-02:
+        Vorstand, Aufsichtsrat, Geschäftsführung sind für Nr. 2 kein Personenbezug, auch wo sie geschwärzt bleiben)."""
         if self._ohne_person is None:
-            self._ohne_person = not self.personenzeile and not _person_locker(self.text, 0, len(self.text))
+            self._ohne_person = not self.personenzeile and not self.personenetikett \
+                and not any(_person_locker(self.text, a, b) for a, b in _ohne_organzonen(self.text))
         return self._ohne_person
+
+    def person_benannt(self) -> bool:
+        """A10-LK-01: nennt das Dokument eine Person als Versicherungsnehmer, versicherte Person, Patient … (Etikett mit
+        Wert), mit Anrede und Namen oder als Empfänger („Herrn“ ⏎ „Malte Ohlendorf“)?"""
+        return self.personenetikett or _PS_ANREDE_RE.search(self.text) is not None \
+            or _EMPFAENGER_RE.search(self.text) is not None
+
+    def briefkopf_ohne_person(self) -> bool:
+        """A10-P03: darf eine Leistungsaufzählung im Briefkopf einer Praxis angeboten werden? Nur ohne Personenbezug im
+        Dokument: kein persönliches Gesundheitsdokument, keine Personenzeile (Empfänger „Herrn“/„Frau“, Anrede,
+        Patient:, Name:), kein Personenetikett, keine Anrede mit Namen, kein Rechnungs-, Termin-, Befund-, Attest- oder
+        Behandlungsbezug und kein Vor- und Nachname außerhalb der Zeilen des Briefkopfs (Praxis, Titel)."""
+        if self._briefkopf_frei is None:
+            self._briefkopf_frei = _briefkopf_ohne_person(self.text, self)
+        return self._briefkopf_frei
+
+    def erlaeuterungen(self) -> list:
+        """A10-P04: Bemerkungs-Blöcke und Klammerzusätze außerhalb der Fragen (_erlaeuterungen), einmal je Text."""
+        if self._erlaeuterungen is None:
+            self._erlaeuterungen = _erlaeuterungen(self.text)
+            self.erlaeuterung_mit_inhalt = any(inhalt for _, inhalt, _ in self._erlaeuterungen)
+        return self._erlaeuterungen
 
     def im_scan(self, a: int, b: int) -> bool:
         """Berührt text[a:b] einen OCR-Bereich (Scan oder Bild)?"""
@@ -690,6 +1114,13 @@ class _Dokumentkontext:
                 return True
             i -= 1
         return False
+
+    def zeilen_merkmale(self, a: int, b: int) -> dict:
+        """_zeilen_merkmale der Zeile text[a:b], einmal je Zeile."""
+        m = self._zeilen_merkmale.get(a)
+        if m is None:
+            m = self._zeilen_merkmale[a] = _zeilen_merkmale(self.text, a, b)
+        return m
 
     def fragenummer_verweise(self) -> dict:
         if self._verweise is None:
@@ -708,10 +1139,13 @@ class _Dokumentkontext:
 
 def _dokument_kontext(text: str, etikett_bereiche, ocr=()) -> _Dokumentkontext:
     """Einmal je Text: siehe _Dokumentkontext. ocr: OCR-Bereiche [(start, ende)] des Texts (ocr_lesart.ocr_bereiche)."""
-    persoenlich = bool(etikett_bereiche) or bool(_PERSOENLICHES_GESUNDHEITSDOKUMENT_RE.search(text))
+    titel_persoenlich = bool(_PERSOENLICHES_GESUNDHEITSDOKUMENT_RE.search(text) or _BESCHEID_TITEL_RE.search(text))
+    persoenlich = bool(etikett_bereiche) or titel_persoenlich
     m = _PERSONENZEILE_RE.search(text)
-    # Bedingungen und Produktinformationen: ohne jede Personenzeile und ohne Namen im Text
-    bedingungen = m is None and bool(_BEDINGUNGEN_RE.search(text)) and not _person_locker(text, 0, len(text))
+    personenetikett = _PERSONENETIKETT_RE.search(text) is not None
+    # Bedingungen und Produktinformationen: ohne jede Personenzeile, ohne Personenetikett und ohne Namen im Text
+    bedingungen = m is None and not personenetikett and bool(_BEDINGUNGEN_RE.search(text)) \
+        and not _person_locker(text, 0, len(text))
     kopf_ende = m.start() if m else len(text)
     pos = -1
     for _ in range(_KOPF_ZEILEN):
@@ -720,7 +1154,8 @@ def _dokument_kontext(text: str, etikett_bereiche, ocr=()) -> _Dokumentkontext:
             break
     if pos >= 0:
         kopf_ende = min(kopf_ende, pos)
-    dok = _Dokumentkontext(text, etikett_bereiche, persoenlich, kopf_ende, bedingungen, m is not None, ocr)
+    dok = _Dokumentkontext(text, etikett_bereiche, persoenlich, kopf_ende, bedingungen, m is not None, ocr,
+                           personenetikett=personenetikett, titel_persoenlich=titel_persoenlich)
     dok.codes = _icd_codes(text, etikett_bereiche, dok)
     for start, _ende, art, klammer in dok.codes_klammer:
         dok.klammern.append((klammer, art))
@@ -752,12 +1187,27 @@ def _gesundheitskontext_art(text: str, s: int, e: int, etikett_bereiche, dokumen
     if _zeilen_grenzen(text, s)[0] in dokument.sichere_zeilen:
         return "sicher"
     sa, sb = _satz_grenzen(text, s, e)
-    bezug = _personensatz(text, s, e, sa, sb)
+    bezug = _personensatz(text, s, e, sa, sb, dokument)
+    if bezug is None and _person_dahinter(text, e, sb):
+        bezug = "stark"                          # „Dialyse bei Frau Eva Lorch“ (A10-V01, GP-V02)
     if bezug == "stark":
         return "sicher"
     if _allgemein(text, s, e, sa, sb, dokument):
         return "allgemein"
     if bezug == "schwach":
+        return "sicher"
+    # A10-P01: nennt das Dokument eine Person, beschreibt ein Satz mit Fall- oder Bescheidmarke (beantragt, verordnet,
+    # Kostenzusage, Bescheid, wegen, infolge, Vorerkrankung, Leistungsausschluss …) ihren Fall – wie auf dad88a5 sicher
+    # („Versicherte Person: Marco Lenz“ ⏎ „Ausgeschlossen sind Leistungen infolge Migräne.“)
+    if not dokument.ohne_person() and _fall_oder_bescheid(text, s, e, sa, sb):
+        return "sicher"
+    # Abnahme 10: Personenbezug geht vor „allgemein“ – die Leistungsaufzählung im Briefkopf eines Schreibens an einen
+    # Patienten (Rechnung, Termin, Attest, Befund) verrät seine Behandlung (A10-P03); Medikamente und Behandlungen in
+    # einer Abrechnung, einem Rezept oder Heil- und Kostenplan einer genannten Person sind ihre (A10-LK-01: „Apotheke am
+    # Dom (Bisoprolol) 24,35 EUR“, „Geplante Leistungen: … Knochenaufbau“)
+    if not dokument.briefkopf_ohne_person() and _im_briefkopf(text, s, e, dokument.kopf_ende, dokument):
+        return "sicher"
+    if dokument.titel_persoenlich and dokument.person_benannt():
         return "sicher"
     fenster = text[max(0, s - 140):min(len(text), e + 100)]
     if not _GESUNDHEIT_PROSA_RE.search(fenster):
@@ -768,6 +1218,28 @@ def _gesundheitskontext_art(text: str, s: int, e: int, etikett_bereiche, dokumen
             return "vermutet"                    # leerer Vordruck ohne Person: der Fragetext („Leiden Sie an …“)
         return "sicher"
     return "vermutet"
+
+
+_PERSON_DAHINTER_RE = re.compile(r"(?:,?[ \t]+(?:links|rechts|beidseits|beidseitig|li\.|re\.|[A-Z]\d|"
+                                 r"(?:seit|im|am)[ \t]+\S+)){0,2}[ \t]+(?:bei|von|für)[ \t]+")
+
+
+def _person_dahinter(text: str, e: int, sb: int) -> bool:
+    """Folgt dem Begriff (Ende e, Satzende sb) mit „bei“, „von“ oder „für“ eine Person – Anrede mit Namen oder Vor- und
+    Nachname („Dialyse bei Frau Eva Lorch“, „Knie-TEP rechts bei Max Quandel“)?"""
+    m = _PERSON_DAHINTER_RE.match(text, e, sb)
+    if m is None:
+        return False
+    ende = min(sb, m.end() + 80)
+    if _PS_ANREDE_RE.match(text, m.end(), ende):
+        return True
+    p = _PS_ZWEI_WOERTER_RE.match(text, m.end(), ende)
+    if p is None:
+        return False
+    try:
+        return wissen.ist_vorname(p.group(1)) and not _ist_gesundheitswort(p.group(2))
+    except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
+        return True
 
 
 def _gesundheitskontext(text: str, s: int, e: int, etikett_bereiche) -> bool:
@@ -849,22 +1321,68 @@ def _diagnose_direkt_davor(text: str, s: int) -> bool:
     return False
 
 
+def _sach_vor_klammer(text: str, s: int) -> bool:
+    """Steht direkt vor der Klammer des Codes an s eine Marke mit Modell („BMW 320d Touring (G21)“) oder ein Sach- bzw.
+    Ordnungswort („Zimmer (B12)“, „Fehlercode (E24)“, „Tarif (T30)“) – vorhandene Regeln _marke_davor und
+    _OBJEKT_VOR_CODE_RE?"""
+    k = s - 1 if text[s - 1:s] == "(" else s - 2
+    return _marke_davor(text, s) or _OBJEKT_VOR_CODE_RE.search(text[max(0, k - 30):k].rstrip()) is not None
+
+
+def _person_oder_abwesenheit(text: str, a: int, b: int) -> bool:
+    """A10-P02: steht in text[a:b] eine Person (Anrede mit Namen – auch in der Briefanrede –, Vor- und Nachname,
+    Rolle mit Namen, Personenetikett mit Wert) oder ein Abwesenheits-, Arbeitsunfähigkeits- oder Krankheitswort?"""
+    if a >= b:
+        return False
+    if _ABWESENHEIT_RE.search(text, a, b) or _PS_ANREDE_RE.search(text, a, b):
+        return True
+    return _PERSONENETIKETT_RE.search(text, a, b) is not None or _person_locker(text, a, b)
+
+
+def _gesundheitswort_in(text: str, a: int, b: int) -> bool:
+    """Gesundheitswort eines Krankheitsgeschehens oder Gesundheitsdokuments in text[a:b] (auf dem Ausschnitt)."""
+    if a >= b:
+        return False
+    stueck = text[a:b]
+    return _GESUNDHEIT_WORT_RE.search(stueck) is not None or _GESUNDHEIT_DOKWORT_RE.search(stueck) is not None
+
+
+def _zeilen_merkmale(text: str, a: int, b: int) -> dict:
+    """Merkmale der Zeile text[a:b] für Codes in Klammern (einmal je Zeile, _Dokumentkontext.zeilen_merkmale):
+    Gesundheitswort eines Krankheitsgeschehens oder Gesundheitsdokuments, Begriff der Wissensbasis oder allgemeines
+    Gesundheitswort, Person oder Abwesenheitswort (A10-P02)."""
+    return {"wort": _gesundheitswort_in(text, a, b), "gesund": _gesundheitswoerter_in(text, a, b),
+            "person": _person_oder_abwesenheit(text, a, b)}
+
+
 def _icd_klammer_sicher(text: str, m, a: int, b: int, sa: int, sb: int, dokument) -> bool:
     """Ist der Code in Klammern (Treffer m von _ICD_RE, Zeile a..b, Satz sa..sb) ein Diagnoseschlüssel (Nachtrag
     GU-07)? Ja in voller Form mit Nachkommastelle („(J06.9)“), mit einem Diagnosebegriff direkt davor, mit einem
     Gesundheitswort eines Krankheitsgeschehens oder Gesundheitsdokuments in der Zeile oder im Fenster („Befund“,
-    „arbeitsunfähig“, „Patientin“, „AU“, „Arztbrief“ – nicht die Wörter einer Tarifübersicht) – oder mit einem
-    allgemeinen Gesundheitswort bzw. einem Begriff der Wissensbasis in Zeile, Satz oder Fenster, wenn der Code nicht in
-    einem allgemeinen Zusammenhang steht (Tarif- oder Leistungsbeschreibung, Bedingungen: „Tarif DentaKomfort (T30):
-    Zahnersatz 80 %“ ist kein Diagnoseschlüssel). Sonst nicht (Baureihe, Gerät, Raum, Tarif: angeboten)."""
+    „arbeitsunfähig“, „Patientin“, „AU“, „Arztbrief“ – nicht die Wörter einer Tarifübersicht); mit einer Person oder
+    einem Abwesenheits-, Arbeitsunfähigkeits- oder Krankheitswort in Satz oder Zeile, außer direkt hinter einer Marke
+    mit Modell oder einem Sach- bzw. Ordnungswort (Abnahme 10, A10-P02: „Fehlzeit 03.02.–14.02. (F32)“, „Frau Kaya
+    (F41) hat den Termin abgesagt“) – oder mit einem allgemeinen Gesundheitswort bzw. einem Begriff der Wissensbasis in
+    Zeile, Satz oder Fenster, wenn der Code nicht in einem allgemeinen Zusammenhang steht (Tarif- oder
+    Leistungsbeschreibung, Bedingungen: „Tarif DentaKomfort (T30): Zahnersatz 80 %“ ist kein Diagnoseschlüssel). Sonst
+    nicht (Baureihe, Gerät, Raum, Tarif: angeboten).
+    Die Merkmale der Zeile stehen einmal je Zeile am Dokument (_zeilen_merkmale); außerhalb der Zeile sind Fenster
+    (140/100 Zeichen) und Satz (höchstens _SATZ_MAX Zeichen) begrenzt – linear auch bei sehr langen Zeilen (A10-LZ-01;
+    vorher wurde je Code die ganze Zeile durchsucht: quadratisch). Kein Treffer der Regeln reicht über einen
+    Zeilenumbruch: Zeile, Stück davor und Stück dahinter getrennt ergeben dasselbe wie das ganze Fenster."""
     s, e = m.start(1), m.end(1)
     if "." in m.group(1) or _diagnose_direkt_davor(text, s):
         return True
-    fa, fb = min(a, max(0, s - 140)), max(b, min(len(text), e + 100))
-    stueck = text[fa:fb]
-    if _GESUNDHEIT_WORT_RE.search(stueck) or _GESUNDHEIT_DOKWORT_RE.search(stueck):
+    zeile = dokument.zeilen_merkmale(a, b)
+    fa, fb = max(0, s - 140), min(len(text), e + 100)
+    if zeile["wort"] or _gesundheitswort_in(text, fa, a) or _gesundheitswort_in(text, b, fb):
         return True
-    if not _gesundheitswoerter_in(text, min(fa, sa), max(fb, sb)):
+    if not _sach_vor_klammer(text, s) and (zeile["person"] or _person_oder_abwesenheit(text, sa, min(a, sb))
+                                            or _person_oder_abwesenheit(text, max(b, sa), sb)):
+        return True
+    x0, x1 = min(fa, sa), max(fb, sb)
+    if not (zeile["gesund"] or (x0 < a and _gesundheitswoerter_in(text, x0, a))
+            or (x1 > b and _gesundheitswoerter_in(text, b, x1))):
         return False
     return not _allgemein(text, s, e, sa, sb, dokument)
 
@@ -899,7 +1417,7 @@ def _icd_codes(text: str, etikett_bereiche, dokument) -> list:
         punkt = "." in m.group(1)
         if gesund and (punkt or _CODE_LISTE_RE.search(text[max(a, s - 12):s])):
             aus.append((m.start(), m.end(), "sicher"))
-        elif punkt and _personensatz(text, s, e, sa, sb) is not None:
+        elif punkt and _personensatz(text, s, e, sa, sb, dokument) is not None:
             aus.append((m.start(), m.end(), "sicher"))
     dokument.codes_klammer = klammern
     return aus
@@ -935,6 +1453,13 @@ _ADJEKTIV_ENDUNGEN = ("", "e", "en", "er", "es", "em")
 # keine Liste der Mehrzahlformen
 _BEUGUNG_ENDUNGEN = ("en", "es", "n", "e", "s")
 _BEUGUNG_GRUND_MIN = 5
+# Köpfe der Zusammensetzungen der Wissensbasis, deren Bestimmungswort ein Organ ist (normalisiert), und Köpfe, mit denen
+# ein Organ eine Angabe über die Person wird (A10-V01: „Schilddrüsenerkrankung“, „Herzleiden“, „Magenbeschwerden“)
+_ORGAN_QUELLKOEPFE = ("unterfunktion", "uberfunktion", "insuffizienz", "entzundung", "erkrankung", "karzinom", "krebs",
+                      "infarkt", "versagen", "zirrhose")
+_ORGAN_KOEPFE = ("erkrankungen", "erkrankung", "leiden", "beschwerden", "entzundungen", "entzundung", "operationen",
+                 "operation", "schwache", "insuffizienz", "versagen", "unterfunktion", "uberfunktion", "schaden")
+_ORGAN_STAEMME: list = []
 _ABLEITUNG_CACHE: dict = {}           # Wort (klein) -> Kategorie oder None
 _ABLEITUNG_CACHE_MAX = 200000
 _ABLEITUNG_NORM_CACHE: dict = {}      # normalisiertes Wort -> Kategorie oder None (_ableitung)
@@ -953,6 +1478,40 @@ def _wissen_mengen() -> tuple:
         med = {wissen.normalisieren(x) for x in wissen.liste("medikamente") if " " not in x.strip()}
         _WISSEN_MENGEN.append((frozenset(einzel), frozenset(alle), frozenset(med)))
     return _WISSEN_MENGEN[0]
+
+
+_WISSEN_MENGEN_UMLAUT: list = []
+
+
+def _wissen_mengen_umlaut() -> tuple:
+    """Wie _wissen_mengen, aber mit Umlauten (casefold, ß -> ss): zur Prüfung, ob eine Ableitung nur über die Faltung
+    der Umlaute passt („Räuchern“ ist nicht „Rauchern“)."""
+    if not _WISSEN_MENGEN_UMLAUT:
+        einzel, alle = set(), set()
+        for eintrag in wissen.liste("diagnosen"):
+            teile = eintrag.casefold().replace("ß", "ss").replace("-", " ").split()
+            if len(teile) == 1:
+                einzel.add(teile[0])
+            alle.update(teile)
+        med = {x.casefold().replace("ß", "ss") for x in wissen.liste("medikamente") if " " not in x.strip()}
+        _WISSEN_MENGEN_UMLAUT.append((frozenset(einzel), frozenset(alle), frozenset(med)))
+    return _WISSEN_MENGEN_UMLAUT[0]
+
+
+def _organ_staemme(einzel) -> frozenset:
+    """Einmal: Bestimmungswörter (mindestens 4 Buchstaben) der Diagnosen mit einem Kopf aus _ORGAN_QUELLKOEPFE
+    („schilddrusen“ aus „Schilddrüsenunterfunktion“, „nieren“ aus „Niereninsuffizienz“)."""
+    for menge, staemme in _ORGAN_STAEMME:
+        if menge is einzel:
+            return staemme
+    staemme = set()
+    for wort in einzel:
+        for kopf in _ORGAN_QUELLKOEPFE:
+            if wort.endswith(kopf) and len(wort) - len(kopf) >= 4:
+                staemme.add(wort[:-len(kopf)])
+    staemme = frozenset(staemme)
+    _ORGAN_STAEMME.append((einzel, staemme))
+    return staemme
 
 
 def _basen(stamm: str) -> tuple:
@@ -979,9 +1538,10 @@ def _ableitung(wort: str) -> str | None:
     return k
 
 
-def _ableitung_normalisiert(w: str, gebeugt: bool = False) -> str | None:
-    """_ableitung für ein normalisiertes Wort. gebeugt: `w` ist schon der Rest ohne Beugungsendung (keine zweite)."""
-    einzel, alle, med = _wissen_mengen()
+def _ableitung_normalisiert(w: str, gebeugt: bool = False, mengen=None) -> str | None:
+    """_ableitung für ein normalisiertes Wort. gebeugt: `w` ist schon der Rest ohne Beugungsendung (keine zweite).
+    mengen: andere Vergleichsmengen (_wissen_mengen_umlaut) statt _wissen_mengen."""
+    einzel, alle, med = mengen if mengen is not None else _wissen_mengen()
     if w in einzel or w in med or len(w) < 5:
         return None                                  # ein Eintrag selbst findet der Index
     art = _ableitung_wortbildung(w, einzel, alle, med)
@@ -994,9 +1554,28 @@ def _ableitung_normalisiert(w: str, gebeugt: bool = False) -> str | None:
         grund = w[:-len(endung)]
         if grund in einzel and grund not in _KOPF_MEHRDEUTIG:
             return "diagnose"
-        if _ableitung_normalisiert(grund, gebeugt=True) == "diagnose":
+        if _ableitung_normalisiert(grund, gebeugt=True, mengen=mengen) == "diagnose":
             return "diagnose"
     return None
+
+
+def _adjektiv_aus_begriff(w: str, einzel, alle) -> bool:
+    """Adjektiv aus einem Begriff der Wissensbasis (normalisiert, Umlaute gefaltet, mit Beugungsendung): „-krank“,
+    „-süchtig“, „-abhängig“, „-gelähmt“, „schwanger“, „dement“ („magersüchtig“ zu „Magersucht“)."""
+    for endung in _ADJEKTIV_ENDUNGEN:
+        grund = w[:-len(endung)] if endung else w
+        if endung and not w.endswith(endung):
+            continue
+        for kopf, ersatz in (("krank", "krankheit"), ("suchtig", "sucht"), ("abhangig", "abhangigkeit"),
+                             ("gelahmt", "lahmung")):
+            if grund.endswith(kopf):
+                stamm = grund[:-len(kopf)]
+                if stamm + ersatz in einzel or stamm + ersatz in alle or (kopf == "krank" and stamm in einzel) \
+                        or (kopf == "gelahmt" and not stamm and "lahmung" in einzel):
+                    return True
+        if grund + "schaft" in einzel or (grund.endswith("ent") and grund[:-1] + "z" in einzel):
+            return True
+    return False
 
 
 def _ableitung_wortbildung(w: str, einzel, alle, med) -> str | None:
@@ -1022,23 +1601,18 @@ def _ableitung_wortbildung(w: str, einzel, alle, med) -> str | None:
         if w.endswith(endung) and w[:-len(endung)] + "ismus" in einzel:
             return "diagnose"
     # Adjektive aus Zusammensetzungen: „-krank“, „-süchtig“, „-abhängig“, „-gelähmt“, „schwanger“, „dement“
-    for endung in _ADJEKTIV_ENDUNGEN:
-        grund = w[:-len(endung)] if endung else w
-        if endung and not w.endswith(endung):
-            continue
-        for kopf, ersatz in (("krank", "krankheit"), ("suchtig", "sucht"), ("abhangig", "abhangigkeit"),
-                             ("gelahmt", "lahmung")):
-            if grund.endswith(kopf):
-                stamm = grund[:-len(kopf)]
-                if stamm + ersatz in einzel or stamm + ersatz in alle or (kopf == "krank" and stamm in einzel) \
-                        or (kopf == "gelahmt" and not stamm and "lahmung" in einzel):
-                    return "diagnose"
-        if grund + "schaft" in einzel or (grund.endswith("ent") and grund[:-1] + "z" in einzel):
-            return "diagnose"
+    if _adjektiv_aus_begriff(w, einzel, alle):
+        return "diagnose"
     # Zusammensetzungen: Kopf aus der Wissensbasis („Nussallergie“, „Zahnimplantat“) …
     for i in range(_ABLEITUNG_VORSATZ_MIN, len(w) - _ABLEITUNG_KOPF_MIN + 1):
         kopf = w[i:]
         if kopf in einzel and kopf not in _KOPF_MEHRDEUTIG:
+            return "diagnose"
+    # Organ vorn, Kopf eines Krankheitsgeschehens hinten („Schilddrüsenerkrankung“, „Nierenleiden“; A10-V01): die
+    # Organe sind die Bestimmungswörter der Zusammensetzungen der Wissensbasis („Schilddrüsenunterfunktion“,
+    # „Niereninsuffizienz“) – eine echte Wortfuge, keine Liste von Einzelwörtern
+    for kopf in _ORGAN_KOEPFE:
+        if w.endswith(kopf) and w[:-len(kopf)] in _organ_staemme(einzel):
             return "diagnose"
     # … oder Begriff der Wissensbasis vorn, medizinischer Kopf hinten („Schwangerschaftswoche“, „Dialysepatient“)
     for kopf in _MEDIZINISCHE_KOEPFE:
@@ -1051,7 +1625,9 @@ def _ableitung_wortbildung(w: str, einzel, alle, med) -> str | None:
 
 
 def _ableitungen(text: str, kategorie: str) -> list:
-    """Vorkommen abgeleiteter Formen (siehe _ableitung) der Kategorie als Vorkommen-artige (start, ende, text)."""
+    """Vorkommen abgeleiteter Formen (siehe _ableitung) der Kategorie als (start, ende, text, zweifelhaft) –
+    zweifelhaft: keine echte Wortfuge, Alltagswort oder Faltung der Umlaute (_ableitung_zweifelhaft), oder ein häufiges
+    Adjektiv vor einem Hauptwort ohne Gesundheitsbezug („operative Geschäft“) – A10-UE-01."""
     aus = []
     for m in _WORT_RE.finditer(text):
         wort = m.group(0)
@@ -1062,8 +1638,146 @@ def _ableitungen(text: str, kategorie: str) -> list:
             if len(_ABLEITUNG_CACHE) < _ABLEITUNG_CACHE_MAX:
                 _ABLEITUNG_CACHE[schluessel] = k
         if k == kategorie:
-            aus.append((m.start(), m.end(), wort))
+            zweifel = _ZWEIFEL_CACHE.get(wort)
+            if zweifel is None:
+                zweifel = _ableitung_zweifelhaft(wort)
+                if len(_ZWEIFEL_CACHE) < _ABLEITUNG_CACHE_MAX:
+                    _ZWEIFEL_CACHE[wort] = zweifel
+            if not zweifel and wort[:1].islower() and _haeufiges_adjektiv_vor_sache(text, wort, m.end()):
+                zweifel = True
+            aus.append((m.start(), m.end(), wort, zweifel))
     return aus
+
+
+# ----------------------------------------------------------------------
+# Wortfuge und Alltagswort (Abnahme 10, A10-UE-01, PA-01): eine Ableitung zählt nur an einer echten Wortfuge und
+# nicht, wenn das ganze Wort ein häufiges Wort ohne Gesundheitsbedeutung ist („Verbraucher“, „Stromverbraucher“,
+# „Vertriebskooperation“, „Beschimpfungen“, „Räuchern“, „Ziersträucher“, „gebissen“, „Kratzen“, „operative Geschäft“) –
+# solche Treffer werden höchstens angeboten, die Spanne nie über das Wort hinaus. Echte Zusammensetzungen
+# („Nichtraucher“, „Nussallergie“, „Zahnimplantate“) bleiben, was sie sind.
+# ----------------------------------------------------------------------
+_ZWEIFEL_CACHE: dict = {}
+_WORTSCHATZ_RANG: list = []           # einmal: {Hash der Wortform: Rang} der häufigsten Formen des Sprachmodells
+_WORTSCHATZ_MAX = 60000               # bis zu diesem Rang ist eine Form ein gebräuchliches Wort
+_ADJEKTIV_HAEUFIG_MAX = 30000         # ein Adjektiv bis zu diesem Rang hat auch eine Alltagsbedeutung
+_FUGEN = ("", "s", "es", "n", "en", "e", "er")
+
+
+def _wortschatz_rang(form: str) -> int | None:
+    """Rang einer Wortform im Wortschatz des installierten Sprachmodells (de_core_news_md: Reihenfolge der Vektoren
+    nach Häufigkeit; nur die ersten _WORTSCHATZ_MAX), sonst None – auch ohne Modell (dann entscheidet nur die
+    Wissensbasis)."""
+    if not _WORTSCHATZ_RANG:
+        rang: dict = {}
+        try:
+            import importlib.util
+            from pathlib import Path
+            import srsly
+            spec = importlib.util.find_spec("de_core_news_md")
+            if spec is not None and spec.origin:
+                for datei in sorted(Path(spec.origin).parent.glob("de_core_news_md-*/vocab/key2row")):
+                    for i, schluessel in enumerate(srsly.read_msgpack(datei)):
+                        if i >= _WORTSCHATZ_MAX:
+                            break
+                        rang[schluessel] = i
+                    break
+        except Exception:  # Modell oder Bibliothek nicht vorhanden: nur die Wissensbasis
+            rang = {}
+        _WORTSCHATZ_RANG.append(rang)
+    if not _WORTSCHATZ_RANG[0]:
+        return None
+    try:
+        from spacy.strings import hash_string
+    except Exception:  # spaCy fehlt
+        return None
+    return _WORTSCHATZ_RANG[0].get(hash_string(form))
+
+
+def _ist_wort(form: str, tiefe: int = 1) -> bool:
+    """Ist die Buchstabenfolge (Bestimmungswort einer Zusammensetzung) ein Wort: in der Wissensbasis, im Wortschatz des
+    Sprachmodells (auch mit Fugenlaut oder getilgtem -e: „Schwangerschafts-“, „Hüft-“) oder selbst aus zwei Wörtern
+    zusammengesetzt („Katzenhaar-“)? Ohne Sprachmodell gilt sie im Zweifel als Wort (nichts wird zweifelhaft)."""
+    if len(form) < 3:
+        return False
+    if not _WORTSCHATZ_RANG:
+        _wortschatz_rang("")
+    if not _WORTSCHATZ_RANG[0]:
+        return True
+    for fuge in _FUGEN:
+        if fuge and not form.lower().endswith(fuge):
+            continue
+        stamm = form[:-len(fuge)] if fuge else form
+        for kandidat in {stamm, stamm + "e"}:
+            if len(kandidat) < 3:
+                continue
+            if wissen.ist_allerweltswort(kandidat[:1].upper() + kandidat[1:]) or _ist_gesundheitswort(kandidat):
+                return True
+            for schreibung in (kandidat[:1].upper() + kandidat[1:].lower(), kandidat.lower()):
+                if _wortschatz_rang(schreibung) is not None:
+                    return True
+    if tiefe > 0:
+        return any(_ist_wort(form[:i], 0) and _ist_wort(form[i:], 0) for i in range(3, len(form) - 2))
+    return False
+
+
+def _ableitung_zweifelhaft(wort: str) -> bool:
+    """Ist die Ableitung `wort` (laut _ableitung ein Gesundheitsbegriff) zweifelhaft? Nicht bei einer gebeugten Form
+    eines Begriffs der Wissensbasis („Massagen“, „Impfungen“, „Implantate“ – dieselbe Bedeutung). Sonst ja, wenn sie
+    nur über die Faltung der Umlaute passt („Räuchern“ -> „Raucher“, „Ziersträucher“, „Kratzen“ -> „Krätze“), ein klein
+    geschriebenes Wort nur über die Beugung eines Hauptworts („gebissen“), das ganze Wort ein Alltagswort der
+    Wissensbasis ist („Verbraucher“), oder bei einer Zusammensetzung mit einem Kopf der Wissensbasis ein längerer
+    Wortausgang ein Alltagswort („Strom|verbraucher“, „Vertriebs|kooperation“) bzw. der Rest davor kein Wort ist
+    („Besch|impfungen“)."""
+    try:
+        wu = wort.casefold().replace("ß", "ss")
+        einzel_u, alle_u, med_u = _wissen_mengen_umlaut()
+        if wu in einzel_u or wu in med_u:
+            return False
+        einzel, alle, _med = _wissen_mengen()
+        if _adjektiv_aus_begriff(wissen.normalisieren(wort), einzel, alle):
+            return False                         # „magersüchtig“, „querschnittsgelähmt“: Adjektiv eines Begriffs
+        if _ableitung_normalisiert(wu, mengen=(einzel_u, alle_u, med_u)) is None:
+            return True                          # nur über die Faltung der Umlaute
+        for endung in _BEUGUNG_ENDUNGEN:
+            grund = wu[:-len(endung)]
+            if wu.endswith(endung) and len(grund) >= _BEUGUNG_GRUND_MIN and (grund in einzel_u or grund in med_u):
+                return not wort[:1].isupper()    # Beugung eines Begriffs: nur als Hauptwort („Massagen“, nicht „gebissen“)
+        if wort[:1].islower() and _ableitung_wortbildung(wu, einzel_u, alle_u, med_u) is None:
+            return True                          # klein geschrieben nur über die Beugung („gebissen“)
+        if wort[:1].isupper() and wissen.ist_allerweltswort(wort):
+            return True                          # Alltagswort der Wissensbasis („Verbraucher“)
+        wort_ss = wort.replace("ß", "ss")
+        if len(wort_ss) != len(wu):
+            return False
+        # Zusammensetzung mit einem Kopf der Wissensbasis (erste passende Fuge wie in _ableitung_wortbildung)
+        for grund in (wu,) + tuple(wu[:-len(x)] for x in _BEUGUNG_ENDUNGEN if wu.endswith(x)):
+            for i in range(_ABLEITUNG_VORSATZ_MIN, len(grund) - _ABLEITUNG_KOPF_MIN + 1):
+                kopf = grund[i:]
+                if kopf in einzel_u and kopf not in _KOPF_MEHRDEUTIG:
+                    if any(wissen.ist_allerweltswort(wort_ss[j:j + 1].upper() + wort_ss[j + 1:len(grund)])
+                           for j in range(1, i)):
+                        return True              # „Strom|verbraucher“, „Vertriebs|kooperation“
+                    return not _ist_wort(wort_ss[:i])   # „Besch|impfungen“: kein Wort vor der Fuge
+        return False
+    except Exception:  # Wissensbasis oder Sprachmodell nicht lesbar: nicht zweifelhaft (bleibt, was es ist)
+        return False
+
+
+_ADJEKTIV_VOR_SACHE_RE = re.compile(r"[ \t]+([A-ZÄÖÜ][a-zäöüß]{2,})")
+
+
+def _haeufiges_adjektiv_vor_sache(text: str, wort: str, ende: int) -> bool:
+    """Ist die klein geschriebene Ableitung ein häufiges Adjektiv (Rang bis _ADJEKTIV_HAEUFIG_MAX) vor einem Hauptwort
+    ohne Gesundheitsbezug („operative Geschäft“, „operativer Leiter“) – dann auch eine Alltagsbedeutung?"""
+    m = _ADJEKTIV_VOR_SACHE_RE.match(text, ende)
+    if m is None:
+        return False
+    rang = _wortschatz_rang(wort)
+    if rang is None or rang > _ADJEKTIV_HAEUFIG_MAX:
+        return False
+    nomen = m.group(1)
+    return not (nomen.casefold().startswith(_MEDIZINISCHE_KOEPFE) or _GESUNDHEIT_PROSA_RE.search(nomen)
+                or _ist_gesundheitswort(nomen) or re.search(r"(?i)eingriff|versorgung|entfernung|behandl", nomen))
 
 
 def _ist_gesundheitswort(wort: str) -> bool:
@@ -1089,7 +1803,10 @@ _MESSWERT_RE = re.compile(
 # mmHg“) – nur im Bereich eines Gesundheits-Etiketts
 _LABORWERT_RE = re.compile(
     r"(?<![\wäöüß])(?:[A-Z][A-Za-z]{0,4}\d[A-Za-z\d]{0,4}|[A-Z]{2,5})[ \t]*:?[ \t]*\d{1,4}(?:[.,]\d{1,2})?"
-    r"(?:[ \t]?/[ \t]?\d{2,3})?[ \t]?(?:%|mm[ \t]?Hg|[a-zµ][a-zA-Zµ]{0,3}/[a-zA-Z]{1,2})(?![\w/])")
+    r"(?:[ \t]?/[ \t]?\d{2,3})?[ \t]?(?:%|mm[ \t]?Hg|[a-zµ][a-zA-Zµ]{0,3}/[a-zA-Z]{1,2})(?![\w/])"
+    # Abnahme 10 (GP-V02, A10-V01): Kürzel mit Ziffer und Kleinbuchstaben und ein Wert mit Nachkommastelle auch ohne
+    # Einheit („HbA1c 8,1“) – nicht Normen, Typen und Artikelnummern ohne Nachkommastelle („DIN 4108“, „A4 100“)
+    r"|(?<![\wäöüß])[A-Z][a-z]{0,3}[A-Z]?\d[a-z]{1,3}[ \t]*(?::[ \t]*)?\d{1,3}[.,]\d{1,2}(?![\d.,]|[ \t]*(?:EUR|€))")
 _ADJEKTIV_SUFFIXE = ("isch", "iv", "al", "ar", "ell", "oid", "haft", "ig", "lich", "iert", "il")
 _STOERUNG_KOEPFE = ("störung", "krankheit", "erkrankung", "episode", "syndrom", "psychose", "neurose")
 _GRADWORT_MAX = 3                     # ein Adjektiv in mehr als drei Diagnosen ist ein Gradwort („chronisch“)
@@ -1102,6 +1819,11 @@ _BERUFSKONTEXT_RE = re.compile(
     r"(?i)(?<![\wäöüß])(?:tätig|arbeite\w*|beschäftigt|angestellt|dienst|stelle|\w*arzt|\w*ärztin|pfleger(?:in)?|"
     r"\w*schwester|praktikum|ausbildung|studium|studiert|weiterbildung|famulatur|kolleg(?:e|in)|leitet|leitung)"
     r"(?![\wäöüß])")
+# Behandlung oder Mittel im Satz einer umgangssprachlichen Kurzform („hat Zucker und nimmt Tabletten“, „spritzt
+# Insulin“): dann ist sie eine Angabe über die Person, nicht bloß mehrdeutig (A10-V01, GP-V02)
+_BEHANDLUNG_IM_SATZ_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:tablette\w*|medikament\w*|insulin\w*|spritz\w*|pillen?|tropfen|arzt\w*|ärzt\w*|"
+    r"behandl\w*|therapie\w*|diät\w*|eingestellt|krank\w*|diabet\w*)(?![\wäöüß])")
 _HABEN_DAVOR_RE = re.compile(r"(?<![\wäöüß])(?:hat|hatte|habe|haben|hatten|hätte)(?:[ \t]+(?:auch|schon|wohl|wieder|"
                              r"leider|seit[ \t]+\S+(?:[ \t]+Jahren)?))*[ \t]+$")
 _ZUSATZWORTE: list = []
@@ -1141,10 +1863,21 @@ def _zusatzworte() -> tuple:
                 teil = teil.strip().casefold()
                 if teil.isalpha() and len(teil) >= 8:
                     fach.add(teil)
+        # Fachgebiete und Behandlungsarten der Wissensbasis (Abnahme 10, A10-V01: Psychiatrie, Onkologie, Suchtmedizin,
+        # Palliativ- und Reproduktionsmedizin, Entwöhnung, Heilpraktiker)
+        try:
+            fach |= {e.strip().casefold() for e in wissen.liste("fachgebiete") if e.strip()}
+        except Exception:  # ältere Wissensbasis ohne die Liste: nur die Fachgebiete der Facharzt-Berufe
+            pass
         adjektive = {w for w, n in zaehler.items() if n <= _GRADWORT_MAX}
         ohne_eintrag = [{w for w in menge if wissen.ist_diagnose(w) is None and wissen.ist_medikament(w) is None}
                         for menge in (adjektive, fach, kurz)]
-        _ZUSATZWORTE.append(tuple(_wortregex(m) for m in ohne_eintrag))
+        regexe = [_wortregex(m) for m in ohne_eintrag]
+        if ohne_eintrag[1]:
+            # Fachgebiet auch als Behandlung („Heilpraktiker-Behandlungen“, „Psychiatriebehandlung“)
+            teile = "|".join(sorted(map(re.escape, ohne_eintrag[1]), key=len, reverse=True))
+            regexe[1] = re.compile(rf"(?i)(?<![\wäöüß])(?:{teile})(?:-?behandlung(?:en)?)?(?![\wäöüß])")
+        _ZUSATZWORTE.append(tuple(regexe))
     return _ZUSATZWORTE[0]
 
 
@@ -1162,6 +1895,12 @@ def _zusatz_stellen(text: str, bereiche, dokument) -> list:
     for a, b in bereiche:
         for m in _LABORWERT_RE.finditer(text, a, b):
             aus.append((m.start(), m.end(), "sicher"))
+    # Laborwert im Satz einer Person auch ohne Etikett („Frau Lorch hat einen HbA1c von 8,1 %“; A10-V01)
+    for m in _LABORWERT_RE.finditer(text):
+        if not any(a <= m.start() < b for a, b in bereiche):
+            sa, sb = _satz_grenzen(text, m.start(), m.end())
+            if _personensatz(text, m.start(), m.end(), sa, sb, dokument) is not None:
+                aus.append((m.start(), m.end(), "sicher"))
     adjektive, fach, kurz = _zusatzworte()
     for rx, form in ((adjektive, "adjektiv"), (fach, "fach"), (kurz, "kurz")):
         for m in rx.finditer(text) if rx is not None else ():
@@ -1173,23 +1912,99 @@ def _zusatz_stellen(text: str, bereiche, dokument) -> list:
             sa, sb = _satz_grenzen(text, s, e)
             if form == "kurz" and not _HABEN_DAVOR_RE.search(text[max(sa, s - 60):s]):
                 continue
-            if form == "fach" and (not _ORT_DAVOR_RE.search(text[max(sa, s - 50):s])
-                                   or _BERUFSKONTEXT_RE.search(text[sa:sb])):
+            if form == "fach":
+                if _BERUFSKONTEXT_RE.search(text[sa:sb]):
+                    continue                    # Beruf statt Behandlung („ist Oberarzt in der Psychiatrie“)
+                if _fachgebiet_der_person(text, s, e, sa, sb, dokument):
+                    aus.append((s, e, "sicher"))
                 continue
-            bezug = _personensatz(text, s, e, sa, sb)
-            if bezug == "stark" or (form == "fach" and bezug == "schwach"):
-                aus.append((s, e, "ohne" if form == "kurz" else "sicher"))
+            bezug = _personensatz(text, s, e, sa, sb, dokument)
+            if bezug == "stark":
+                # mit einer Behandlung oder einem Mittel im Satz eine Angabe über die Person („hat Zucker und nimmt
+                # Tabletten“), sonst nur gemeldet – „Zucker“ ist auch ein Familienname (P2)
+                kurz_sicher = form == "kurz" and _BEHANDLUNG_IM_SATZ_RE.search(text, sa, sb) is not None
+                aus.append((s, e, "ohne" if form == "kurz" and not kurz_sicher else "sicher"))
     return aus
+
+
+def _fachgebiet_der_person(text: str, s: int, e: int, sa: int, sb: int, dokument) -> bool:
+    """Verrät das Fachgebiet text[s:e] die Behandlung einer Person (Abnahme 10, A10-V01)? Als Ort einer Behandlung im
+    Satz einer Person („war stationär in der Psychiatrie“); in einer Abrechnung, einem Rezept oder Bescheid über eine
+    genannte Person (A10-LK-01); im Briefkopf, als Glied einer Aufzählung („· Psychiatrie · Suchtmedizin“) oder in
+    Klammern hinter dem Behandler („Dr. med. Agnes Steininger (Kardiologie)“) eines Dokuments mit Personenbezug
+    (Empfänger, Anrede mit Namen, Patient:, Rechnung, Termin, Befund – A10-P03). Ohne Person nie (eine Praxis- oder
+    Klinikbeschreibung bleibt lesbar)."""
+    if _ORT_DAVOR_RE.search(text[max(sa, s - 50):s]) and _personensatz(text, s, e, sa, sb, dokument) is not None:
+        return True
+    if dokument is None:
+        return False
+    if dokument.titel_persoenlich and dokument.person_benannt():
+        return True
+    if dokument.briefkopf_ohne_person():
+        return False
+    a, b = _zeilen_grenzen(text, s)
+    zeile = text[a:b]
+    if _PRAXIS_RE.search(zeile) or _TITEL_DAVOR_RE.search(zeile):
+        return True                              # Briefkopf- oder Behandlerzeile
+    if text[s - 1:s] == "(" and text[e:e + 1] == ")":
+        return True                              # „(Kardiologie)“ hinter dem Behandler
+    return _aufzaehlungsglied(text, s, e, a, b, dokument.im_scan(a, b))
+
+
+_MEHRWORT_BEUGUNG: list = []
+
+
+def _mehrwort_beugung_re() -> re.Pattern | None:
+    """Einmal aus der Wissensbasis: gebeugte Formen der Diagnosen aus Adjektiv und Nomen („psychische Erkrankung“ ->
+    „psychischer Erkrankungen“, „chronischen Erkrankung“; A10-V01) – eine Regel der Beugung, keine Liste."""
+    if not _MEHRWORT_BEUGUNG:
+        teile = []
+        for eintrag in wissen.liste("diagnosen"):
+            woerter = eintrag.split()
+            if len(woerter) == 2 and woerter[0][:1].islower() and woerter[0].endswith("e") and len(woerter[0]) >= 5 \
+                    and woerter[1][:1].isupper() and woerter[1].isalpha():
+                teile.append(rf"{re.escape(woerter[0][:-1])}(?:e|er|en|es|em)[ \t]+{re.escape(woerter[1])}"
+                             r"(?:en|n|e|s|es)?")
+        _MEHRWORT_BEUGUNG.append(re.compile(r"(?i)(?<![\wäöüß])(?:" + "|".join(sorted(teile, key=len, reverse=True))
+                                            + r")(?![\wäöüß])") if teile else None)
+    return _MEHRWORT_BEUGUNG[0]
 
 
 def _kandidaten(text: str, liste: str, kategorie: str) -> list:
     """Vorkommen der Wissensbasis und abgeleitete Formen, die keines überlappen: [(start, ende, text, abgeleitet)]."""
     aus = [(v.start, v.ende, v.text, False) for v in wissen.index(liste).finde(text)]
     belegt = sorted((s, e) for s, e, _, _ in aus)
-    for s, e, wort in _ableitungen(text, kategorie):
+    for s, e, wort, zweifel in _ableitungen(text, kategorie):
         if not any(a < e and s < b for a, b in belegt):
-            aus.append((s, e, wort, True))
+            aus.append((s, e, wort, "zweifelhaft" if zweifel else True))
+    if liste == "diagnosen":
+        rx = _mehrwort_beugung_re()
+        belegt = sorted((s, e) for s, e, _, _ in aus)
+        for m in rx.finditer(text) if rx is not None else ():
+            if not any(a < m.end() and m.start() < b for a, b in belegt):
+                aus.append((m.start(), m.end(), m.group(0), True))
     return sorted(aus)
+
+
+# Folgewörter einer Diagnose, die sie näher bestimmen („COPD Stadium II“, „Diabetes Typ 2“, „MS Schub“)
+_KUERZEL_FOLGEWORT_MEDIZIN = ("stadium", "typ", "grad", "stufe", "schub", "schübe", "rezidiv", "verdacht", "verlauf",
+                              "form", "erkrank", "leiden")
+_KUERZEL_NAMENSTEIL_RE = re.compile(r"[ \t]+([A-ZÄÖÜ][a-zäöüß]{2,})(?![\wäöüß\-])|-[A-ZÄÖÜ]{2,}(?![\wäöüß])")
+
+
+def _kuerzel_im_namen(text: str, ende: int) -> bool:
+    """Gehört ein Kürzel der Wissensbasis (Ende ende) zu einem Namen: groß geschriebenes Wort ohne Gesundheitsbezug
+    dahinter („MS Office“, „MS Europa“) oder ein Versalienwort mit Bindestrich („MS-DOS“)? Nicht vor einem Kopf eines
+    Krankheitsgeschehens oder Gesundheitswort („HIV Test“, „MS Schub“, „ADHS Diagnose“; A10-V01)."""
+    m = _KUERZEL_NAMENSTEIL_RE.match(text, ende)
+    if m is None:
+        return False
+    wort = m.group(1)
+    if wort is None:
+        return True
+    klein = wort.casefold()
+    return not (klein.startswith(_MEDIZINISCHE_KOEPFE + _KUERZEL_FOLGEWORT_MEDIZIN) or _GESUNDHEIT_PROSA_RE.search(wort)
+                or _ist_gesundheitswort(wort))
 
 
 def _diagnosen_mit_art(text: str, dokument=None) -> list:
@@ -1209,6 +2024,8 @@ def _diagnosen_mit_art(text: str, dokument=None) -> list:
         klammer = dokument.sicherer_code_folgt(ende, min(b, ende + 70))
         icd_folgt = klammer is not None
         in_etikett = any(x <= start < y for x, y in bereiche)
+        if kurz and not (in_etikett or icd_folgt) and _kuerzel_im_namen(text, ende):
+            continue                                  # „MS Office“, „MS Europa“, „MS-DOS“: Teil eines Namens
         if in_etikett or icd_folgt:
             art = "sicher"
         else:
@@ -1216,6 +2033,10 @@ def _diagnosen_mit_art(text: str, dokument=None) -> list:
             if kurz and art != "sicher":
                 continue                              # Kürzel („MS“, „ADHS“) nur mit Etikett, ICD oder Person
         if art is None:
+            continue
+        if abgeleitet == "zweifelhaft" and not (in_etikett or icd_folgt):
+            # keine echte Wortfuge oder Alltagswort (A10-UE-01): höchstens angeboten, die Spanne nie über das Wort hinaus
+            aus.append((start, ende, "allgemein" if art in ("sicher", "vermutet") else art))
             continue
         s, e = start, ende
         links = _DIAGNOSE_LINKS_RE.search(text, _fenster_davor(text, a, s), s)
@@ -1259,7 +2080,7 @@ def _medikamente_mit_art(text: str, dokument=None) -> list:
         dokument = _dokument_kontext(text, _etikett_bereiche(text))
     bereiche = dokument.bereiche
     aus = []
-    for start, ende, wort, _abgeleitet in _kandidaten(text, "medikamente", "medikament"):
+    for start, ende, wort, abgeleitet in _kandidaten(text, "medikamente", "medikament"):
         dosis = _DOSIS_RE.match(text, ende)
         mit_dosis = dosis is not None and dosis.end() > ende and re.search(r"\d|Bedarf|täglich|Spray",
                                                                             dosis.group(0))
@@ -1272,6 +2093,10 @@ def _medikamente_mit_art(text: str, dokument=None) -> list:
         else:
             art = _gesundheitskontext_art(text, start, ende, bereiche, dokument)
             if art is None:
+                continue
+            if abgeleitet == "zweifelhaft":
+                # keine echte Wortfuge oder Alltagswort (A10-UE-01): höchstens angeboten, nur das Wort
+                aus.append((start, ende, "allgemein" if art in ("sicher", "vermutet") else art))
                 continue
         e = dosis.end() if mit_dosis else (zahl.end() if zahl else ende)
         s, e = _rstrip_stelle(text, start, e)
@@ -1337,6 +2162,8 @@ def gesundheit(dok, kontext):
                 treffer.append(Treffer(s, e, kategorie, QUELLE_GESUNDHEIT_VERMUTET, 0.5))
     try:
         setattr(dok, ARTEN_ATTRIBUT, arten)
+        # Abnahme 10 (A10-P01): nennt der Text eine Person, sagt kein Hinweis „ohne Bezug zu einer Person“
+        setattr(dok, PERSON_ATTRIBUT, not dokument.ohne_person())
     except AttributeError:      # Dokument ohne eigene Attribute: ohne „allgemein“ (bleibt vermutet – geschwärzt)
         pass
     return treffer

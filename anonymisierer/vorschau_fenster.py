@@ -43,6 +43,9 @@ FARBE_HINTERGRUND = "#e5e7eb"
 FARBE_KARTE = "#ffffff"
 FARBE_TEXT_GRAU = "#6b7280"
 FARBE_KI = "#9ca3af"          # grau: von der KI als unbedenklich eingestuft (Nr. 7) – sichtbar, nicht vorausgewählt
+FARBE_ANGEBOT = "#b91c1c"     # rot: nicht angehakt angeboten (⚕ Art. 9, KI-Angebot) – in der Ausgabe lesbar
+# Prüfgrund der Restrisiko-Prüfung: steht schon als Liste darunter (schwaerzung._GRUND_TEXTE["VERDACHT"])
+GRUND_VERDACHT = "Restrisiko-Prüfung meldet Verdacht"
 RAND = 12                     # Pixel um das Seitenbild
 ZIEH_SCHWELLE = 6             # Pixel: ab dieser Bewegung ist ein Klick ein Rahmen
 MIN_BEREICH_PT = 3.0          # kleinere Rahmen gelten als Klick
@@ -293,6 +296,11 @@ class VorschauFenster:
         self.verwerfen_knopf.pack(fill="x", pady=(6, 0))
         liste_rahmen = tk.Frame(self.nachher_rahmen, bg=FARBE_KARTE)
         liste_rahmen.pack(side="left", fill="both", expand=True)
+        # A10-UB-01: die offenen Prüfgründe der Ausgabe (vor allem Art. 9 mit den lesbaren Begriffen) über der Liste –
+        # vorher standen sie nur im Abschlussdialog und im Protokoll
+        self.pruefgruende_label = tk.Label(liste_rahmen, text="", font=app.f_normal, bg=FARBE_KARTE,
+                                           fg=FARBE_ANGEBOT, anchor="w", justify="left", wraplength=app._px(620))
+        self.pruefgruende_label.pack(fill="x")
         self.verdacht_titel = tk.Label(liste_rahmen, text="Verdachtsstellen", font=app.f_fett, bg=FARBE_KARTE,
                                        anchor="w", justify="left", wraplength=app._px(620))
         self.verdacht_titel.pack(fill="x")
@@ -409,14 +417,38 @@ class VorschauFenster:
         return Path(eintrag["pfad"])
 
     def _verdacht(self) -> list:
-        """Verdachtsstellen der Ausgabe, dahinter die von der KI als unbedenklich eingestuften (Nr. 7; Befund KI-05:
-        sie bleiben sichtbar – grau, nicht vorausgewählt, mit einem Klick markiert und nachgeschwärzt)."""
+        """Verdachtsstellen der Ausgabe, dahinter die nicht angehakt angebotenen Funde (⚕ Art. 9, KI-Angebote –
+        A10-UB-01: lesbar, rot, nicht vorausgewählt, mit einem Klick markiert und nachgeschwärzt) und die von der KI als
+        unbedenklich eingestuften (Nr. 7; Befund KI-05: sie bleiben sichtbar – grau, nicht vorausgewählt)."""
         eintrag = self.app.ausgaben.get(self.pdf) or {}
-        return list(eintrag.get("verdacht") or []) + [_ki_eintrag(v) for v in eintrag.get("ki_unbedenklich") or []]
+        return (list(eintrag.get("verdacht") or []) + list(eintrag.get("angeboten") or [])
+                + [_ki_eintrag(v) for v in eintrag.get("ki_unbedenklich") or []])
 
     @staticmethod
     def _ist_ki(verdacht) -> bool:
         return bool(attrappen.verdacht_feld(verdacht, "ki_unbedenklich", False))
+
+    @staticmethod
+    def _ist_angebot(verdacht) -> bool:
+        """Ein beim Schwärzen nicht angehakter, angebotener Fund (⚕ Art. 9 oder KI-Angebot, A10-UB-01)."""
+        return bool(attrappen.verdacht_feld(verdacht, "angebot", False))
+
+    def _pruefgruende(self) -> list[str]:
+        """Offene Prüfgründe der Ausgabe für Vorschau und Freigabe-Frage (die Verdachtsstellen stehen in der Liste)."""
+        from .gui import pruefgruende_anzeige
+        eintrag = self.app.ausgaben.get(self.pdf) or {}
+        if eintrag.get("status") != "pruefen":
+            return []
+        gruende = [g for g in (eintrag.get("ergebnis") or {}).get("pruefen_gruende") or () if g != GRUND_VERDACHT]
+        lesbar = [a.get("text") for a in eintrag.get("angeboten") or () if a.get("art") == "art9"]
+        return pruefgruende_anzeige(gruende, lesbar)
+
+    def _art9_lesbar(self) -> bool:
+        """Bleiben laut Prüfgrund Gesundheits- bzw. Religionsdaten (Art. 9) in der Ausgabe lesbar?"""
+        from .gui import GRUND_ART9_LESBAR
+        eintrag = self.app.ausgaben.get(self.pdf) or {}
+        return eintrag.get("status") == "pruefen" and GRUND_ART9_LESBAR in (
+            (eintrag.get("ergebnis") or {}).get("pruefen_gruende") or ())
 
     def _knoepfe_aktualisieren(self):
         hat_ausgabe = self.app.ausgabe_vorhanden(self.pdf)
@@ -712,7 +744,17 @@ class VorschauFenster:
             self._warnzeile_setzen([])
         if self.modus == "nachher":
             auswahl = set(self.verdacht_liste.curselection())
+            angebot_stellen = None
             for i, v in enumerate(self._verdacht()):
+                if self._ist_angebot(v):
+                    # A10-UB-01: angebotene Funde an ihren Stellen im Original (dieselbe Lage in der Ausgabe) – rot
+                    if angebot_stellen is None:
+                        angebot_stellen = self.fund_stellen()
+                    for rect, index, _si in angebot_stellen:
+                        if index == attrappen.verdacht_feld(v, "index"):
+                            self._rechteck(_vergroessert(rect), FARBE_ANGEBOT, False, 4 if i in auswahl else 2,
+                                           tags=("verdacht", "angebot", f"v_{i}"))
+                    continue
                 if attrappen.verdacht_feld(v, "seite") != self.seite:
                     continue
                 rechtecke = attrappen.verdacht_feld(v, "rechtecke") or []
@@ -943,12 +985,20 @@ class VorschauFenster:
         verdacht = self._verdacht()
         ausgabe = self._ausgabe()
         status = (self.app.ausgaben.get(self.pdf) or {}).get("status")
+        gruende = self._pruefgruende()
+        self.pruefgruende_label.config(text=("Offene Prüfgründe: " + " · ".join(gruende)) if gruende else "",
+                                       fg=FARBE_ANGEBOT if self._art9_lesbar() else FARBE_VERDACHT)
         ganze_seiten = 0
         for v in verdacht:
             seite = attrappen.verdacht_feld(v, "seite")
             text = str(attrappen.verdacht_feld(v, "text", "") or "").replace("\n", " ")
             grund = attrappen.verdacht_feld(v, "grund", "") or ""
-            if self._ist_ki(v):
+            if self._ist_angebot(v):
+                marke = "⚕ " if attrappen.verdacht_feld(v, "art") == "art9" else ""
+                liste.insert("end", f"S. {int(seite) + 1 if seite is not None else '?'}: {marke}„{text[:50]}“ – "
+                                    f"{grund}")
+                liste.itemconfigure("end", foreground=FARBE_ANGEBOT)
+            elif self._ist_ki(v):
                 liste.insert("end", f"S. {int(seite) + 1 if seite is not None else '?'}: „{text[:50]}“ – KI: "
                                     f"unbedenklich ({grund})")
                 liste.itemconfigure("end", foreground=FARBE_KI)
@@ -961,21 +1011,25 @@ class VorschauFenster:
             # vorausgewählt nur, was „Nachschwärzen“ wirklich erfassen kann (Stellen mit Lage) – nie, was die KI als
             # unbedenklich eingestuft hat (grau, mit einem Klick markiert)
             for i, v in enumerate(verdacht):
-                if self._hat_lage(v) and not self._ist_ki(v):
+                if self._hat_lage(v) and not self._ist_ki(v) and not self._ist_angebot(v):
                     liste.selection_set(i)
             zusatz = (f"; {ganze_seiten} {'betrifft' if ganze_seiten == 1 else 'betreffen'} eine ganze Seite – bitte "
                       f"selbst ansehen und ggf. in „Geplante Schwärzung“ einen Rahmen ziehen" if ganze_seiten else "")
             ki_zahl = sum(1 for v in verdacht if self._ist_ki(v))
-            echte = len(verdacht) - ki_zahl
+            angebote = sum(1 for v in verdacht if self._ist_angebot(v))
+            echte = len(verdacht) - ki_zahl - angebote
             ki_text = (f"{ki_zahl} Stelle(n) hat die KI als unbedenklich eingestuft (grau) – bitte ansehen, bei Bedarf "
                        f"markieren und nachschwärzen" if ki_zahl else "")
+            angebot_text = (f"{angebote} nicht angehakte(r) Fund(e) bleibt/bleiben lesbar (rot) – bitte ansehen, bei "
+                            f"Bedarf markieren und nachschwärzen" if angebote else "")
+            weitere = "; ".join(x for x in (angebot_text, ki_text) if x)
             if echte:
                 self.verdacht_titel.config(text=f"{echte} Verdachtsstelle(n) in {ausgabe.name if ausgabe else '?'}"
                                                 f" – markierte werden nachgeschwärzt{zusatz}"
-                                                + (f"; {ki_text}" if ki_text else "") + ":")
+                                                + (f"; {weitere}" if weitere else "") + ":")
             else:
                 self.verdacht_titel.config(text=f"Keine Verdachtsstelle in {ausgabe.name if ausgabe else '?'} – "
-                                                f"{ki_text}:")
+                                                f"{weitere}:")
         else:
             liste.insert("end", "Keine Verdachtsstellen gemeldet – bitte die Seiten trotzdem durchsehen.")
             liste.itemconfigure(0, foreground=FARBE_TEXT_GRAU)
@@ -1011,11 +1065,15 @@ class VorschauFenster:
         ausgabe = self._ausgabe()
         if ausgabe is None:
             return
-        echte = [v for v in self._verdacht() if not self._ist_ki(v)]
+        echte = [v for v in self._verdacht() if not self._ist_ki(v) and not self._ist_angebot(v)]
         offen = len(echte)
-        ki_zahl = len(self._verdacht()) - offen
+        ki_zahl = sum(1 for v in self._verdacht() if self._ist_ki(v))
         ganze = sum(1 for v in echte if attrappen.verdacht_feld(v, "seite") is not None and not self._hat_lage(v))
+        gruende = self._pruefgruende()
         text = f"„{ausgabe.name}“ zur Weitergabe freigeben? Danach heißt die Datei ohne „_PRUEFEN“."
+        if gruende:
+            # A10-UB-01: die Frage nennt jeden offenen Prüfgrund der Ausgabe
+            text += "\n\nOffene Prüfgründe:\n" + "\n".join(f"  • {g}" for g in gruende)
         if offen:
             text += (f"\n\nEs gibt noch {offen} Verdachtsstelle(n). Nur freigeben, wenn dort nichts Persönliches "
                      f"mehr zu sehen ist – sonst erst „Markierte nachschwärzen“.")
@@ -1025,7 +1083,9 @@ class VorschauFenster:
         if ki_zahl:
             text += (f"\n\n{ki_zahl} Stelle(n) hat die KI als unbedenklich eingestuft (grau „KI: unbedenklich“) – "
                      f"bitte vor dem Freigeben ansehen.")
-        if not self.app._frage("Ausgabe freigeben", text, warnung=bool(offen), eltern=self.fenster):
+        if not self.app._frage("Ausgabe freigeben", text, warnung=bool(offen or gruende), eltern=self.fenster):
+            return
+        if self._art9_lesbar() and not self._art9_bestaetigt(ausgabe):
             return
         neu = self.app.ausgabe_freigeben(self.pdf)
         if neu is None:
@@ -1037,6 +1097,21 @@ class VorschauFenster:
         else:
             self.modus_wechseln("nachher")
             self.status(f"„{neu.name}“ freigegeben – alle Ausgaben dieses Laufs sind geprüft.")
+
+    def _art9_bestaetigt(self, ausgabe: Path) -> bool:
+        """A10-UB-01: Bleiben Gesundheits- bzw. Religionsdaten (Art. 9) lesbar, braucht die Freigabe eine eigene
+        Bestätigung (voreingestellt „Nein“)."""
+        from .gui import _begriffe_text
+        lesbar = [a.get("text") for a in (self.app.ausgaben.get(self.pdf) or {}).get("angeboten") or ()
+                  if a.get("art") == "art9"]
+        begriffe = _begriffe_text(lesbar, 8)
+        text = (f"In „{ausgabe.name}“ bleiben Gesundheitsdaten bzw. Religion (Art. 9 DSGVO) lesbar"
+                + (f": {begriffe}" if begriffe else "") + ".\n\n"
+                "Das sind besonders geschützte Daten. Nur freigeben, wenn es keine Angaben über eine Person sind (z. B. "
+                "allgemeine Leistungen eines Tarifs). Sonst „Nein“ wählen, die Begriffe in der Liste markieren und "
+                "„Markierte nachschwärzen“.\n\nTrotzdem mit lesbaren Gesundheitsdaten freigeben?")
+        return bool(self.app._frage("Gesundheitsdaten bleiben lesbar", text, warnung=True, eltern=self.fenster,
+                                    standard_nein=True))
 
     def datei_wechseln(self, pdf: Path, modus: str = "nachher"):
         """Dieses Fenster für die nächste zu prüfende Datei weiterverwenden."""
@@ -1078,13 +1153,18 @@ class VorschauFenster:
         if not auswahl:
             self.status("Bitte zuerst eine oder mehrere Verdachtsstellen in der Liste markieren.")
             return
+        # angebotene Funde (A10-UB-01): sie werden angehakt und wie alle angehakten Funde geschwärzt
+        funde = [attrappen.verdacht_feld(verdacht[i], "index") for i in auswahl if self._ist_angebot(verdacht[i])]
+        auswahl = [i for i in auswahl if not self._ist_angebot(verdacht[i])]
         # Stellen ohne Lage (ganze Seite, Rest ohne Fundort) kann Nachschwärzen nicht erfassen: sind auch Stellen MIT
         # Lage markiert, werden nur diese nachgeschwärzt; sonst erklärt das Hauptfenster, was zu tun ist
         mit_lage = [i for i in auswahl if self._hat_lage(verdacht[i])]
         ohne_lage = len(auswahl) - len(mit_lage)
-        if self.app.nachschwaerzen(self.pdf, [verdacht[i] for i in (mit_lage or auswahl)]):
-            self.status(f"{len(mit_lage or auswahl)} Verdachtsstelle(n) werden nachgeschwärzt …"
-                        + (f" {ohne_lage} ohne Lage (ganze Seite) bitte selbst prüfen." if mit_lage and ohne_lage
-                           else ""))
+        if funde and not mit_lage:
+            auswahl = []                                # nur die angebotenen Funde, keine Stelle ohne Lage
+        if self.app.nachschwaerzen(self.pdf, [verdacht[i] for i in (mit_lage or auswahl)], funde=funde):
+            self.status(f"{len(mit_lage or auswahl) + len(funde)} Stelle(n) werden nachgeschwärzt …"
+                        + (f" {ohne_lage} ohne Lage (ganze Seite) bitte selbst prüfen." if (mit_lage or funde)
+                           and ohne_lage else ""))
         else:
             self.status("Nachschwärzen war nicht möglich – siehe Hinweis im Hauptfenster.")

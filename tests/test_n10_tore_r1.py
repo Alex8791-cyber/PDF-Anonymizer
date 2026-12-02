@@ -82,12 +82,25 @@ TARIF_MIT_ORGANEN = ("Leistungsübersicht Krankheitskostentarif ComfortMed 600\n
 
 def test_v_t7_01_massagen_wie_physiotherapie_derselben_zeile():
     """Probe repro_nr2_nr6 (T7): „Massagen“ war lesbar (4925503 meldete es) – jetzt wie „Physiotherapie“ derselben
-    Zeile behandelt (hier geschwärzt, der Text nennt Personen); „Implantate“ ebenso."""
+    Zeile behandelt; „Implantate“ ebenso. Abnahme 10 (A10-UE-02, GU-06 Text 7): Die einzigen Personen sind die Organe
+    der Pflichtangaben – für Nr. 2 kein Personenbezug, auch ohne eigenen Fußblock. Die Leistungsbegriffe werden daher
+    angeboten (Prüfgrund Art. 9), nicht mehr geschwärzt (Tausch schwärzen -> anbieten, bis 0.9.1 geschwärzt); die
+    Organnamen bleiben geschwärzt. Nennt der Text eine versicherte Person, bleibt alles geschwärzt (Gegenprobe)."""
     aus, funde = _ausgabe(TARIF_MIT_ORGANEN)
-    for wort in ("Massagen", "Implantate"):
-        assert wort not in aus, aus
     zustand = {f["text"]: [st.get("an", True) for st in f["stellen"]] for f in funde if f["kategorie"] == "diagnose"}
-    assert zustand.get("Massagen") == zustand.get("Physiotherapie") == [True]
+    assert zustand.get("Massagen") == zustand.get("Physiotherapie") == [False], zustand
+    assert zustand.get("Implantate") == zustand.get("Zahnersatz") == [False], zustand
+    for name in ("Waldhäusl", "Stadlmayr", "Brandlhuber"):
+        assert name not in aus, aus
+    art9 = A.auftrag_bauen({"funde": funde}, [A.standard_zustand(f, True) for f in funde], True)["art9_abgewaehlt"]
+    assert "diagnose" in art9
+    for text, profil in ((TARIF_MIT_ORGANEN, "maximal"),
+                         ("Versicherte Person: Rosalinde Huberbauer\n" + TARIF_MIT_ORGANEN, "hoch"),
+                         (TARIF_MIT_ORGANEN.replace("Leistungsübersicht", "Rosalinde Huberbauer\t\tLeistungsübersicht"),
+                          "hoch")):
+        aus, _ = _ausgabe(text, profil)
+        for wort in ("Physiotherapie", "Massagen", "Implantate"):
+            assert wort not in aus, aus
 
 
 def test_v_t7_01_reiner_tarif_bietet_die_mehrzahl_an():

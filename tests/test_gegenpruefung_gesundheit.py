@@ -290,15 +290,17 @@ def test_gp_v02_angaben_ohne_begriff_der_wissensbasis_geschwaerzt(text, wert):
     assert _zustand(text, wert) == "geschwaerzt", _gesundheit(_funde(text))
 
 
-@pytest.mark.parametrize("text, wert", [
-    ("Mein Mann Peter Quandel hat Zucker und nimmt Tabletten.", "Zucker"),
-    ("Mein Mann Peter Quandel hat leider Zucker, sagt er.", "Zucker"),
-    ("Meine Frau Erna Quandel hat schon Glasknochen.", "Glasknochen"),
+@pytest.mark.parametrize("text, wert, zustand", [
+    # Abnahme 10 (A10-V01): mit einem Behandlungswort im Satz („nimmt Tabletten“) ist die Lesart klar – geschwärzt
+    ("Mein Mann Peter Quandel hat Zucker und nimmt Tabletten.", "Zucker", "geschwaerzt"),
+    ("Mein Mann Peter Quandel hat leider Zucker, sagt er.", "Zucker", "angeboten"),
+    ("Meine Frau Erna Quandel hat schon Glasknochen.", "Glasknochen", "angeboten"),
 ])
-def test_gp_v02_umgangssprachliche_kurzform_nur_gemeldet(text, wert):
+def test_gp_v02_umgangssprachliche_kurzform_nur_gemeldet(text, wert, zustand):
     """„Zucker“ (für Zuckerkrankheit) ist mehrdeutig und auch Familienname: nur melden (P2), „Maximal“ schwärzt. (Hält
-    die Namenserkennung das Wort für einen Namen – „Herr Kurt Ebner hat seit Jahren Zucker.“ –, ist es geschwärzt.)"""
-    assert _zustand(text, wert) == "angeboten", _gesundheit(_funde(text))
+    die Namenserkennung das Wort für einen Namen – „Herr Kurt Ebner hat seit Jahren Zucker.“ –, ist es geschwärzt.)
+    Steht ein Behandlungswort im Satz (Tabletten, Insulin, Arzt …), ist es geschwärzt (A10-V01)."""
+    assert _zustand(text, wert) == zustand, _gesundheit(_funde(text))
     assert _zustand(text, wert, "maximal") == "geschwaerzt"
     assert _zustand(text.replace(" hat ", " kauft "), wert) == "frei"     # Gegenprobe: kein Leiden
 
@@ -388,13 +390,16 @@ def test_gu06_organe_sind_kein_personenbezug(wert):
 
 
 @pytest.mark.parametrize("wert", ["Physiotherapie", "Zahnersatz"])
-def test_gu06_ohne_enge_organform_bleiben_namen_personenbezug(wert):
-    """Ohne die enge Form der Nr. 6 sind die Namen keine Organe der Pflichtangaben: geschwärzt, also ein
-    Personenbezug – die nur vermuteten Fachbegriffe bleiben geschwärzt (die breite Regel bot sie nur an)."""
+def test_gu06_ohne_enge_organform_namen_geschwaerzt_kein_personenbezug(wert):
+    """Ohne die enge Form der Nr. 6 bleiben die Namen geschwärzt. Abnahme 10 (A10-UE-02): Als Organe der Pflichtangaben
+    (Zeile „Vorstand:“ in einem Text mit Amtsgericht/HRB) sind sie trotzdem kein Personenbezug für Nr. 2 – die nur
+    vermuteten Fachbegriffe der Tarifübersicht werden angeboten wie mit Fußblock (bis 0.9.1: geschwärzt; Tausch
+    schwärzen -> anbieten). Steht dieselbe Person als Kundin da, bleibt der Bezug (Gegenprobe unten)."""
     funde = _funde(TARIF_ORGANE_OHNE_FUSSBLOCK)
     organe = [f for f in funde if f["kategorie"] == "namen"]
     assert organe and all(st["an"] for f in organe for st in f["stellen"]), organe
-    assert _zustand(TARIF_ORGANE_OHNE_FUSSBLOCK, wert) == "geschwaerzt", _gesundheit(funde)
+    assert _zustand(TARIF_ORGANE_OHNE_FUSSBLOCK, wert) == "angeboten", _gesundheit(funde)
+    assert _zustand(TARIF_ORGANE_OHNE_FUSSBLOCK, wert, "maximal") == "geschwaerzt"
 
 
 def test_gu06_gegenprobe_organ_ist_auch_kundin():
@@ -530,7 +535,10 @@ ARZTBERICHT_KOPF = ("Gemeinschaftspraxis für Orthopädie und Unfallchirurgie am
 
 
 def test_gu09_fachgebiete_im_briefkopf_angeboten():
-    assert _zustand(ARZTBERICHT_KOPF, "Chirotherapie") == "angeboten", _gesundheit(_funde(ARZTBERICHT_KOPF))
+    """Abnahme 10, A10-P03 (verschärft): der Befundbericht nennt einen Patienten – die Leistungsaufzählung im Briefkopf
+    verrät seine Behandlung und wird geschwärzt (bis 0.9.1 nur angeboten). Ohne Personenbezug im Dokument bleibt sie
+    angeboten (tests/test_n11_gesundheit_ui.py)."""
+    assert _zustand(ARZTBERICHT_KOPF, "Chirotherapie") == "geschwaerzt", _gesundheit(_funde(ARZTBERICHT_KOPF))
     # dieselbe Therapie als Behandlung der Person (unter der Personenzeile) bleibt geschwärzt – der Fund gilt dann
     # an allen Stellen (im Zweifel geschwärzt)
     assert _zustand(ARZTBERICHT_KOPF, "Akupunktur") == "geschwaerzt"
@@ -568,7 +576,8 @@ def test_gu09_gegenprobe_formularzeile_kein_briefkopf(zeilen_davor):
 
 def test_gu09_briefkopf_nur_oben():
     kopf = "Gemeinschaftspraxis Dr. Brandhuber\nChirotherapie · Akupunktur\n"
-    assert _zustand(kopf + "Patient: Jaroslav Wendtland\nDiagnose: Lumbago", "Chirotherapie") == "angeboten"
+    # Abnahme 10, A10-P03 (verschärft): mit Patient im Dokument geschwärzt (bis 0.9.1 angeboten)
+    assert _zustand(kopf + "Patient: Jaroslav Wendtland\nDiagnose: Lumbago", "Chirotherapie") == "geschwaerzt"
     # dieselben Zeilen tief im Dokument (ohne Personenzeile davor): kein Briefkopf, bleibt geschwärzt
     unten = "Leistungsabrechnung\n" + "Position ohne Angabe\n" * 14 + kopf + "Herr Wendtland erhielt Chirotherapie."
     assert _zustand(unten, "Chirotherapie") == "geschwaerzt", _gesundheit(_funde(unten))

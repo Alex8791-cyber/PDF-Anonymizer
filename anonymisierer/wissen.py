@@ -73,6 +73,7 @@ LISTEN = {
     "berufe": "berufe.txt",
     "diagnosen": "diagnosen.txt",
     "medikamente": "medikamente.txt",
+    "fachgebiete": "fachgebiete.txt",
     "versicherer_und_organisationen": "versicherer_und_organisationen.txt",
     "etiketten_person": "etiketten_person.txt",
     "etiketten_kennung": "etiketten_kennung.txt",

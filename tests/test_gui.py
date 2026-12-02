@@ -330,6 +330,13 @@ class Dialoge:
             return self.antwort if art.startswith("ask") else "ok"
         return f
 
+    def _fang_lang(self):
+        """gui.lange_frage (eigenes Fenster des Abschlussdialogs, A10-UB-02) – wie askyesno protokolliert."""
+        def f(app, titel, text, frage, warnung=False):
+            self.liste.append(("askyesno", titel, f"{text}\n\n{frage}"))
+            return self.antwort
+        return f
+
     def arten(self):
         return [d[0] for d in self.liste]
 
@@ -354,6 +361,7 @@ def dialoge(monkeypatch):
     d = Dialoge()
     for art in ("showinfo", "showwarning", "showerror", "askyesno", "askokcancel"):
         monkeypatch.setattr(gui.messagebox, art, d._fang(art))
+    monkeypatch.setattr(gui, "lange_frage", d._fang_lang())
     return d
 
 

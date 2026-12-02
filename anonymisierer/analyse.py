@@ -201,6 +201,11 @@ def _zum_hinweis(meldungen, warnungen, hinweise, code):
 HINWEIS_GESUNDHEIT = "Gesundheitsdaten (Art. 9 DSGVO) – angeboten, nicht angehakt"
 HINWEIS_GESUNDHEIT_VERMUTET = ("möglicherweise Gesundheitsdaten (Art. 9 DSGVO): nur ein Fachbegriff, ohne Etikett "
                                "„Diagnose:“, ICD-Code oder Bezug zu einer Person – angeboten, nicht angehakt")
+# dasselbe in einem Dokument, das eine Person nennt (Abnahme 10, A10-P01): nie „ohne Bezug zu einer Person“
+HINWEIS_GESUNDHEIT_VERMUTET_PERSON = ("möglicherweise Gesundheitsdaten (Art. 9 DSGVO): Fachbegriff aus einer allgemeinen "
+                                      "Tarif-, Leistungs- oder Fragenbeschreibung, ohne Etikett „Diagnose:“ und ohne "
+                                      "ICD-Code – das Dokument nennt aber eine Person: bitte prüfen, ob es eine Angabe "
+                                      "über sie ist – angeboten, nicht angehakt")
 HINWEIS_RELIGION = "Religion/Konfession (Art. 9 DSGVO) – angeboten, nicht angehakt"
 MELDUNG_RELIGION = ("Das Dokument enthält Angaben zur Religion bzw. Konfession (z. B. ein Kirchensteuermerkmal). Sie "
                     "sind nach Art. 9 DSGVO besonders geschützt. Sie stehen in der Fundliste, sind aber nicht angehakt "
@@ -216,6 +221,7 @@ _VERMUTET = ".vermutet"                 # Quellen-Endung der Detektoren: nur ver
 _OHNE_KONTEXT = ".ohne_kontext"         # Fachbegriff ohne jeden Zusammenhang (wissen.gesundheit.ohne_kontext)
 _VERMUTET_ENDUNGEN = (_VERMUTET, _OHNE_KONTEXT)
 _GESUNDHEIT_ARTEN = "gesundheit_arten"  # Art je Stelle am Dokument (detektoren/wissen_kontext.ARTEN_ATTRIBUT)
+_GESUNDHEIT_PERSON = "gesundheit_person"  # nennt der Text eine Person? (detektoren/wissen_kontext.PERSON_ATTRIBUT)
 _NEUTRALE_QUELLEN = {"weitergabe", "weitergabe.aehnlich"}   # Weitergabe im Dokument: erbt die Art der übrigen Quellen
 # Angehakte Funde dieser Kategorien zeigen eine Person im Dokument: dann sind auch allgemeine Fachbegriffe
 # („Physiotherapie“ in einer Leistungsabrechnung) vermutlich Angaben über sie – die Meldung ist sicher. Anschrift,
@@ -286,12 +292,14 @@ def _angebots_hinweis(kategorie: str, vermutet: bool = False) -> str:
 def gesundheit_nur_vermutet(fund: dict) -> bool:
     """Für die Oberfläche: ist ein Fund eine nur vermutete, angebotene Gesundheitsangabe (allgemeiner Fachbegriff
     ohne Etikett, ICD-Code, Dosierung oder Personenbezug – z. B. „Physiotherapie“ in einer Tarifübersicht)?"""
-    return HINWEIS_GESUNDHEIT_VERMUTET in str(fund.get("hinweis") or "").split("; ")
+    teile = str(fund.get("hinweis") or "").split("; ")
+    return HINWEIS_GESUNDHEIT_VERMUTET in teile or HINWEIS_GESUNDHEIT_VERMUTET_PERSON in teile
 
 
-def _gesundheit_meldungstext(kategorien, beispiel: str | None = None) -> str:
+def _gesundheit_meldungstext(kategorien, beispiel: str | None = None, person: bool = False) -> str:
     """Meldung GESUNDHEITSDATEN. `beispiel`: Text eines nur vermuteten Funds, wenn ALLE angebotenen Gesundheitsfunde
-    nur vermutet sind – dann vorsichtiger („möglicherweise“)."""
+    nur vermutet sind – dann vorsichtiger („möglicherweise“). person: das Dokument nennt eine Person – dann nie „ohne
+    erkennbaren Bezug zu einer Person“ (Abnahme 10, A10-P01)."""
     arten = [_GESUNDHEIT_ANZEIGE.get(k, _anzeige(k)) for k in sorted(kategorien, key=_rang)]
     welche = f" ({', '.join(dict.fromkeys(arten))})" if arten else ""
     if beispiel is None:
@@ -300,6 +308,13 @@ def _gesundheit_meldungstext(kategorien, beispiel: str | None = None) -> str:
                 f"Schwärzen bitte anhaken – oder die Schutzstufe „Maximal“ wählen.")
     kurz = _normalisiert(beispiel)
     kurz = kurz if len(kurz) <= 40 else kurz[:39] + "…"
+    if person:
+        return (f"Das Dokument enthält möglicherweise Gesundheitsdaten{welche}: erkannt wurden Fachbegriffe wie "
+                f"„{kurz}“ aus allgemeinen Tarif-, Leistungs- oder Fragentexten – ohne Etikett wie „Diagnose:“ und ohne "
+                f"ICD-Code. Das Dokument nennt aber eine Person: bitte prüfen, ob es Angaben über sie sind. "
+                f"Gesundheitsdaten sind nach Art. 9 DSGVO besonders geschützt. Sie stehen in der Fundliste, sind aber "
+                f"nicht angehakt und bleiben lesbar. Sind es Angaben über eine Person, bitte anhaken – oder die "
+                f"Schutzstufe „Maximal“ wählen.")
     return (f"Das Dokument enthält möglicherweise Gesundheitsdaten{welche}: erkannt wurden nur Fachbegriffe wie "
             f"„{kurz}“ – ohne Etikett wie „Diagnose:“, ohne ICD-Code und ohne erkennbaren Bezug zu einer Person "
             f"(in Tarif- und Leistungsübersichten sind das meist nur Leistungen). Gesundheitsdaten sind nach Art. 9 "
@@ -1220,6 +1235,37 @@ def _organ_zeilen(text: str) -> list:
     return [(anfaenge[i], enden[min(i + 1, len(enden) - 1)]) for i in nummern]
 
 
+def _nur_organnamen(dok, funde: list) -> set:
+    """Abnahme 10, A10-UE-02: id() der angehakten Namensfunde, die nur als Organe in Pflichtangaben stehen – jede Stelle
+    hinter einem Organ-Etikett einer Seite mit Pflichtangabe (Amtsgericht, HRB, Sitz …), in den Folgezeilen nur unter
+    einer reinen Etikettzeile („Vorstand: ⇥ Aufsichtsrat:“) oder einer offen endenden Aufzählung –, auch wo sie
+    geschwärzt bleiben, weil die enge Form der Nr. 6 nicht nachweisbar ist (Scan, mehrspaltig). Sie zählen für Nr. 2
+    nicht als Personenbezug (wie die lesbaren Organe, GU-06). Die Zonen bestimmt wissen_kontext.organ_zonen (dieselben
+    wie für die Gesundheitsdaten): eine andere Rolle oder Anrede beendet sie; nennt die Seite außerhalb die Rolle („Für
+    den Geschäftsführer ist … versichert“) oder einen Nachnamen daraus oder trägt eine Zone ein Personenmerkmal (geb.,
+    Anschrift …), zählen alle Namen. Treffer der Kunden- oder Immer-Liste zählen weiter."""
+    from .detektoren import wissen_kontext
+    zonen: dict = {}
+    for nr, s in enumerate(getattr(dok, "seiten", None) or ()):
+        text = s.text or ""
+        if not personenkontext.ORGAN_ETIKETT_RE.search(text) or not personenkontext._PFLICHTANGABE_RE.search(text):
+            continue
+        seitenzonen = wissen_kontext.organ_zonen(text)
+        if seitenzonen:
+            zonen[nr] = seitenzonen
+    if not zonen:
+        return set()
+    aus = set()
+    for f in funde:
+        if f.get("kategorie") not in _PERSONEN_KATEGORIEN or _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()):
+            continue
+        stellen = [st for st in f.get("stellen") or () if st.get("an", True) and "start" in st]
+        if stellen and all(any(a <= st["start"] and st["ende"] <= b for a, b in zonen.get(st.get("seite"), ()))
+                           for st in stellen):
+            aus.add(id(f))
+    return aus
+
+
 def _organ_ocr_zeilen(seite) -> list | None:
     """[(start, ende)] der Zeilen der Seite (Offsets in seite.text), die die Texterkennung gelesen hat – Scan-Seite
     oder Bildbereich einer Textseite; None: die ganze Seite stammt aus der Texterkennung.
@@ -1835,7 +1881,9 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     if angebote:
         _organe_lesbar(dok, funde, kundenliste, immer_schwaerzen)   # Entscheidung Nr. 6: Organe lesbar – vor dem
         #                                              Personenbezug der Gesundheitsdaten (Organe zählen nicht, GU-06)
-    funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel = _gesundheit_einordnen(funde, vermutet_anbieten)
+    funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel, person_genannt = _gesundheit_einordnen(
+        funde, vermutet_anbieten, bool(getattr(dok, _GESUNDHEIT_PERSON, False)),
+        _nur_organnamen(dok, funde) if angebote else set())
     angeboten |= gesund_angeboten
     if angebote:
         funde += _firmenanschriften(dok, funde, aktive)
@@ -1850,22 +1898,30 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     gesundheit = {k for k in angeboten if _ist_gesundheit(k)}
     if gesundheit:
         beispiel = None if sicher_angeboten or vermutet_beispiel is None else vermutet_beispiel
-        _melde(meldungen, hinweise, "hinweis", "GESUNDHEITSDATEN", _gesundheit_meldungstext(gesundheit, beispiel))
+        _melde(meldungen, hinweise, "hinweis", "GESUNDHEITSDATEN", _gesundheit_meldungstext(gesundheit, beispiel,
+                                                                                           person_genannt))
     if any(_ist_religion(k) for k in angeboten):
         _melde(meldungen, hinweise, "hinweis", "RELIGION", MELDUNG_RELIGION)
     return funde
 
 
-def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool) -> tuple:
+def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: bool = False,
+                          nur_organe: set = frozenset()) -> tuple:
     """Gesundheitsfunde nach dem Personenbezug des Dokuments einordnen (angehakte Funde von Personen-Kategorien;
     Organe in Pflichtangaben sind schon abgewählt und zählen nicht – GU-06):
     - Fachbegriffe ganz ohne Zusammenhang (Klasse „ohne“) nur mit Personenbezug, sonst verworfen (GP-V02);
     - „Hoch“ (vermutet_anbieten): allgemeiner Zusammenhang und Begriffe ohne Zusammenhang immer, vermutete ohne
       Personenbezug angeboten statt geschwärzt; sichere und mit Personenbezug vermutete bleiben angehakt;
-    - nur angebotene vermutete Funde („Ausgewogen“) gelten mit Personenbezug als sichere Gesundheitsdaten.
-    Liefert (Funde, Kategorien angebotener Gesundheitsfunde, eine davon sicher?, Text des ersten nur vermuteten)."""
+    - nur angebotene vermutete Funde („Ausgewogen“) gelten mit Personenbezug als sichere Gesundheitsdaten;
+    - Namen, die nur als Organe in Pflichtangaben stehen (nur_organe: id() aus _nur_organnamen), zählen nicht als
+      Personenbezug, auch wenn sie geschwärzt bleiben (Abnahme 10, A10-UE-02);
+    - nennt das Dokument eine Person (angehakter Personen-Fund oder person_text: der Detektor sah eine Personenzeile,
+      ein Personenetikett oder einen Namen), sagt kein Hinweis „ohne Bezug zu einer Person“ (Abnahme 10, A10-P01).
+    Liefert (Funde, Kategorien angebotener Gesundheitsfunde, eine davon sicher?, Text des ersten nur vermuteten,
+    nennt das Dokument eine Person?)."""
     person = any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st.get("an", True) for st in f["stellen"])
-                 for f in funde)
+                 and id(f) not in nur_organe for f in funde)        # Organe der Pflichtangaben: kein Bezug (UE-02)
+    person_genannt = person or person_text
     behalten, kategorien, sicher, beispiele = [], set(), False, []
     for f in funde:
         if "_klasse" not in f:
@@ -1885,6 +1941,9 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool) -> tuple:
             # Personenbezug im Dokument: die Fachbegriffe gelten als sichere Gesundheitsdaten (Hinweis und Meldung)
             f["hinweis"] = _hinweise_verbinden(*(HINWEIS_GESUNDHEIT if h == HINWEIS_GESUNDHEIT_VERMUTET else h
                                                  for h in str(f.get("hinweis") or "").split("; ")))
+        if person_genannt and HINWEIS_GESUNDHEIT_VERMUTET in str(f.get("hinweis") or "").split("; "):
+            f["hinweis"] = _hinweise_verbinden(*(HINWEIS_GESUNDHEIT_VERMUTET_PERSON if h == HINWEIS_GESUNDHEIT_VERMUTET
+                                                 else h for h in str(f.get("hinweis") or "").split("; ")))
         if angeboten:
             kategorien.add(f["kategorie"])
             if klasse == "sicher" or (klasse == "vermutet" and person):
@@ -1894,7 +1953,7 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool) -> tuple:
                 beispiele.append(((st0["seite"], st0["start"]), f.get("text") or ""))
         behalten.append(f)
     beispiel = min(beispiele)[1] if beispiele else None
-    return behalten, kategorien, sicher, beispiel
+    return behalten, kategorien, sicher, beispiel, person_genannt
 
 
 def _eingebettete_namen(stellen: list, namen: list, zuordnung: dict) -> list:

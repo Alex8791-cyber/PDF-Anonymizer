@@ -136,6 +136,42 @@ HAKEN = {"an": "☑", "aus": "☐", "teil": "⊟"}
 MARKE_HINWEIS = "⚑ "
 MARKE_GESUNDHEIT = "⚕ "
 GESUNDHEIT_KATEGORIEN = frozenset(getattr(_muster_modul, "GESUNDHEIT", ("diagnose", "medikament")))
+# Abnahme 10 (A10-UB-01/02): besondere Kategorien (Art. 9 DSGVO) und nur angebotene KI-Funde bleiben, nicht angehakt,
+# in der Ausgabe lesbar – die Vorschau führt sie als eigene Einträge, Prüfgründe und Freigabe-Frage nennen sie
+ART9_KATEGORIEN = frozenset(getattr(_muster_modul, "ART9", GESUNDHEIT_KATEGORIEN))
+KI_ANGEBOT_QUELLE = getattr(_auftrag_modul, "KI_ANGEBOT_QUELLE", "ki.zweitpruefung.angebot")
+_GRUND_TEXTE_ENGINE = getattr(_schwaerz_modul, "_GRUND_TEXTE", {})
+GRUND_ART9_LESBAR = _GRUND_TEXTE_ENGINE.get("ART9_ABGEWAEHLT",
+                                            "Gesundheitsdaten bzw. Religion (Art. 9 DSGVO) nicht geschwärzt – lesbar")
+GRUND_GESUNDHEIT_GESCHWAERZT = _GRUND_TEXTE_ENGINE.get(
+    "GESUNDHEIT_GESCHWAERZT", "Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im Dokument prüfen")
+GRUND_ART9_TEILS = "Gesundheitsdaten (Art. 9 DSGVO) teils geschwärzt, teils lesbar – bitte prüfen"
+
+
+def _begriffe_text(begriffe, anzahl: int = 4) -> str:
+    """„„Bisoprolol“, „Kardiologie“ und 2 weitere“ – die ersten Begriffe, ohne Doppelte."""
+    begriffe = list(dict.fromkeys(" ".join(str(b).split()) for b in begriffe if str(b).strip()))
+    if not begriffe:
+        return ""
+    rest = len(begriffe) - anzahl
+    return ", ".join(f"„{b}“" for b in begriffe[:anzahl]) + (f" und {rest} weitere" if rest > 0 else "")
+
+
+def pruefgruende_anzeige(gruende, lesbar=(), anzahl: int = 4) -> list[str]:
+    """Prüfgründe einer Ausgabe für Vorschau, Freigabe-Frage und Abschlussdialog (A10-UB-01/02): ohne „Freigabe
+    ausstehend“; „Art. 9 … nicht geschwärzt – lesbar“ und „Gesundheitsdaten … geschwärzt – weitere … prüfen“ als EIN
+    Satz (nebeneinander wirkten sie widersprüchlich); beim lesbaren Art.-9-Grund die lesbaren Begriffe."""
+    gruende = [str(g) for g in gruende or () if str(g).strip() and str(g) != "Freigabe ausstehend"]
+    beide = GRUND_ART9_LESBAR in gruende and GRUND_GESUNDHEIT_GESCHWAERZT in gruende
+    lesbar_text = _begriffe_text(lesbar, anzahl)
+    aus = []
+    for g in gruende:
+        if g == GRUND_GESUNDHEIT_GESCHWAERZT and beide:
+            continue
+        if g == GRUND_ART9_LESBAR:
+            g = (GRUND_ART9_TEILS if beide else g) + (f" (lesbar: {lesbar_text})" if lesbar_text else "")
+        aus.append(g)
+    return list(dict.fromkeys(aus))
 SPALTEN = ("kategorie", "text", "seiten", "anzahl", "kontext", "ersatz")
 # Spalte -> (Breite, Mindestbreite, dehnbar) bei 100 %. „Gefundener Text“ und „Kontext“ sind der Prüfschritt: Sie
 # bekommen ihre Entwurfsbreite (im knappen Fenster ihren Anteil daran) und wachsen bei mehr Platz zuerst bis
@@ -615,6 +651,76 @@ def _anzeigetext(text: str) -> str:
     if text and _LANGPFAD_PRAEFIX in text:
         text = text.replace(_LANGPFAD_PRAEFIX + "UNC\\", "\\\\").replace(_LANGPFAD_PRAEFIX, "")
     return text
+
+
+def lange_frage(app, titel: str, text: str, frage: str, warnung: bool = False) -> bool:
+    """Ja/Nein-Frage mit langem Text in einem eigenen Fenster (A10-UB-02): Frage und Knöpfe stehen oben und bleiben
+    immer sichtbar, der Text darunter rollt. Die messagebox schnitt bei 1366x768 und 150 % Einträge, Ausgabeordner,
+    Frage und Beschriftung der Knöpfe ab. Escape und Schließen = „Nein“."""
+    eltern = app.root
+    antwort = {"ja": False}
+    f = tk.Toplevel(eltern)
+    f.title(titel)
+    f.configure(bg=FARBE_KARTE)
+    try:
+        f.transient(eltern)
+    except tk.TclError:
+        pass
+    sw, sh = eltern.winfo_screenwidth(), eltern.winfo_screenheight()
+    breite = min(app._px(680), sw - 40)
+    hoehe = min(app._px(560), sh - app._px(60))
+    oben = tk.Frame(f, bg=FARBE_KARTE, padx=app._px(12), pady=app._px(10))
+    oben.pack(side="top", fill="x")
+    tk.Label(oben, text=("⚠ " if warnung else "") + frage, font=app.f_fett, bg=FARBE_KARTE,
+             fg=FARBE_WARNUNG if warnung else FARBE_TEXT, anchor="w", justify="left",
+             wraplength=breite - app._px(40)).pack(side="top", fill="x")
+    knoepfe = tk.Frame(oben, bg=FARBE_KARTE)
+    knoepfe.pack(side="top", fill="x", pady=(app._px(8), 0))
+
+    def ende(ja: bool):
+        antwort["ja"] = ja
+        try:
+            f.grab_release()
+        except tk.TclError:
+            pass
+        f.destroy()
+    f.ja_knopf = tk.Button(knoepfe, text="Ja", width=10, command=lambda: ende(True), font=app.f_normal)
+    f.ja_knopf.pack(side="left")
+    f.nein_knopf = tk.Button(knoepfe, text="Nein", width=10, command=lambda: ende(False), font=app.f_normal)
+    f.nein_knopf.pack(side="left", padx=(app._px(8), 0))
+    rahmen = tk.Frame(f, bg=FARBE_KARTE, padx=app._px(12))
+    rahmen.pack(side="top", fill="both", expand=True, pady=(0, app._px(12)))
+    f.textfeld = tk.Text(rahmen, wrap="word", font=app.f_normal, relief="flat", bg=FARBE_HINTERGRUND,
+                         padx=app._px(8), pady=app._px(6))
+    roll = ttk.Scrollbar(rahmen, orient="vertical", command=f.textfeld.yview)
+    f.textfeld.configure(yscrollcommand=roll.set)
+    roll.pack(side="right", fill="y")
+    f.textfeld.pack(side="left", fill="both", expand=True)
+    f.textfeld.insert("1.0", text)
+    f.textfeld.configure(state="disabled")
+    x = max(0, min(eltern.winfo_rootx() + app._px(40), sw - breite - 10))
+    y = max(0, min(eltern.winfo_rooty() + app._px(20), sh - hoehe - app._px(40)))
+    f.geometry(f"{breite}x{hoehe}+{x}+{y}")
+    f.minsize(min(app._px(360), sw), min(app._px(240), sh))
+    f.protocol("WM_DELETE_WINDOW", lambda: ende(False))
+    f.bind("<Escape>", lambda e: ende(False))
+    f.bind("<Return>", lambda e: ende(True))
+    app.letztes_fenster = f
+
+    def modal(versuche=20):
+        # modal wie die messagebox – erst wenn das Fenster sichtbar ist (bei verkleinertem Hauptfenster später)
+        try:
+            f.grab_set()
+        except tk.TclError:
+            if versuche > 0:
+                try:
+                    f.after(100, modal, versuche - 1)
+                except tk.TclError:
+                    pass
+    f.after_idle(modal)
+    f.ja_knopf.focus_set()
+    f.wait_window()
+    return antwort["ja"]
 
 
 def _nebenkanal_bezug(ergebnis: dict) -> dict | None:
@@ -1281,8 +1387,11 @@ class AnonymisiererApp:
         # Statuszeile in eigener Zeile über die volle Breite (GR-06): zwischen Knöpfen und Warnzähler
         # wurde sie abgeschnitten.
         self.status_label = tk.Label(leiste, text="Bereit.", font=self.f_normal, bg=FARBE_KARTE,
-                                     fg=FARBE_TEXT_GRAU, anchor="w")
+                                     fg=FARBE_TEXT_GRAU, anchor="w", justify="left")
         self.status_label.pack(side="bottom", fill="x", pady=(2, 0))
+        # A10-UB-03: lange Hinweise (⚕, Organ, KI: 2 200–2 600 px) umbrechen statt abschneiden
+        leiste.bind("<Configure>", lambda e: self.status_label.config(wraplength=max(self._px(200), e.width - 30)),
+                    add="+")
         knoepfe = tk.Frame(leiste, bg=FARBE_KARTE)
         knoepfe.pack(side="top", fill="x")
         # Beide Hauptaktionen in der unten verankerten Leiste (GR-01): der Analysieren-Knopf lag im
@@ -3181,7 +3290,13 @@ class AnonymisiererApp:
         art, nummer = self._kind_art(iid)
         if art == "fund" and pdf in self.analyse_ergebnisse:
             fund = self.analyse_ergebnisse[pdf]["funde"][nummer]
-            teile = [f"Seite(n) {', '.join(map(str, fund.get('seiten') or [])) or '?'}"]
+            teile = []
+            zustand = self.fund_zustand(pdf, nummer)
+            if fund.get("hinweis") and zustand != "an":
+                # A10-UB-03: die Kernaussage zuerst – bei 1366x768 und 150 % endete die Zeile vor dem Ende des Hinweises
+                teile.append("NICHT angehakt – bleibt lesbar" if zustand == "aus"
+                             else "nur teilweise angehakt – der Rest bleibt lesbar")
+            teile.append(f"Seite(n) {', '.join(map(str, fund.get('seiten') or [])) or '?'}")
             if fund.get("hinweis"):
                 teile.append(f"Hinweis: {fund['hinweis']}")
             teile.append(f"Kontext: {str(fund.get('kontext', '')).replace(chr(10), ' ')}")
@@ -3419,12 +3534,18 @@ class AnonymisiererApp:
         self._ausgabe_zeile_setzen(pdf)
         return True
 
-    def nachschwaerzen(self, pdf: Path, verdachte: list) -> bool:
+    def nachschwaerzen(self, pdf: Path, verdachte: list, funde=()) -> bool:
         """Verdachtsstellen der Ausgabe als manuelle Markierungen übernehmen und die Datei erneut schwärzen;
-        die alte Ausgabe wird nach Erfolg verworfen. Liefert True, wenn der Lauf gestartet wurde."""
+        die alte Ausgabe wird nach Erfolg verworfen. funde: Indizes nur angebotener Funde (⚕, KI – A10-UB-01), die
+        dafür angehakt werden. Liefert True, wenn der Lauf gestartet wurde."""
         eintrag = self.ausgaben.get(pdf)
-        if self.laeuft or not eintrag or not verdachte or pdf not in self.analyse_ergebnisse:
+        funde = [i for i in funde if 0 <= int(i) < len((self.analyse_ergebnisse.get(pdf) or {}).get("funde") or ())]
+        if self.laeuft or not eintrag or not (verdachte or funde) or pdf not in self.analyse_ergebnisse:
             return False
+        for index in funde:
+            self.fund_setzen(pdf, int(index), True)
+        if funde and not verdachte:
+            return self.schwaerzen(nur=[pdf], ersetzt=Path(eintrag["pfad"]))
         if not (self.kann_manuelle_stellen() or self.kann_manuelle_bereiche()):
             self._dialog("warning", "Nachschwärzen nicht möglich",
                          "Diese Programmversion kann noch keine einzelnen Stellen nachschwärzen. Bitte den Text "
@@ -3437,7 +3558,7 @@ class AnonymisiererApp:
                 markierung["herkunft"] = "nachschwaerzen"
                 if self.manuell_hinzufuegen(pdf, markierung) is not None:
                     neue += 1
-        if not neue:
+        if not neue and not funde:
             fenster = self.vorschauen.get(pdf)
             self._dialog("warning", "Nachschwärzen nicht möglich",
                          "Für die markierten Stellen ist keine Lage auf der Seite bekannt (z. B. Text aus "
@@ -3639,12 +3760,33 @@ class AnonymisiererApp:
         if not still:
             self._einstellung_geaendert()
 
+    def _ki_ausgesetzt_melden(self) -> str | None:
+        """A10-UB-04: Hat die KI-Zweitprüfung den letzten Lauf nach einer Zeitüberschreitung ausgesetzt, steht das in
+        der KI-Statuszeile (statt weiter des Modellnamens) und als Satz für den Abschlussdialog (sonst nur im
+        Protokoll)."""
+        try:
+            if not self.ki_var.get():
+                return None
+            dienst = getattr(_ki, "_DIENST", None)
+            zeit = dienst.zeitueberschreitung() if dienst is not None else None
+        except Exception:                               # eine Statusanzeige darf den Abschluss nie stören
+            return None
+        if not zeit:
+            return None
+        try:
+            self.ki_status.config(text=f"in diesem Lauf ausgesetzt (Zeitüberschreitung: {zeit}) – es gelten nur die "
+                                       f"Regeln", fg=FARBE_WARNUNG)
+        except tk.TclError:
+            pass
+        return (f"KI-Zweitprüfung in diesem Lauf ausgesetzt: LM Studio hat nicht rechtzeitig geantwortet ({zeit}). Es "
+                f"gelten nur die Regeln – alle Verdachtsstellen bleiben gemeldet.")
+
     def _ki_status_zeigen(self, text: str):
         if not self.ki_var.get():
             return
         kurz = text.replace("KI-Zweitprüfung mit ", "Modell: ").replace("KI-Zweitprüfung: ", "")
         try:
-            self.ki_status.config(text=kurz)
+            self.ki_status.config(text=kurz, fg=FARBE_TEXT_GRAU)
         except tk.TclError:
             pass                                        # Fenster schon geschlossen
 
@@ -4328,13 +4470,7 @@ class AnonymisiererApp:
             self._fortschritt_maximum(gesamt_seiten)
             if "namen" in aktive:
                 self._status("Lade Namenserkennungs-Modell …")
-                try:
-                    with self._ner_sperre:              # wartet ggf. auf das Vorladen (PERF-09)
-                        lade_ner()
-                except Exception as fehler:
-                    dateien.fehler_protokollieren(*sys.exc_info())
-                    self._log(f"✖ Namenserkennung konnte nicht geladen werden ({type(fehler).__name__}: {fehler}) "
-                              f"– Namen werden in diesem Lauf NICHT erkannt!", "fehler")
+                self._ner_laden_unterbrechbar(abbruch)
             lauf = None
             try:
                 _ki.lauf_beginnen()                     # neuer Lauf: die KI darf nach einer Zeitüberschreitung wieder
@@ -4396,6 +4532,32 @@ class AnonymisiererApp:
             self._ocr_schliessen(ocr)
             self._im_hauptthread(self._analyse_fertig, pdfs, ergebnisse, abbruch.is_set(), fehler_intern,
                                  erster_fehler, weitergabe_neu)
+
+    def _ner_laden_unterbrechbar(self, abbruch) -> bool:
+        """Namenserkennung in einem Hilfsfaden laden (unter _ner_sperre: wartet ggf. auf das Vorladen, PERF-09) und
+        dabei alle 50 ms nach dem Abbruch sehen (A10-DK-02: „Abbrechen“ wirkte erst nach dem Laden, 3,3–3,6 s). True =
+        abgebrochen; der Faden lädt dann im Hintergrund zu Ende (die Sperre hält einen zweiten Lauf an)."""
+        fehler: list = []
+
+        def laden():
+            try:
+                with self._ner_sperre:
+                    lade_ner()
+            except Exception as e:
+                fehler.append((sys.exc_info(), e))
+        # gleicher Name wie der Lauf: das Laden geschieht für ihn (PERF-09-Test zählt die Laufnamen)
+        faden = threading.Thread(target=laden, daemon=True, name=threading.current_thread().name)
+        faden.start()
+        while faden.is_alive():
+            if abbruch.is_set():
+                return True
+            faden.join(0.05)
+        if fehler:
+            info, e = fehler[0]
+            dateien.fehler_protokollieren(*info)
+            self._log(f"✖ Namenserkennung konnte nicht geladen werden ({type(e).__name__}: {e}) "
+                      f"– Namen werden in diesem Lauf NICHT erkannt!", "fehler")
+        return abbruch.is_set()
 
     def _datei_ergebnis_uebernehmen(self, pdf: Path, ergebnis: dict):
         """Im Hauptthread: Ergebnis einer Datei übernehmen und ihre Funde eintragen."""
@@ -4641,13 +4803,24 @@ class AnonymisiererApp:
                             f"Rechtsklick auf eine solche Zeile → „Kategorie … überall anhaken“ – oder die Schutzstufe "
                             f"„Hoch“ bzw. „Maximal“ wählen:"]
                            + [f"  • {self._anzeigename(p)}" for p in gesundheit_sicher[:10]])
-        if vermutet:
+        mit_person = [p for p in vermutet if self._gesundheit_mit_person(ergebnisse[p])]
+        ohne_person = [p for p in vermutet if p not in mit_person]
+        if ohne_person:
             bloecke.append([f"Möglicherweise Gesundheitsdaten (Art. 9 DSGVO): erkannt wurden nur Fachbegriffe ohne "
                             f"Etikett wie „Diagnose:“, ohne ICD-Code und ohne Bezug zu einer Person – in Tarif- und "
                             f"Leistungsübersichten sind das meist nur Leistungen. Sie stehen NICHT angehakt in der "
                             f"Fundliste ({MARKE_GESUNDHEIT.strip()}) und bleiben lesbar. Sind es Angaben über eine "
                             f"Person, bitte anhaken oder die Schutzstufe „Maximal“ wählen:"]
-                           + [f"  • {self._anzeigename(p)}{self._beispiele(ergebnisse[p])}" for p in vermutet[:10]])
+                           + [f"  • {self._anzeigename(p)}{self._beispiele(ergebnisse[p])}" for p in ohne_person[:10]])
+        if mit_person:
+            # A10-UB-01: nennt das Dokument eine Person, steht dort nie „ohne Bezug zu einer Person“
+            art = "warning"
+            bloecke.append([f"Möglicherweise Gesundheitsdaten (Art. 9 DSGVO): Fachbegriffe aus einer allgemein "
+                            f"klingenden Tarif-, Leistungs- oder Fragenbeschreibung – das Dokument nennt aber eine "
+                            f"Person. Bitte prüfen, ob es Angaben über sie sind. Sie stehen NICHT angehakt in der "
+                            f"Fundliste ({MARKE_GESUNDHEIT.strip()}) und bleiben lesbar. Sind es Angaben über die "
+                            f"Person, bitte anhaken oder die Schutzstufe „Maximal“ wählen:"]
+                           + [f"  • {self._anzeigename(p)}{self._beispiele(ergebnisse[p])}" for p in mit_person[:10]])
         if religion:
             # wie Gesundheitsdaten: in „Ausgewogen“/„Hoch“ nur angeboten (Meldung RELIGION der Engine)
             art = "warning"
@@ -4658,6 +4831,9 @@ class AnonymisiererApp:
         if self.warnungen_anzahl and not gesamt and mit_warnung and not ohne_text:
             art = "warning"
             bloecke.append([f"{self.warnungen_anzahl} Warnung(en) – Details im Protokoll."])
+        ki_hinweis = self._ki_ausgesetzt_melden()
+        if ki_hinweis:
+            bloecke.append([ki_hinweis])                # A10-UB-04: nicht nur im Protokoll
         if bloecke:
             zeilen = []
             for block in bloecke:
@@ -4681,6 +4857,14 @@ class AnonymisiererApp:
         funde = [f for f in ergebnis.get("funde", []) if f.get("kategorie") in GESUNDHEIT_KATEGORIEN
                  and f.get("hinweis")]
         return bool(funde) and all(gesundheit_nur_vermutet(f) for f in funde)
+
+    @staticmethod
+    def _gesundheit_mit_person(ergebnis: dict) -> bool:
+        """Sagt der Hinweis eines angebotenen Gesundheitsfunds, dass das Dokument eine Person nennt (Engine:
+        analyse.HINWEIS_GESUNDHEIT_VERMUTET_PERSON, Abnahme 10)?"""
+        merkmal = "nennt aber eine Person"
+        return any(merkmal in str(f.get("hinweis") or "") for f in ergebnis.get("funde", [])
+                   if f.get("kategorie") in GESUNDHEIT_KATEGORIEN)
 
     @staticmethod
     def _beispiele(ergebnis: dict, anzahl: int = 3) -> str:
@@ -5067,6 +5251,7 @@ class AnonymisiererApp:
             verdacht = list(e.get("verdacht") or []) + list(e.get("_reste_verdacht") or [])
             self.ausgaben[pdf] = {"pfad": e["ausgabe"], "status": status, "verdacht": verdacht,
                                   "ki_unbedenklich": list(e.get("ki_entfallen") or []),
+                                  "angeboten": self._angebote_der_ausgabe(pdf),
                                   "ergebnis": e, "grund": self._grund(e, status, pdf, auftrag_je_pdf.get(pdf))}
             self._ausgabe_zeile_setzen(pdf)
         geschrieben = [(pdf, e) for pdf, e in ergebnisse
@@ -5168,7 +5353,7 @@ class AnonymisiererApp:
             zeilen.append(f"Zu prüfen: {len(pruefen)} Datei(en). {PRUEFEN_ERKLAERUNG}")
             for pdf in pruefen[:10]:
                 eintrag = self.ausgaben[pdf]
-                grund = eintrag.get("grund")
+                grund = self._grund_anzeige(eintrag)
                 zeilen.append(f"  • {self._anzeigename(pdf)} → {eintrag['pfad'].name}" + (f" ({grund})" if grund else ""))
             if len(pruefen) > 10:
                 zeilen.append(f"  … und {len(pruefen) - 10} weitere")
@@ -5182,6 +5367,10 @@ class AnonymisiererApp:
                 zeilen.append(f"  • {self._anzeigename(pdf)}: {n} Stelle(n)")
             if len(ki_entlastet) > 10:
                 zeilen.append(f"  … und {len(ki_entlastet) - 10} weitere")
+        ki_hinweis = self._ki_ausgesetzt_melden()
+        if ki_hinweis:
+            zeilen.append("")
+            zeilen.append(ki_hinweis)                  # A10-UB-04
         if self.warnungen_anzahl:
             zeilen.append("")
             zeilen.append(f"{self.warnungen_anzahl} Warnung(en)/Fehler – Details stehen im Protokoll.")
@@ -5227,17 +5416,47 @@ class AnonymisiererApp:
                     fenster.neu_zeichnen()
 
     def _abschluss_dialog(self, art, titel, text, ordner, pruefen=()):
+        """Abschluss einer Schwärzung: eigenes, rollbares Fenster mit Frage und Knöpfen oben (A10-UB-02)."""
         self.letzter_dialog = (art, titel, text)
         if pruefen:
             erste = pruefen[0]
             frage = f"Vorschau von „{self._anzeigename(erste)}“ jetzt öffnen und prüfen?"
-            if self._frage(titel, text + "\n\n" + frage, warnung=True):
+            if self._lange_frage(titel, text, frage, warnung=True):
                 self.vorschau_oeffnen(erste, modus="nachher")
         elif ordner:
-            if self._frage(titel, text + "\n\nErgebnisordner jetzt öffnen?", warnung=art == "warning"):
+            if self._lange_frage(titel, text, "Ergebnisordner jetzt öffnen?", warnung=art == "warning"):
                 self.ergebnisordner_oeffnen()
         else:
             self._dialog(art, titel, text)
+
+    def _grund_anzeige(self, eintrag: dict) -> str:
+        """Grund einer Ausgabe für den Abschlussdialog: die Art.-9-Gründe in einem Satz, mit den lesbaren Begriffen
+        (A10-UB-02); die Einzelheiten stehen im Protokoll."""
+        lesbar = [a.get("text") for a in eintrag.get("angeboten") or () if a.get("art") == "art9"]
+        return " · ".join(pruefgruende_anzeige(str(eintrag.get("grund") or "").split(" · "), lesbar, anzahl=3))
+
+    def _angebote_der_ausgabe(self, pdf: Path) -> list[dict]:
+        """A10-UB-01: die beim Schwärzen nicht angehakten Art.-9-Funde (⚕ Gesundheit, Religion) und KI-Angebote – sie
+        bleiben in der Ausgabe lesbar und stehen in der Vorschau als eigene Einträge (mit einem Klick nachschwärzen)."""
+        ergebnis = self.analyse_ergebnisse.get(pdf) or {}
+        aus = []
+        for index, fund in enumerate(ergebnis.get("funde") or ()):
+            art9 = fund.get("kategorie") in ART9_KATEGORIEN
+            ki = KI_ANGEBOT_QUELLE in (fund.get("quellen") or ())
+            if not (art9 or ki) or self.fund_zustand(pdf, index) == "an":
+                continue
+            seiten = [int(s) for s in fund.get("seiten") or () if str(s).isdigit()]
+            if art9 and fund.get("kategorie") in GESUNDHEIT_KATEGORIEN:
+                grund = "Gesundheitsdaten (Art. 9 DSGVO) – nicht angehakt, lesbar"
+            elif art9:
+                grund = "Religion (Art. 9 DSGVO) – nicht angehakt, lesbar"
+            else:
+                grund = "KI-Fund nur angeboten – nicht angehakt, lesbar"
+            aus.append({"angebot": True, "index": index, "art": "art9" if art9 else "ki",
+                        "kategorie": fund.get("kategorie"), "seite": seiten[0] - 1 if seiten else None,
+                        "start": None, "ende": None, "rechtecke": [], "grund": grund,
+                        "text": " ".join(str(fund.get("text") or fund.get("anzeige") or "").split())})
+        return aus
 
     def ergebnisordner_oeffnen(self):
         ordner = list(self.letzte_ausgabeordner)
@@ -5540,6 +5759,17 @@ class AnonymisiererApp:
         try:
             return bool(messagebox.askyesno(titel, text, icon="warning" if warnung else "question",
                                             parent=eltern or self.root, **optionen))
+        except tk.TclError:
+            return False
+
+    def _lange_frage(self, titel, text, frage, warnung=False) -> bool:
+        """Ja/Nein-Frage mit langem Text (eigenes Fenster, lange_frage); merkt sich Text und Frage für Tests."""
+        text, frage = _anzeigetext(text), _anzeigetext(frage)
+        self.letzter_dialog = ("askyesno", titel, f"{text}\n\n{frage}")
+        if self._beenden_wartet:
+            return False
+        try:
+            return bool(lange_frage(self, titel, text, frage, warnung))
         except tk.TclError:
             return False
 
