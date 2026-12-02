@@ -260,6 +260,21 @@ def _laufnummer_in_zeile(davor: str) -> bool:
     return re.search(rf"(?:^|[ \t:;]){vorige}\.[ \t]+[{_GROSS}]", davor[:m.start()]) is not None
 
 
+# Ende eines Eintrags „Familienname, Vorname“: Zeilen- bzw. Textende, Tabulator, Klammer, Semikolon, Komma, Schrägstrich
+_EINTRAG_ENDE_RE = re.compile(r"[ \t]*(?:\n|\t|\(|;|,|/|$)")
+
+
+def _allerwelt_nachname(wort: str, vorname: str, text: str, s: int) -> bool:
+    """Ist ein Allerweltswort vor ", <Vorname>" ein Familienname (Nachbesserung 11)? Ein Wort, das ein Familienname
+    sein kann (personenkontext.allerwelt_familienname), vor einem sicheren Vornamen der Wissensbasis; ein Zeit- oder
+    Kalenderwort ("Morgen, Anna") nur direkt hinter einem Personenwort ("Kunde Morgen, Anna")."""
+    if not _sicherer_vorname(vorname) or not personenkontext.allerwelt_familienname(wort, wissen):
+        return False
+    if wort.casefold() in personenkontext.ZEITWOERTER or wort.casefold() in personenkontext.KALENDERWOERTER:
+        return personenkontext.PERSONENWORT_DAVOR_RE.search(text, max(0, s - 30), s) is not None
+    return True
+
+
 def _komma_namen(text: str) -> list:
     aus = []
     for m in _KOMMA_RE.finditer(text):
@@ -299,7 +314,11 @@ def _komma_namen(text: str) -> list:
             nach_woerter = nach_woerter[-1:]
         if _ANREDE_RE.search(text[max(0, s - 12):s]) or nach.split()[0].casefold() in ("herr", "herrn", "frau"):
             continue                                       # "Frau Krüger, Max Mustermann …" (Gutachten EQ-10)
-        if any(w.casefold() in _KEIN_NAME or _art(w)[4] and not _art(w)[2] for w in nach_woerter):
+        # Nachbesserung 11 (KI-Linse der Abnahme 10): ein Allerweltswort, das ein Familienname sein kann ("Regen, Anna",
+        # "Wald, Petra (Versicherungsnehmerin)", "Kunde Morgen, Anna"), vor einem sicheren Vornamen am Anfang eines
+        # Segments oder hinter einem Personenwort – ein Zeitwort ("Morgen, Anna") nur hinter dem Personenwort
+        aw_nach = len(nach_woerter) == 1 and _allerwelt_nachname(nach_woerter[0], erster_vor, text, s)
+        if not aw_nach and any(w.casefold() in _KEIN_NAME or _art(w)[4] and not _art(w)[2] for w in nach_woerter):
             continue
         # zweites Wort hinter dem Vornamen nur, wenn es ein Vorname sein kann – nie ein Wort wie "GEB" ("WEBER, ANNA
         # GEB. SCHULZ": dahinter steht der Geburtsname, namen.geburtsnamen); ein Wort in Versalien nur, wenn auch der
@@ -322,7 +341,17 @@ def _komma_namen(text: str) -> list:
                         or davor.rstrip().endswith((":", ";", "./.")) or _laufnummer_in_zeile(davor))
         if vor_mehrdeutig and not nach_bekannt:
             continue
-        if not nach_bekannt and not zellenanfang:
+        if aw_nach and not nach_bekannt and not personenkontext.PERSONENWORT_DAVOR_RE.search(text, max(0, s - 30), s):
+            # das Allerweltswort ohne Personenwort davor nur als eigener Eintrag „Familienname, Vorname“: am Anfang einer
+            # Zeile, Zelle oder hinter einem Etikett (nicht in einer Aufzählung hinter einer Laufnummer) und der Vorname
+            # schließt den Eintrag ab – „2. Vollmacht, Birgit unterschreibt“ ist eine Aufzählung mit neuem Satz
+            # (dort meldet die Selbstkontrolle, personenkontext.allerwelt_namenslagen)
+            eintrag = (not davor.strip() or davor.endswith("\t") or davor.rstrip().endswith((":", ";"))) \
+                and _EINTRAG_ENDE_RE.match(text, vor_ende) is not None
+            if not eintrag:
+                continue
+        if not nach_bekannt and not zellenanfang \
+                and not (aw_nach and personenkontext.PERSONENWORT_DAVOR_RE.search(text, max(0, s - 30), s)):
             continue                                       # unbekannter Nachname nur am Zeilen-/Zellenanfang
         if any(_STRASSENENDE_RE.search(w) for w in nach_woerter):
             continue
@@ -406,7 +435,16 @@ def _vorname_nachname(text: str, tokens: list) -> list:
             continue                                         # Versalien nur, wenn beide Teile Listen-Namen sind
         marke_davor = i > 0 and tokens[i - 1].naechster_trenner == " " \
             and tokens[i - 1].text.rstrip(".").casefold() in _MARKEN                # "Seat Leon Sportstourer"
-        if not _nachname_moeglich(nw, streng=False) or w.casefold() in _MARKEN or _sach_etikett_davor(text, t.start) \
+        # Nachbesserung 11 (KI-Linse der Abnahme 10): hinter einem sicheren Vornamen auch ein Allerweltswort, das ein
+        # Familienname sein kann ("Anna Regen", "Petra Wald") – ein Zeit- oder Kalenderwort nur mit einem Verb einer
+        # Person dahinter ("Peter Morgen früh" bleibt eine Zeitangabe)
+        aw_nach = not _nachname_moeglich(nw, streng=False) and len(vornamen) == 1 and not partikel \
+            and _sicherer_vorname(t.text) and "\n" not in trenner and nw.casefold() not in _KEIN_NAME \
+            and personenkontext.allerwelt_familienname(nw, wissen) \
+            and (nw.casefold() not in personenkontext.ZEITWOERTER | personenkontext.KALENDERWOERTER
+                 or personenkontext.verb_einer_person_dahinter(text, nt.ende))
+        if not (_nachname_moeglich(nw, streng=False) or aw_nach) or w.casefold() in _MARKEN \
+                or _sach_etikett_davor(text, t.start) \
                 or marke_davor or _in_sachnamen(text, t.start, nt.ende) or personenkontext.tierangabe(text, t.start) \
                 or personenkontext.organisations_spalte(text, t.start):
             i = j + 1
@@ -463,6 +501,22 @@ def _schraegstrich_namen(text: str) -> list:
     return aus
 
 
+# Abkürzung vor einer Initiale ("z. B. Regen", "u. a. Wald", "i. A. Regen"): kein Vorname
+_ABKUERZUNG_VOR_INITIALE_RE = re.compile(rf"(?<![{_KLEIN}{_GROSS}])[{_KLEIN}]\.[ \t]?$")
+
+
+def _initiale_allerwelt(text: str, m) -> bool:
+    """Initiale + Allerweltswort, das ein Familienname sein kann, mit einem Verb einer Person dahinter ("A. Regen hat am
+    Telefon den Schaden gemeldet."; Nachbesserung 11, KI-Linse der Abnahme 10) – nicht hinter einer Abkürzung ("z. B.
+    Regen") und nur ein einzelnes Wort ohne Namenszusatz."""
+    name = m.group(2)
+    if " " in name or not personenkontext.allerwelt_familienname(name, wissen):
+        return False
+    if _ABKUERZUNG_VOR_INITIALE_RE.search(text, max(0, m.start() - 4), m.start()):
+        return False
+    return personenkontext.verb_einer_person_dahinter(text, m.end())
+
+
 def _initiale_nachname(text: str) -> list:
     aus = []
     for m in _INITIALE_RE.finditer(text):
@@ -471,7 +525,7 @@ def _initiale_nachname(text: str) -> list:
         kern = teile[-1]
         mit_partikel = len(teile) > 1
         if _sicherer_nachname(kern) or (mit_partikel and _art(kern)[2]) or \
-                (mit_partikel and _nachname_moeglich(kern, streng=False)):
+                (mit_partikel and _nachname_moeglich(kern, streng=False)) or _initiale_allerwelt(text, m):
             if re.match(r"[ \t]*(?:\d|[a-zäöü])", text[m.end():m.end() + 2]) and not mit_partikel:
                 pass
             aus.append(_treffer(m.start(), m.end(), text, 0.65))

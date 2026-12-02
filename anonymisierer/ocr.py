@@ -2439,9 +2439,18 @@ def _eltern_waechter():
     threading.Thread(target=warten, daemon=True, name="Eltern-Waechter").start()
 
 
+POOL_VERWALTUNG_WARTEN_S = 5.0     # so lange wartet _pool_beenden auf den Verwaltungsfaden des Pools
+
+
 def _pool_beenden(pool, hart=False):
-    """Pool herunterfahren; hart: laufende Tesseract-Aufrufe sofort beenden (Abbruch, Zeitlimit, Ende)."""
+    """Pool herunterfahren; hart: laufende Tesseract-Aufrufe sofort beenden (Abbruch, Zeitlimit, Ende). Danach bis zu
+    POOL_VERWALTUNG_WARTEN_S auf den Verwaltungsfaden des Pools warten (Abnahme 10, A10-RB-01): läuft er beim
+    Programmende noch, schreibt concurrent.futures in seinem Beenden-Hook in dessen schon geschlossene Weckleitung
+    ("OSError: [Errno 9] Bad file descriptor"), threading._shutdown bricht ab und ein nicht-daemon Faden wie
+    „Arbeitskopien-loeschen“ räumt nicht mehr auf. Der Faden wird VOR shutdown() gemerkt – shutdown() setzt
+    _executor_manager_thread auf None, danach ist er nicht mehr erreichbar. Nicht aus dem Verwaltungsfaden selbst."""
     prozesse = list((getattr(pool, "_processes", None) or {}).values())
+    verwaltung = getattr(pool, "_executor_manager_thread", None)
     try:
         pool.shutdown(wait=False, cancel_futures=True)
     except Exception:
@@ -2452,6 +2461,11 @@ def _pool_beenden(pool, hart=False):
                 prozess.terminate()
             except Exception:
                 pass
+    if isinstance(verwaltung, threading.Thread) and verwaltung is not threading.current_thread():
+        try:
+            verwaltung.join(timeout=POOL_VERWALTUNG_WARTEN_S)
+        except Exception:
+            pass
 
 
 # Alle lebenden Dienste: beim Programmende werden ihre Arbeiter sofort beendet. concurrent.futures wartet

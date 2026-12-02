@@ -203,28 +203,38 @@ def _namen_ueber_rollen(seite, lg) -> list:
     if not ets:
         return aus
     gesehen = set()
-    for et in ets:
+    je_zelle: dict = {}       # Ergebnis je Zelle: mehrere Rollen in derselben (langen) Zelle lesen sie nur einmal
+    for et in ets:            # (Nachbesserung 11, GT-03-Restform: sonst je Rolle die ganze Zeile; Ergebnis gleich)
         zelle = lg.zelle_bei(et.start)
         if zelle is None or zelle.zeile in gesehen:
             continue
-        rest = text[zelle.start:zelle.ende]
-        # die Zelle besteht nur aus Rollenwörtern ("Mandant", "(Unterschrift Versicherungsnehmer)"); ein ausgefülltes
-        # Feld ("Versicherungsnehmer: Theodor Weber") ist keine Beschriftung einer Unterschriftszeile – die Zeile
-        # darüber ist dann eine Überschrift ("Diebstahlanzeige Kfz"), kein Name
-        if len(rest.split()) > 4 or any(c.isdigit() for c in rest) or re.search(r":[ \t]*\S", rest):
-            continue
-        h = max(zelle.hoehe, 4.0)
-        for zid in lg.zeilen_darueber(zelle.zeile, 2.2 * h):
-            for c in lg.zellen_je_zeile.get(zid, ()):
-                if ueberlappung(c.x0, c.x1, zelle.x0 - h, zelle.x1 + h) <= 0:
-                    continue
-                inhalt = text[c.start:c.ende].strip()
-                if not inhalt or any(ch.isdigit() for ch in inhalt) or firmen_beleg(inhalt):
-                    continue
-                sp = namen_spanne(text, c.start, c.ende)
-                if sp and sp.ende - sp.start >= 0.6 * len(inhalt) and (sp.bekannt or sp.woerter >= 2):
-                    aus.append((sp.start, sp.ende, "namen", text[sp.start:sp.ende] if sp.woerter > 1 else None))
-            break
+        schluessel = (zelle.start, zelle.ende, zelle.zeile, zelle.x0, zelle.x1, zelle.hoehe)
+        if schluessel not in je_zelle:
+            je_zelle[schluessel] = _namen_ueber_zelle(text, lg, zelle)
+        aus.extend(je_zelle[schluessel])
+    return aus
+
+
+def _namen_ueber_zelle(text: str, lg, zelle) -> list:
+    rest = text[zelle.start:zelle.ende]
+    # die Zelle besteht nur aus Rollenwörtern ("Mandant", "(Unterschrift Versicherungsnehmer)"); ein ausgefülltes
+    # Feld ("Versicherungsnehmer: Theodor Weber") ist keine Beschriftung einer Unterschriftszeile – die Zeile
+    # darüber ist dann eine Überschrift ("Diebstahlanzeige Kfz"), kein Name
+    if len(rest.split()) > 4 or any(c.isdigit() for c in rest) or re.search(r":[ \t]*\S", rest):
+        return []
+    aus = []
+    h = max(zelle.hoehe, 4.0)
+    for zid in lg.zeilen_darueber(zelle.zeile, 2.2 * h):
+        for c in lg.zellen_je_zeile.get(zid, ()):
+            if ueberlappung(c.x0, c.x1, zelle.x0 - h, zelle.x1 + h) <= 0:
+                continue
+            inhalt = text[c.start:c.ende].strip()
+            if not inhalt or any(ch.isdigit() for ch in inhalt) or firmen_beleg(inhalt):
+                continue
+            sp = namen_spanne(text, c.start, c.ende)
+            if sp and sp.ende - sp.start >= 0.6 * len(inhalt) and (sp.bekannt or sp.woerter >= 2):
+                aus.append((sp.start, sp.ende, "namen", text[sp.start:sp.ende] if sp.woerter > 1 else None))
+        break
     return aus
 
 

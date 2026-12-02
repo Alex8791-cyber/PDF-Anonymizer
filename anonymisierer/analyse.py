@@ -1073,17 +1073,24 @@ def _person_vorn(seite, zeile, namen: list) -> bool:
     """Beginnt die Zeile mit dem Namen einer Person (angehakte Namensstelle) – höchstens nach einem Absender-Etikett
     („Absender:“, „Vollmachtgeber:“), einer Anrede oder bis zu drei Berufs-/Betriebswörtern („Physiotherapie“) – und
     endet das erste Segment (bis „·“, „,“, „|“) mit diesem Namen, ohne Ziffern und ohne Firmenbeleg? Rollen in einer
-    Firma („Vorstand:“, „Ansprechpartner“) zählen nicht."""
+    Firma („Vorstand:“, „Ansprechpartner“) zählen nicht. namen: nach Anfang sortiert ([(start, ende)] der Seite)."""
     text = seite.text
     wissen = _wissen_modul()
-    for s, e in namen:
+    # nur Namen im ersten Segment der Zeile kommen in Frage: die erste Trennstelle der Zeile einmal gesucht und die
+    # Namen ab dem Zeilenanfang über die sortierte Liste – nicht jeder Name der Seite mit der ganzen Zeile davor
+    # (Abnahme 10, A10-LZ-01: eine lange Zeile mit vielen Namen und Anschriften wuchs quadratisch)
+    erster = _SEGMENT_TRENNER_RE.search(text, zeile.start, zeile.ende)
+    grenze = zeile.ende if erster is None else min(zeile.ende, erster.end())
+    for s, e in namen[bisect_left(namen, (zeile.start, -1)):]:
+        if s >= grenze:
+            break                         # hinter dem ersten Trenner bzw. der Zeile: nicht im ersten Segment
         if not (zeile.start <= s < zeile.ende):
             continue
+        if erster is not None and erster.start() < s and _SEGMENT_TRENNER_RE.search(text, zeile.start, s):
+            continue                      # der Name steht nicht im ersten Segment
         if not any(_bekannter_name(w, wissen) for w in _BUCHSTABEN_WORT_RE.findall(text[s:e])):
             continue                      # kein bekannter Vor- oder Nachname (z. B. eine verlesene Firmenzeile)
         davor = text[zeile.start:s]
-        if _SEGMENT_TRENNER_RE.search(davor):
-            continue                      # der Name steht nicht im ersten Segment
         if not _ABSENDER_ETIKETT_RE.match(davor) and not _kunden_etikett_davor(davor, wissen):
             woerter = davor.split()
             if (len(woerter) > 3 or any(c.isdigit() or c == ":" for c in davor) or _ROLLEN_RE.search(davor)
@@ -1166,6 +1173,8 @@ def _firmenanschriften(dok, funde: list, aktive: set) -> list:
                 namen_je_seite.setdefault(st["seite"], []).append((st["start"], st["ende"]))
     for liste in belegt.values():
         liste.sort()
+    for liste in namen_je_seite.values():
+        liste.sort()                      # _person_vorn liest die Namen einer Zeile über die sortierte Liste
     gruppen: dict = {}
     for v in vorschlaege:
         try:
@@ -1288,7 +1297,61 @@ def _organ_person_anderswo(dok, gruppe: list, spannen: list) -> bool:
     return False
 
 
-def _organe_lesbar(dok, funde: list) -> None:
+def _immer_namen(immer) -> list:
+    """[(Familienname, {Vornamen})] der Einträge der Immer-Liste (Klartext der Nutzerin; ohne Titel, Initialen und
+    Namenszusätze; „Rolf Danner“ -> ("danner", {"rolf"}), „Danner“ -> ("danner", set()))."""
+    aus = []
+    for eintrag in immer or ():
+        n, v = _organ_namensteile(str(eintrag or ""))
+        for f in n:
+            aus.append((f.casefold(), {x.casefold() for x in v}))
+    return aus
+
+
+def _organ_kurzform_treffer(text: str, zeilen: list, kundenliste=None, immer_namen=()) -> bool:
+    """Steht in einer Organzeile (zeilen: [(start, ende)] in text) ein Kunde der Kundenliste oder ein Name der
+    Immer-Liste in Kurzform (Abnahme 10, A10-L01)? Treffer ist ein Familienname der Liste mit verträglichem Vornamen
+    davor – keiner (Aufzählung, Etikett), nur Titel oder Namenszusatz („Dr. Danner“, „Prof. Dr. R. Danner“), eine
+    Initiale („R. Danner“; bei der Kundenliste nicht prüfbar, gilt als verträglich; bei der Immer-Liste mit dem
+    Anfangsbuchstaben eines Vornamens) oder derselbe Vorname. Ein anderer Vorname („Petra Danner“ zu „Rolf Danner“)
+    ist kein Treffer."""
+    kl = kundenliste if callable(getattr(kundenliste, "nachname_kunden", None)) \
+        and not getattr(kundenliste, "attrappe", False) else None
+    if kl is None and not immer_namen:
+        return False
+    for zs, ze in zeilen:
+        for m in re.finditer(r"[^\W\d_][\w'’\-]*", text[zs:ze]):
+            w = m.group(0).strip("'’-")
+            if len(w) < 2 or not w[0].isupper() or w.casefold() in _ORGAN_TITEL or w.casefold() in PARTIKEL:
+                continue
+            kunden = kl.nachname_kunden(w) if kl is not None else set()
+            vornamen_immer = [v for f, v in immer_namen if f == w.casefold()]
+            if not kunden and not vornamen_immer:
+                continue
+            davor = text[zs:zs + m.start()].rstrip()
+            while True:                                 # Titel und Namenszusätze vor dem Namen überspringen
+                t = re.search(r"(\S+)$", davor)
+                if not t or t.group(1).rstrip(".").casefold() not in (_ORGAN_TITEL | PARTIKEL) \
+                        and not re.fullmatch(r"(?i)(?:dipl\.-?\w*\.?|h\.\s?c\.|dr\.-?\w*\.?)", t.group(1)):
+                    break
+                davor = davor[:t.start()].rstrip()
+            t = re.search(r"(\S+)$", davor)
+            vorher = t.group(1) if t else ""
+            initiale = re.fullmatch(r"([^\W\d_])\.(?:-?[^\W\d_]\.)?", vorher)
+            if not vorher or vorher[-1] in ",;:·|•(/&+-–" or not vorher[0].isupper():
+                return True                             # kein Vorname davor (Aufzählung, Etikett, „und“)
+            if initiale:
+                if kunden or any(not v or any(x[:1] == initiale.group(1).casefold() for x in v)
+                                 for v in vornamen_immer):
+                    return True
+                continue
+            if (kunden and kl.vorname_passt(kunden, vorher)) or any(
+                    not v or vorher.casefold() in v for v in vornamen_immer):
+                return True
+    return False
+
+
+def _organe_lesbar(dok, funde: list, kundenliste=None, immer=()) -> None:
     """Entscheidung Nr. 6 (eng, Nachbesserung 10): Namen von Vorstand, Aufsichtsrat und Geschäftsführung in den
     Pflichtangaben eines Unternehmens bleiben lesbar – als abgewählt angebotene Funde (HINWEIS_ORGAN, Quelle
     struktur.organ; die Nutzerin kann sie anhaken), ohne Meldung. Nur wenn ALLES gilt: jede Stelle der Person steht in
@@ -1296,8 +1359,10 @@ def _organe_lesbar(dok, funde: list) -> None:
     Organ-Etikett), nicht in einem Formularfeld, nicht in einem Nebenkanal und nicht in einer Zeile der
     Texterkennung (_organ_ocr_zeilen); kein Treffer der Kundenliste oder der Immer-Liste; dieselbe Person steht in
     keiner Schreibweise anderswo im Dokument (_organ_person_anderswo). Steht ein Treffer der Kunden- oder Immer-Liste
-    selbst in einer Organzeile des Dokuments (_organ_zeilen), gibt die Regel im ganzen Dokument nichts frei. Sonst
-    bleibt der Name angehakt geschwärzt."""
+    selbst in einer Organzeile des Dokuments (_organ_zeilen) – auch in Kurzform („R. Danner“, „Dr. Danner“ zu „Rolf
+    Danner“, _organ_kurzform_treffer; kundenliste, immer: die des Laufs) –, gibt die Regel im ganzen Dokument nichts
+    frei und vermerkt das am Dokument (dok.organ_gesperrt): die Selbstkontrolle behält dann auch dort ihren Verdacht
+    (Abnahme 10, A10-L01). Sonst bleibt der Name angehakt geschwärzt."""
     if getattr(dok, "nebenkanal", False):
         return
     textmodell = bool(getattr(dok, "aus_text", False))
@@ -1320,6 +1385,22 @@ def _organe_lesbar(dok, funde: list) -> None:
               and not any(za < b and a < ze for za, ze in ocr_zeilen)]          # Bildbereich der Texterkennung: nie
         if sp:
             spannen[nr] = sp
+    nie = [(st["seite"], st["start"], st["ende"]) for f in funde
+           if _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()) for st in f.get("stellen") or ()]
+    # Nachbesserung 10, Runde 2 (Torverletzung V-NR6-01): Steht ein Kunde (Kundenliste) oder ein Wert der Immer-Liste
+    # selbst in einer Organzeile, betrifft der Organblock einen Kunden – mit den übrigen Organen und der Firma ließe er
+    # sich wiederfinden. Dann gibt Nr. 6 im ganzen Dokument keinen Organnamen frei (Rücknahme der Freigabe, nur
+    # Verschärfung); die Kundin selbst ist ohnehin überall geschwärzt (Nr. 6 Satz 2). Abnahme 10 (A10-L01): auch in
+    # Kurzform („R. Danner“ zu „Rolf Danner“), und die Selbstkontrolle behält ihren Verdacht (dok.organ_gesperrt).
+    immer_namen = _immer_namen(immer) if organ_zeilen else []
+    if any(a < e and s < b for n, s, e in nie for a, b in organ_zeilen.get(n, ())) or any(
+            _organ_kurzform_treffer(dok.seiten[n].text or "", z, kundenliste, immer_namen)
+            for n, z in organ_zeilen.items()):
+        try:
+            dok.organ_gesperrt = True
+        except AttributeError:                          # Modell ohne eigene Attribute (Attrappe): nur nichts frei
+            pass
+        return
     if not spannen:
         return
     global_spannen = [(dok.global_(nr, a), dok.global_(nr, b)) for nr, sp in spannen.items() for a, b in sp]
@@ -1331,14 +1412,6 @@ def _organe_lesbar(dok, funde: list) -> None:
     for f in funde:
         if f.get("kategorie") == "namen" and f.get("stellen"):
             personen.setdefault(f.get("ersatz") or f.get("text"), []).append(f)
-    nie = [(st["seite"], st["start"], st["ende"]) for f in funde
-           if _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()) for st in f.get("stellen") or ()]
-    # Nachbesserung 10, Runde 2 (Torverletzung V-NR6-01): Steht ein Kunde (Kundenliste) oder ein Wert der Immer-Liste
-    # selbst in einer Organzeile, betrifft der Organblock einen Kunden – mit den übrigen Organen und der Firma ließe er
-    # sich wiederfinden. Dann gibt Nr. 6 im ganzen Dokument keinen Organnamen frei (Rücknahme der Freigabe, nur
-    # Verschärfung); die Kundin selbst ist ohnehin überall geschwärzt (Nr. 6 Satz 2).
-    if any(a < e and s < b for n, s, e in nie for a, b in organ_zeilen.get(n, ())):
-        return
     for gruppe in personen.values():
         stellen = [st for f in gruppe for st in f["stellen"]]
         if not stellen or not all(im_organ(st) for st in stellen):
@@ -1760,7 +1833,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
             funde[-1]["_klasse"] = klasse
             funde[-1]["_nur_ohne"] = eintrag["klassen"] - {"neutral"} == {"ohne"}
     if angebote:
-        _organe_lesbar(dok, funde)                   # Entscheidung Nr. 6: Organe in Pflichtangaben lesbar – vor dem
+        _organe_lesbar(dok, funde, kundenliste, immer_schwaerzen)   # Entscheidung Nr. 6: Organe lesbar – vor dem
         #                                              Personenbezug der Gesundheitsdaten (Organe zählen nicht, GU-06)
     funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel = _gesundheit_einordnen(funde, vermutet_anbieten)
     angeboten |= gesund_angeboten

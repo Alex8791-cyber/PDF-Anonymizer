@@ -415,6 +415,7 @@ def _plz_ort_bereinigen(dok, t: Treffer):
 def firmen_filter(dok, treffer: list, kategorie: str) -> list:
     """Muster-Treffer ohne Firmenanschriften und Fehlgriffe."""
     aus = []
+    privat_index: dict = {}                 # je Zeile einmal (Nachbesserung 11, A10-LZ-01: sonst je Treffer die ganze Zeile)
     for t in treffer:
         if kategorie == "plzort":
             t = _plz_ort_bereinigen(dok, t)
@@ -429,7 +430,8 @@ def firmen_filter(dok, treffer: list, kategorie: str) -> list:
             continue
         fk = firmenkontext(seite)
         bis = min(t.ende - dok.seiten_start[nr], zeile.ende)
-        if fk.firma(zeile.id, bis) and not _privat_davor(seite.text, zeile.start, lokal):
+        if fk.firma(zeile.id, bis) and not _privat_davor(seite.text, zeile.start, lokal,
+                                                          _privat_index(privat_index, nr, seite.text, zeile)):
             if not _bekannte_organisation(fk, zeile.id):
                 _vorschlag(dok, t.start, t.ende, t.kategorie, "vermutlich Firmenanschrift – nicht geschwärzt")
             continue
@@ -445,10 +447,48 @@ _PRIVAT_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:wohnhaft|wohnt|wohnend|p
                               r"wohnsitz|wohnanschrift|meldeanschrift|heimanschrift)(?![\wäöüß])")
 
 
-def _privat_davor(text: str, zeilen_anfang: int, pos: int) -> bool:
+_ABSCHNITT_TRENNER_RE = re.compile(r"[·|;\t]")
+_PRIVAT_WORT_MAX = 20                       # längstes Wort von _PRIVAT_DAVOR_RE: 15 Zeichen
+
+
+class _PrivatZeile:
+    """Abschnittstrenner und „wohnhaft“/„privat“-Wörter einer Zeile, einmal gesucht (Nachbesserung 11, A10-LZ-01).
+    Die Wörter bestehen nur aus Buchstaben und sind beidseits von Nicht-Wortzeichen begrenzt: ein Treffer der ganzen
+    Zeile, der vor der Anschrift endet, ist derselbe wie im Abschnitt davor; Treffer, die bis an die Anschrift reichen,
+    sucht _privat_davor im kurzen Fenster davor."""
+    __slots__ = ("anfang", "ende", "trenner", "anfaenge", "enden")
+
+    def __init__(self, text: str, anfang: int, ende: int):
+        zeile = text[anfang:ende]
+        self.anfang, self.ende = anfang, ende
+        self.trenner = [anfang + m.start() for m in _ABSCHNITT_TRENNER_RE.finditer(zeile)]
+        treffer = [(anfang + m.start(), anfang + m.end()) for m in _PRIVAT_DAVOR_RE.finditer(zeile)]
+        self.anfaenge = [s for s, _ in treffer]
+        self.enden = [e for _, e in treffer]
+
+
+def _privat_index(cache: dict, nr: int, text: str, zeile) -> _PrivatZeile:
+    schluessel = (nr, zeile.start)
+    idx = cache.get(schluessel)
+    if idx is None:
+        idx = cache[schluessel] = _PrivatZeile(text, zeile.start, zeile.ende)
+    return idx
+
+
+def _privat_davor(text: str, zeilen_anfang: int, pos: int, index: "_PrivatZeile | None" = None) -> bool:
     """Steht im Abschnitt der Zeile vor der Anschrift (ab dem letzten ·, |, ; oder Tabulator) „wohnhaft“, „privat“,
-    „Wohnsitz“ …?"""
-    return _PRIVAT_DAVOR_RE.search(re.split(r"[·|;\t]", text[zeilen_anfang:pos])[-1]) is not None
+    „Wohnsitz“ …? Mit `index` (dieselbe Zeile) ohne erneutes Lesen der ganzen Zeile, Ergebnis gleich."""
+    if index is None or index.anfang != zeilen_anfang or not (zeilen_anfang <= pos <= index.ende):
+        return _PRIVAT_DAVOR_RE.search(_ABSCHNITT_TRENNER_RE.split(text[zeilen_anfang:pos])[-1]) is not None
+    i = bisect.bisect_left(index.trenner, pos)
+    a = index.trenner[i - 1] + 1 if i else zeilen_anfang
+    j = bisect.bisect_left(index.anfaenge, a)
+    if j < len(index.anfaenge) and index.enden[j] < pos:
+        return True
+    w0 = max(a, pos - _PRIVAT_WORT_MAX)
+    if w0 == zeilen_anfang:
+        return _PRIVAT_DAVOR_RE.search(text[zeilen_anfang:pos]) is not None
+    return _PRIVAT_DAVOR_RE.search(text, w0, pos) is not None
 
 
 def _bekannte_organisation(fk: _Firmenkontext, zid: int) -> bool:

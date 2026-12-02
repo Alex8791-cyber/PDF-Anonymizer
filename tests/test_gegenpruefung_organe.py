@@ -119,15 +119,24 @@ def _kunde_brief(signatur, fuss_organ, satz="hiermit kündigen wir den Vertrag z
     # mehrspaltige Fußzeile, Etikett und Namen in derselben Zeile (Spaltentrenner)
     (BRIEF + "Alpenland Versicherung AG\t\tVorstand: Dr. Bernd Wallner, Sabine Ortlieb\t\tAmtsgericht München "
              "HRB 12345", ["Wallner", "Ortlieb"]),
-    # persönlich haftende Gesellschafterin einer KG mit Handelsregister
-    (BRIEF + "Huber Spedition GmbH & Co. KG · Amtsgericht Rosenheim HRA 5512\nPersönlich haftende Gesellschafterin: "
-             "Dr. Agnes Rautenberg", ["Rautenberg"]),
 ])
 def test_organe_in_echten_pflichtangaben_bleiben_lesbar_ohne_meldung(text, organe):
     for abgewaehlt in (True, False):          # Schwärzung (mit abgewählten Stellen) und reine Selbstkontrolle
         z = _zustaende(text, organe + ["Seefeld"] if "Seefeld" in text else organe, abgewaehlt=abgewaehlt)
         assert all(z[o] == "frei" for o in organe), (abgewaehlt, z)
         assert z.get("Seefeld", "weg") == "weg", z
+
+
+@braucht_modell
+def test_persoenlich_haftende_gesellschafterin_bleibt_geschwaerzt():
+    """Nachbesserung 11 (Abnahme 10, A10-P05): die persönlich haftende Gesellschafterin einer KG ist kein Organ nach
+    Nr. 6 (Vorstand, Aufsichtsrat, Geschäftsführung) – geschwärzt wie auf 0.9.0 und 4925503. Bis Nachbesserung 10 stand
+    dieser Fall unter den lesbaren Organen."""
+    text = (BRIEF + "Huber Spedition GmbH & Co. KG · Amtsgericht Rosenheim HRA 5512\nPersönlich haftende "
+                    "Gesellschafterin: Dr. Agnes Rautenberg")
+    for abgewaehlt in (True, False):
+        assert _zustaende(text, ["Rautenberg", "Seefeld"], abgewaehlt=abgewaehlt) == {"Rautenberg": "weg",
+                                                                                      "Seefeld": "weg"}
 
 
 @braucht_modell

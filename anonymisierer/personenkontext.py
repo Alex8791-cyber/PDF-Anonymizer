@@ -245,6 +245,38 @@ def namensgestalt(wort: str, wissen=None) -> bool:
     return len(w) >= 7 and bool(_NACHNAMEN_ENDUNG_RE.search(w.casefold())) and not _SUBSTANTIV_ENDUNG_RE.search(w)
 
 
+def allerwelt_familienname(wort: str, wissen=None) -> bool:
+    """Kann ein Allerweltswort zugleich ein Familienname sein ("Regen", "Wald", "Morgen", "Wasser", "Sonne")? Ein
+    großgeschriebenes Wort aus Buchstaben (3–14) der Liste der Allerweltswörter ohne Substantiv-Endung ("Leistungen",
+    "Versicherung"), kein Kompositum mit einem Allerweltswort als Grundwort ("Wasserschaden"), kein Berufs-, Orts-,
+    Anrede-, Titel-, Etikett-, Personen-, Familien-, Lage- oder Organisationswort. Ein solches Wort ist in einer
+    namenstypischen Lage ein möglicher Familienname (Nachbesserung 11, Abnahme 10 KI-Linse: „A. Regen“, „Regen, Anna“,
+    „Familie Regen“): geschwärzt, wo die Lage den Namen belegt (Initiale oder Vorname davor, „Name, Vorname“), sonst
+    gemeldet – eine Regel für die Erkennung (detektoren/wissen_namen.py) und die Selbstkontrolle (restrisiko.py)."""
+    w = (wort or "").strip()
+    if not 3 <= len(w) <= 14 or not w.isalpha() or not w[0].isupper() or w.isupper() or _SUBSTANTIV_ENDUNG_RE.search(w):
+        return False
+    k = w.casefold()
+    if k in _LAGE_ADVERB or k in _KEIN_NAME_VERWEIS or _org_gestalt(w) or _ROLLEN_ZUSATZ_RE.fullmatch(w) \
+            or ist_personenwort(w) or FAMILIE_RE.fullmatch(w):
+        return False
+    wissen = _wissen_oder_modul(wissen)
+    if wissen is None:
+        return False
+    try:
+        if not wissen.ist_allerweltswort(w) or wissen.ist_beruf(w) or wissen.ist_ort(w) or wissen.ist_anrede_titel(w) \
+                or wissen.ist_allowlist(w):
+            return False
+        if any(wissen.index(f"etiketten_{art}").eintrag_fuer(w) is not None for art in wissen.ETIKETTEN_ARTEN):
+            return False
+        for i in range(3, len(w) - 2):                  # "Wasserschaden" = Wasser + Schaden: kein Familienname
+            if wissen.ist_allerweltswort(w[i].upper() + w[i + 1:]):
+                return False
+    except Exception:  # pragma: no cover - Wissensbasis beschädigt
+        return False
+    return True
+
+
 def _sachteil(w: str, wissen) -> bool:
     """Ist der Teil eines Doppelworts ein Sachwort: Allerwelts-, Orts-, Berufs- oder Etikettwort, Substantiv-Endung?"""
     try:
@@ -790,6 +822,7 @@ def personenwort_kandidaten(text: str, wissen=None, beruf_nachname: bool = False
 # Zeitwörter hinter einem Personenwort ("Nachbar Morgen kommt vorbei"): eine Zeitangabe oder ein Name – nur gemeldet
 _ZEITWORT = frozenset("morgen heute gestern abend mittag nachmittag vormittag nacht früh frueh bald später spaeter jetzt "
                       "sofort gleich nachher vorhin".split())
+ZEITWOERTER = _ZEITWORT
 # Zusatz einer Rolle statt eines Namens hinter einem Personenwort: Stockwerk oder Gebäudeteil ("Mieter Erdgeschoss",
 # "Mieter Souterrain"), Kanal ("Mitarbeiter Hotline"), Sparte, Kundengruppe oder Gewerk ("Kunde Gewerbe", "Monteur
 # Fernwärme") – wie Abteilungen und Firmenrollen (_ORG_GESTALT_RE) kein Familienname (Abnahme 4 AB4U-01)
@@ -1067,6 +1100,118 @@ def aussage_hinter_doppelpunkt(text: str, ende: int, wort: str = "") -> bool:
     if not rest.lstrip(" \t").startswith(":") or (wort and _LAGE_GRUNDWORT_RE.search(wort)):
         return False
     return _AUSSAGE_HINTER_DOPPELPUNKT_RE.match(text, text.find(":", ende) + 1) is not None
+
+
+# Namenstypische Lagen eines Allerweltsworts, das ein Familienname sein kann (allerwelt_familienname; Nachbesserung 11,
+# KI-Linse der Abnahme 10 – auf allen Bezugsständen still): Initiale davor ("A. Regen"), Vorname davor ("Anna Regen";
+# ein unbekanntes Wort am Satzanfang mit einem Verb einer Person dahinter: "Kreszenz Regen hat … gemeldet"), ", Vorname"
+# bzw. ein Personen-Platzhalter dahinter ("Regen, Anna", "Wald, [PERSON A]"), "Familie" davor, allein im
+# Unterschriftsblock unter einer Grußformel, als Hausname hinter "beim" mit einem Gebäude des Hofs dahinter ("beim Wald im
+# Stall"). Nicht: "Gestern Regen, heute Sonne", "Familie und Beruf", "Am Morgen", "z. B. Regen", Gliederungen ("A. …",
+# "B. …").
+_NL_WORT = r"([A-ZÄÖÜ][a-zäöüß]{2,13})(?![\wäöüß\-])"
+_NL_INITIALE_RE = re.compile(r"(?<![\wäöüß.])([A-ZÄÖÜ])\.[ \t]?(?:[A-ZÄÖÜ]\.[ \t]?)?" + _NL_WORT)
+_NL_ABKUERZUNG_DAVOR_RE = re.compile(r"(?<![\wäöüß])[a-zäöü]\.[ \t]?$")
+_NL_GLIEDERUNG_RE = re.compile(r"(?m)^[ \t]*([A-ZÄÖÜ])\.[ \t]")
+_NL_PAAR_RE = re.compile(r"(?<![\wäöüß\-.])(?=([A-ZÄÖÜ][a-zäöüß]{2,14})[ ]" + _NL_WORT + ")")    # überlappend
+_NL_KOMMA_RE = re.compile(r"(?<![\wäöüß\-.])" + _NL_WORT + r"[ \t]*,[ \t]*(?:([A-ZÄÖÜ][a-zäöüß]{2,14})(?![\wäöüß\-])|"
+                          r"\[(?:PERSON|VORNAME|NAME|P)\b[^\]\n]{0,12}\])")
+_NL_FAMILIE_RE = re.compile(r"(?<![\wäöüß\-])Familie[ ]{1,2}" + _NL_WORT + r"(?![ \t]*:)")
+_NL_HOF_RE = re.compile(r"(?i:(?<![\wäöüß])beim)[ ]{1,2}" + _NL_WORT +
+                        r"(?=[ \t]+(?:im|in[ \t]+der|in[ \t]+dem|auf[ \t]+dem|am|hinterm|hinter[ \t]+dem|neben[ \t]+dem|"
+                        r"vor[ \t]+dem|vorm)[ \t]+(?:Stall|Stadel|Scheune|Tenne|Schuppen|Hof|Hofstelle|Anwesen|"
+                        r"Austragshaus|Heustadel|Kuhstall|Pferdestall|Holzschuppen|Wohnhaus|Bauernhaus)(?![\wäöüß]))")
+_NL_UNTERSCHRIFT_RE = re.compile(r"[ \t]*(?:(?:i\.[ \t]?[AV]\.|ppa\.|pp\.)[ \t]*)?(?:[A-ZÄÖÜ]\.[ \t]?)?"
+                                 + _NL_WORT + r"[ \t]*")
+
+
+def allerwelt_namenslagen(text: str, wissen=None) -> list:
+    """(start, ende, grund) der Allerweltswörter, die ein Familienname sein können (allerwelt_familienname), in einer
+    namenstypischen Lage (siehe oben) – für die Selbstkontrolle, die sie meldet (Grundsatz P2: Alltagswort oder
+    Familienname; geschwärzt hat die Erkennung dort, wo die Lage den Namen belegt: Initiale mit Verb einer Person,
+    sicherer Vorname, "Name, Vorname"). Die Gliederungsbuchstaben einer Aufzählung ("A. Beitrag", "B. Anlage": in
+    mehreren Zeilen benachbarte Buchstaben am Zeilenanfang) sind keine Initialen."""
+    if not text:
+        return []
+    wissen = _wissen_oder_modul(wissen)
+    if wissen is None:
+        return []
+    aus = []
+
+    def kandidat(m, g=1) -> bool:
+        return allerwelt_familienname(m.group(g), wissen)
+
+    def vorname_sicher(w: str) -> bool:
+        try:
+            return wissen.ist_vorname(w) and not wissen.ist_vorname_mehrdeutig(w) and not wissen.ist_allerweltswort(w)
+        except Exception:  # pragma: no cover - Wissensbasis beschädigt
+            return False
+    if "." in text:
+        gliederung = {m.group(1) for m in _NL_GLIEDERUNG_RE.finditer(text)}
+        for m in _NL_INITIALE_RE.finditer(text):
+            if not kandidat(m, 2) or _NL_ABKUERZUNG_DAVOR_RE.search(text, max(0, m.start() - 4), m.start()):
+                continue
+            b = m.group(1)
+            zeilenanfang = not text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip()
+            if zeilenanfang and (chr(ord(b) - 1) in gliederung or chr(ord(b) + 1) in gliederung):
+                continue                                # Gliederung "A. …" ⏎ "B. …"
+            aus.append((m.start(2), m.end(2), "möglicher Familienname hinter einer Initiale (zugleich gewöhnliches Wort)"))
+    for m in _NL_PAAR_RE.finditer(text):
+        if not kandidat(m, 2):
+            continue
+        vor = m.group(1)
+        if vorname_sicher(vor):
+            aus.append((m.start(2), m.end(2), "möglicher Familienname hinter einem Vornamen (zugleich gewöhnliches "
+                                              "Wort)"))
+        elif _satzanfang(text, m.start()) and verb_einer_person_dahinter(text, m.end(2)) \
+                and _unbekannter_vorname(vor, wissen):
+            aus.append((m.start(1), m.end(2), "Vor- und Familienname am Satzanfang mit Verb einer Person (zugleich "
+                                              "gewöhnliches Wort)"))
+    if "," in text:
+        for m in _NL_KOMMA_RE.finditer(text):
+            if kandidat(m) and (m.group(2) is None or vorname_sicher(m.group(2))):
+                aus.append((m.start(1), m.end(1), "möglicher Familienname vor einem Vornamen (zugleich gewöhnliches "
+                                                  "Wort)"))
+    if "Familie" in text:
+        for m in _NL_FAMILIE_RE.finditer(text):
+            if kandidat(m):
+                aus.append((m.start(1), m.end(1), "möglicher Familienname hinter »Familie« (zugleich gewöhnliches "
+                                                  "Wort)"))
+    if "eim" in text:
+        for m in _NL_HOF_RE.finditer(text):
+            w = m.group(1)
+            if kandidat(m) and not (len(w) >= 7 and w.endswith("en")):     # nicht "beim Einparken in der Garage"
+                aus.append((m.start(1), m.end(1), "möglicher Hausname hinter »beim« (zugleich gewöhnliches Wort)"))
+    # allein in einer Zeile des Unterschriftsblocks (bis zu drei nicht leere Zeilen unter einer Grußformel)
+    pos, gruss_rest = 0, 0
+    for zeile in text.split("\n"):
+        if zeile.strip():
+            if gruss_rest > 0:
+                m = _NL_UNTERSCHRIFT_RE.fullmatch(zeile)
+                if m and kandidat(m):
+                    aus.append((pos + m.start(1), pos + m.end(1), "möglicher Name im Unterschriftsblock (zugleich "
+                                                                  "gewöhnliches Wort)"))
+                gruss_rest -= 1
+            if ist_gruss_zeile(zeile):
+                gruss_rest = 3
+        pos += len(zeile) + 1
+    return sorted(set(aus))
+
+
+def _unbekannter_vorname(w: str, wissen) -> bool:
+    """Kann ein großgeschriebenes Wort ohne Eintrag in der Wissensbasis ein Vorname sein ("Kreszenz")? Kein Allerwelts-,
+    Berufs-, Orts-, Etikett-, Anrede- oder Personenwort, keine Beugungsendung eines Adjektivs ("Starker", "Heftiger
+    Regen"), keine Substantiv-Endung."""
+    if not 4 <= len(w) <= 14 or not w.isalpha() or re.search(r"(?:e|en|er|es|em)$", w) \
+            or _SUBSTANTIV_ENDUNG_RE.search(w) or w.casefold() in _ZEITWORT or ist_personenwort(w):
+        return False
+    try:
+        if wissen.ist_vorname(w) or wissen.ist_nachname(w) or wissen.ist_allerweltswort(w) or wissen.ist_beruf(w) \
+                or wissen.ist_ort(w) or wissen.ist_anrede_titel(w) or wissen.ist_allowlist(w):
+            return False
+        return not any(wissen.index(f"etiketten_{art}").eintrag_fuer(w) is not None for art in wissen.ETIKETTEN_ARTEN)
+    except Exception:  # pragma: no cover - Wissensbasis beschädigt
+        return False
 
 
 def personenwort_allerwelt(text: str, wissen=None) -> list:
@@ -2376,22 +2521,40 @@ def gemeinschaft_namen(text: str, sachwort) -> list:
 # Dieselbe Person anderswo, Kundenliste, Immer-Liste, Formularfelder und Nebenkanäle prüft analyse._organe_lesbar.
 # ----------------------------------------------------------------------
 _SPALTENTRENNER = "\t\t"                # wie seitenmodell.SPALTENTRENNER (kein Import: Seitenmodell braucht fitz)
-# Etikett eines echten Organs mit Doppelpunkt („Vorstand:“, „Vorsitzender des Aufsichtsrats:“, „Geschäftsführer:“,
-# „Persönlich haftende Gesellschafterin:“) – nicht Inhaber, Prokura, Ansprechpartner, Datenschutzbeauftragte,
-# Geschäftsleitung oder Verwaltungsrat (keine Organe nach Nr. 6; Inhaber ist die Person selbst)
+# Etikett eines echten Organs mit Doppelpunkt („Vorstand:“, „Vorsitzender des Aufsichtsrats:“, „Geschäftsführer:“)
+# – nicht Inhaber, Prokura, Ansprechpartner, Datenschutzbeauftragte, Geschäftsleitung, Verwaltungsrat und nicht
+# persönlich haftende Gesellschafter (keine Organe nach Nr. 6; Inhaber und Komplementär sind die Person selbst – die
+# Freigabe der Nachbesserung 10 ist zurückgenommen, Abnahme 10 A10-P05)
 ORGAN_ETIKETT_RE = re.compile(
     r"(?<![^\W\d_])(?:Vorstand|Vorstände|Vorstandes|Vorstands|Vorstandsvorsitzende[r]?|Vorstandsvorsitz|"
     r"Vorsitzende[r]?[ \t]+des[ \t]+(?:Vorstands|Vorstandes|Aufsichtsrats|Aufsichtsrates|AR)|"
     r"Vorsitz[ \t]+(?:des[ \t]+)?(?:Aufsichtsrats?|Aufsichtsrates|Vorstands?)|Aufsichtsrat|Aufsichtsrats|"
-    r"Aufsichtsratsvorsitzende[r]?|Aufsichtsratsvorsitz|Geschäftsführer(?:in|innen)?|Geschäftsführung|"
-    r"persönlich[ \t]+haftende[r]?[ \t]+Gesellschafter(?:in)?)[ \t]*(?:\([^)\n]{0,20}\))?[ \t]*:", re.IGNORECASE)
+    r"Aufsichtsratsvorsitzende[r]?|Aufsichtsratsvorsitz|Geschäftsführer(?:in|innen)?|Geschäftsführung)"
+    r"[ \t]*(?:\([^)\n]{0,20}\))?[ \t]*:", re.IGNORECASE)
 # Pflichtangaben eines Unternehmens (ohne das Organ-Etikett selbst): erst damit ist die Zeile die Pflichtangabe und kein
-# Formularfeld („Geschäftsführer: …“ in einem Antrag)
+# Formularfeld („Geschäftsführer: …“ in einem Antrag) – wie in 0.9.0, ohne die Kürzel VR, GnR, PR (A10-P05)
 _PFLICHTANGABE_RE = re.compile(
     r"(?i)(?<![\w])(?:Registergericht|Handelsregister|Amtsgericht|Sitz[ \t]+(?:der[ \t]+Gesellschaft|und[ \t]+"
     r"Registergericht)|HR[ \t]?[AB](?![a-zäöüß])[ \t.:]{0,2}\d|U[ \t]?St[ \t.-]{0,2}[I1l][dD]|Umsatzsteuer[ \t-]?Id|"
-    r"BaFin|Vermittlerregister|Vereinsregister|Genossenschaftsregister|Partnerschaftsregister|"
-    r"(?:VR|GnR|PR)(?![a-zäöüß])[ \t.:]{0,2}\d)")
+    r"BaFin|Vermittlerregister|Vereinsregister|Genossenschaftsregister)")
+# Merkmale einer Organisation, deren Organe Nr. 6 nicht sicher meint (Abnahme 10, A10-P05: Nr. 6 gilt für Vorstand,
+# Aufsichtsrat und Geschäftsführung eines Unternehmens): eingetragener Verein, Genossenschaft und
+# Partnerschaftsgesellschaft – Rechtsform, Register und Registernummer („e. V.“, „eG“, „VR 4433“, „GnR 88“, „PR 1234“,
+# „Vereinsregister“, „Turnverein“, „Wohnungsbaugenossenschaft“). Ein Versicherungsverein auf Gegenseitigkeit ist ein
+# Unternehmen (Handelsregister B) und zählt nicht dazu. Steht so ein Merkmal im Block, gibt Nr. 6 dort nichts frei.
+_ORGAN_KEIN_UNTERNEHMEN_RE = re.compile(
+    r"(?<![^\W\d_])(?:e\.[ \t]?[VG]\.|(?:eG|eV|PartG(?:[ \t]*mbB)?)(?![^\W\d_])|"
+    r"(?:VR|GnR|PR)(?![^\W\d_])[ \t.:\-]{0,3}(?:Nr\.?[ \t]*)?\d)"
+    r"|(?i:(?<![^\W\d_])(?:eingetragene[rn]?[ \t]+(?:Verein|Genossenschaft)|Vereinsregister|Genossenschaftsregister|"
+    r"Partnerschaftsregister|Partnerschaftsgesellschaft|Partnerschaft[ \t]+mbB|"
+    r"(?![^\W\d_]*versicherungsverein)[^\W\d_]*verein(?:e|en|es|s)?|[^\W\d_]*genossenschaft(?:en)?)"
+    r"(?![^\W\d_]))")
+# Merkmale eines Unternehmens (Rechtsform einer Kapitalgesellschaft oder eines Versicherungsvereins, Handelsregister):
+# ein Block ohne eigenes solches Merkmal gehört nicht sicher einem Unternehmen, wenn die Seite sonst einen Verein, eine
+# Genossenschaft oder eine Partnerschaft nennt (Briefkopf „Turnverein Bergheim e. V.“, Fuß nur „Amtsgericht Köln“)
+_ORGAN_UNTERNEHMEN_RE = re.compile(
+    r"(?<![^\W\d_])(?:AG|SE|KGaA|GmbH|gGmbH|mbH|UG|VVaG|V\.[ \t]?V\.[ \t]?a\.[ \t]?G\.|a\.[ \t]?G\.)(?![^\W\d_])"
+    r"|(?i:(?<![^\W\d_])(?:HR[ \t]?[AB](?![^\W\d_])[ \t.:]{0,2}\d|Handelsregister|Sitz[ \t]+der[ \t]+Gesellschaft))")
 # Personenmerkmale: dann ist es eine Angabe ÜBER die Person (Antrag, Gesellschafterliste, Krankmeldung), keine
 # Pflichtangabe
 _ORGAN_PERSONENMERKMAL_RE = re.compile(
@@ -2572,6 +2735,25 @@ def _organ_block_fremd(text: str, block: list) -> bool:
     return False
 
 
+def _organ_kein_unternehmen(text: str, block: list) -> bool:
+    """Gehört der Block nicht sicher einem Unternehmen (Abnahme 10, A10-P05)? Ja, wenn der Block selbst einen Verein,
+    eine Genossenschaft oder eine Partnerschaftsgesellschaft nennt (_ORGAN_KEIN_UNTERNEHMEN_RE: Rechtsform, Register,
+    Registernummer) – oder wenn die Seite das außerhalb des Blocks tut und der Block selbst kein Merkmal eines
+    Unternehmens trägt (_ORGAN_UNTERNEHMEN_RE: Rechtsform einer Kapitalgesellschaft oder eines Versicherungsvereins,
+    Handelsregister). Dann gibt Nr. 6 dort nichts frei: der Name bleibt geschwärzt wie vor der Entscheidung."""
+    spannen = sorted((zs, ze) for reihe in block for zs, ze in reihe)
+    if any(_ORGAN_KEIN_UNTERNEHMEN_RE.search(text, zs, ze) for zs, ze in spannen):
+        return True
+    if any(_ORGAN_UNTERNEHMEN_RE.search(text, zs, ze) for zs, ze in spannen):
+        return False
+    pos = 0
+    for zs, ze in spannen + [(len(text), len(text))]:
+        if zs > pos and _ORGAN_KEIN_UNTERNEHMEN_RE.search(text, pos, zs):
+            return True
+        pos = max(pos, ze)
+    return False
+
+
 def _organ_bloecke_text(text: str) -> list:
     """Textmodell: erster und letzter Block (Leerzeilen trennen), nur bei mindestens zwei Blöcken und höchstens
     _ORGAN_BLOCK_ZEILEN Zeilen; je Zeile eine Reihe [(start, ende)]."""
@@ -2639,7 +2821,7 @@ def organ_spannen(text: str, seite=None, textmodell: bool = False) -> list:
     aus = []
     for block in bloecke:
         if not any(ORGAN_ETIKETT_RE.search(text, zs, ze) for reihe in block for zs, ze in reihe) \
-                or _organ_block_fremd(text, block):
+                or _organ_block_fremd(text, block) or _organ_kein_unternehmen(text, block):
             continue
         for k, reihe in enumerate(block):
             nachbarn = block[max(0, k - 1):k + 2]
