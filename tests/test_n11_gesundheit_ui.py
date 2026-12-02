@@ -516,6 +516,37 @@ def test_ue02_nur_organe_bleibt_angebot(text):
     assert _zustand_in(funde, wert) == "angeboten", (_gesund(funde), wk.organ_zonen(text))
 
 
+T04_VOLL = T04.replace("Vorsorge:", "Heilpraktiker: Akupunktur, Homöopathie und Osteopathie bis 800 EUR je Jahr.\n"
+                       "Sehhilfen: Brillen und Kontaktlinsen bis 250 EUR in zwei Jahren.\nVorsorge:", 1)
+
+
+def test_ue02_t04_heilpraktikerzeile_ist_kein_name():
+    """Korpus t04 (A10-UE-02 „Klären, warum Schutzimpfungen als sicher gilt“): „Schutzimpfungen“ war nur vermutet; der
+    Personenbezug kam von einem Fehlfund – „Heilpraktiker: Akupunktur, Homöopathie“ las die Namenserkennung als Name,
+    weil „Homöopathie“ nicht in der Wissensbasis stand. Mit dem Eintrag sind beide Begriffe Gesundheitsangaben einer
+    Tarifübersicht (angeboten) und kein Name mehr."""
+    funde = _funde(T04_VOLL)
+    assert not [f for f in funde if f["kategorie"] == "namen" and "Akupunktur" in f["text"]], funde
+    for wert in ("Schutzimpfungen", "Akupunktur", "Homöopathie", "Osteopathie"):
+        assert _zustand_in(funde, wert) == "angeboten", (wert, _gesund(funde))
+
+
+@pytest.mark.parametrize("text", [
+    "Versicherte Person: Erna Kollmannsberger\n" + T04_VOLL,
+    "Sehr geehrte Frau Kollmannsberger,\nanbei Ihre Übersicht.\n" + T04_VOLL,
+])
+def test_ue02_t04_gegenprobe_mit_person_geschwaerzt(text):
+    funde = _funde(text)
+    assert _zustand_in(funde, "Schutzimpfungen") == "geschwaerzt", _gesund(funde)
+
+
+def test_v01_homoeopathie_ist_gesundheitsangabe():
+    from anonymisierer import wissen
+    assert wissen.ist_diagnose("Homöopathie")
+    _geschwaerzt("Leistungsabrechnung\nVersicherte Person: Erna Kollmannsberger\n"
+                 "Homöopathie bei Heilpraktikerin Iris Wanninger 120,00 EUR", ["Homöopathie"])
+
+
 def test_ue02_zonen_beginnen_am_etikett_und_folgen_nur_reinen_etiketten():
     text = ("Isarwinkel Krankenversicherung VaG\t\tVorstand: Dr. Alois Gruberbichler\n"
             "Rosalinde Huberbauer\t\tAufsichtsrat: Mechthild Unterholzner\nAmtsgericht Traunstein VR 118")
