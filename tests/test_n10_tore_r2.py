@@ -319,13 +319,25 @@ VERWALTER = "Lebenslauf\nEr war hauptberuflich Verwalter der Erbengemeinschaft."
     (REGEN, [{"text": "Regen", "art": "kennung"}], "Regen"),
     (VERWALTER, [{"text": "Verwalter", "art": "telefon"}], "Verwalter"),       # Torbefund a6b (Rollenwort)
     (VERWALTER, [{"text": "Verwalter der", "art": "anschrift"}], "Verwalter"),
-    ("Am Sonntag rief die Montag wegen des Rohrbruchs an.", [{"text": "Montag", "art": "name"}], "Montag"),
 ])
 def test_v_t8_04_alltagswort_als_ki_wert_wird_angeboten(ki_funde, text, funde, wort):
     stellen = [s for s in _ki_stellen(ki_funde, funde, text) if s[0] == wort]
     assert stellen and all(not an and kz.QUELLE_ANGEBOT in q for _t, _k, an, q in stellen), stellen
     maximal = [s for s in _ki_stellen(ki_funde, funde, text, profil="maximal") if s[0] == wort]
     assert maximal and all(an for _t, _k, an, _q in maximal), maximal                     # „Maximal“ schwärzt
+
+
+# Nachbesserung 11, Runde 3 (K1, P1): „Montag“ ist auch ein Familienname der Wissensbasis (Namenslesart) und hier eine
+# Person („die Montag“) – das Wort ist nicht positiv als harmlos belegt und bleibt geschwärzt (vorher als Fall von
+# test_v_t8_04_alltagswort_als_ki_wert_wird_angeboten nur angeboten wie auf daa58e4; dad88a5 ließ es frei; Schutz
+# steigt).
+@braucht_modell
+def test_v_t8_04_kalenderwort_mit_namenslesart_als_ki_name_bleibt_geschwaerzt(ki_funde):
+    text = "Am Sonntag rief die Montag wegen des Rohrbruchs an."
+    funde = [{"text": "Montag", "art": "name"}]
+    for profil in ("hoch", "maximal"):
+        stellen = [s for s in _ki_stellen(ki_funde, funde, text, profil=profil) if s[0] == "Montag"]
+        assert stellen and all(an and kz.QUELLE in q for _t, _k, an, q in stellen), (profil, stellen)
 
 
 @braucht_modell
@@ -378,7 +390,10 @@ def test_v_t8_04_name_moeglich(wort, soll):
 
 def test_v_t8_04_nie_frei_anbieten_nur_was_zerlegen_verwirft():
     assert kz.nie_frei_anbieten("Morgen.", kz.zerlegen("telefon", "Morgen.")) == [("namen", "Morgen", "Morgen")]
-    assert kz.nie_frei_anbieten("Steuer saß", kz.zerlegen("iban", "Steuer saß")) == [("namen", "Steuer", "Steuer")]
+    # Nachbesserung 11, Runde 3 (P1): „saß“ steht in keiner geschlossenen Liste – der Wert bleibt geschwärzt wie auf
+    # dad88a5 (vorher verworfen und „Steuer“ nur angeboten; Schutz steigt)
+    assert kz.zerlegen("iban", "Steuer saß") == [("iban", "Steuer saß", "Steuer saß")]
+    assert kz.nie_frei_anbieten("Steuer saß", kz.zerlegen("iban", "Steuer saß")) == []
     # behaltene Teile werden nicht noch einmal angeboten
     assert kz.nie_frei_anbieten("Quirin Sedlbauer", kz.zerlegen("name", "Quirin Sedlbauer")) == []
     assert kz.nie_frei_anbieten("Herr Wald", kz.zerlegen("name", "Herr Wald")) == []

@@ -247,7 +247,7 @@ def test_vtw2_01_04_gegenprobe_begriff_ohne_kontextwort_ohne_person_frei(text, b
     "0'Neill stürzte", "Me1er musste", "D'Arcy stürzte", "Wu kam nicht", "Vermerk: Ho stürzte",
 ])
 def test_vtw2_05_07_kurzer_oder_gelesener_name_passt(wert):
-    assert kd.name_im_wert(wert)
+    assert not kd.alle_harmlos(wert)          # Runde 3 (P1): statt name_im_wert – nicht jedes Wort belegt harmlos
     assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is False
 
 
@@ -257,8 +257,10 @@ def test_vtw2_05_07_kurzer_oder_gelesener_name_passt(wert):
     "Do kam der Monteur", "Na gut", "B2B Vertrag",
 ])
 def test_vtw2_05_07_gegenprobe_kurzwoerter_und_zahlwoerter_bleiben_unpassend(wert):
-    assert not kd.name_im_wert(wert)
-    assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is True
+    """Nachbesserung 11, Runde 3 (P1): Erwartung umgekehrt (Schutz steigt) – ein kurzes groß geschriebenes Wort („Am“,
+    „Da“, „Do“, „Na“, „Ob“, „Um“, „Die“) und ein Wort mit Ziffer sind nie belegt harmlos: geschwärzt wie auf daa58e4."""
+    assert not kd.alle_harmlos(wert)
+    assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is False
 
 
 @pytest.mark.parametrize("wort, soll", [
@@ -269,7 +271,10 @@ def test_vtw2_05_07_gegenprobe_kurzwoerter_und_zahlwoerter_bleiben_unpassend(wer
     ("3-Zimmer-Wohnung", False), ("10-jährige", False), ("4471", False), ("A7", False), ("l'Auto", False),
 ])
 def test_vtw2_05_07_kurzform_name(wort, soll):
-    assert kd._kurzform_name(wort) is soll
+    """Nachbesserung 11, Runde 3 (P1): _kurzform_name entfällt; soll war „Kurzform eines Namens“. Jetzt zählt der
+    positive Beleg: keines der Wörter ist belegt harmlos (kurz und groß, Versalien, Ziffer, Apostroph) – auch die
+    vorherigen Gegenproben (soll False) verhindern die Herabstufung (Schutz steigt)."""
+    assert kd.harmlos_belegt(wort) is False
 
 
 @pytest.mark.parametrize("text, wert, name", [
@@ -295,8 +300,10 @@ def test_vtw2_05_07_ki_diagnose_mit_kurzem_namen_geschwaerzt(lms, text, wert, na
     ("Vermietet ist die 3-Zimmer-Wohnung im Erdgeschoss.", "3-Zimmer-Wohnung im Erdgeschoss"),
 ])
 def test_vtw2_05_07_gegenprobe_ki_wert_ohne_namen_nur_angeboten(lms, text, wert):
+    """Nachbesserung 11, Runde 3 (P1): Erwartung umgekehrt (Schutz steigt) – „Die“, „Am“, „Da“ (kurz und groß) bzw. die
+    Ziffer verhindern die Herabstufung: geschwärzt wie auf daa58e4."""
     funde = _mit_ki(lms, text, [{"text": wert, "art": "gesundheit"}])
-    assert _zustand_in(funde, wert) == "angeboten", _uebersicht(funde)
+    assert _zustand_in(funde, wert) == "geschwaerzt", _uebersicht(funde)
 
 
 # ----------------------------------------------------------------------
@@ -339,7 +346,10 @@ def test_vtw2_08_09_kennungen_im_satz(satz, soll):
 def test_vtw2_08_09_kurze_kennung_im_einzelnen_satz_geschwaerzt(lms, satz, nummer):
     funde = _mit_ki(lms, "Interne Notiz\n" + satz, [{"text": satz, "art": "kennung"}])
     assert _zustand_in(funde, nummer) == "geschwaerzt", _uebersicht(funde)
-    assert _zustand_in(funde, "Regulier") != "geschwaerzt", _uebersicht(funde)   # der Satz selbst: Angebot
+    # Nachbesserung 11, Runde 3 (K2): der Satz selbst bleibt Angebot; darin bleibt jedes nicht belegt harmlose Wort
+    # geschwärzt („Regulierer“, „weitergeleitet“ – vorher lesbar; Schutz steigt)
+    assert any(not st.get("an", True) and (st.get("text") or "").rstrip(".") == satz.rstrip(".")
+               for f in funde for st in f["stellen"]), _uebersicht(funde)
 
 
 @pytest.mark.parametrize("satz, werte", [
@@ -347,9 +357,11 @@ def test_vtw2_08_09_kurze_kennung_im_einzelnen_satz_geschwaerzt(lms, satz, numme
     ("Seit 2019 liegt der Vorgang beim Regulierer, er prüft 80% der Summe.", ["2019", "80%"]),
 ])
 def test_vtw2_08_09_gegenprobe_betrag_datum_zeit_bleiben_ohne_schwaerzung(lms, satz, werte):
+    """Nachbesserung 11, Runde 3 (K2): Erwartung umgekehrt (Schutz steigt) – im Satz als Kennung bleibt jedes Wort mit
+    Ziffer geschwärzt, auch Betrag, Datum, Uhrzeit, Prozentsatz und Jahreszahl (Über-Schwärzung wie dad88a5)."""
     funde = _mit_ki(lms, "Interne Notiz\n" + satz, [{"text": satz, "art": "kennung"}])
     for wert in werte:
-        assert _zustand_in(funde, wert) != "geschwaerzt", (wert, _uebersicht(funde))
+        assert _zustand_in(funde, wert) == "geschwaerzt", (wert, _uebersicht(funde))
 
 
 _SEITE_B = ["Schadenmeldung Hausrat, interne Ablage",
