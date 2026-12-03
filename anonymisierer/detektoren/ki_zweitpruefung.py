@@ -619,13 +619,66 @@ def _bekanntes_wort(wort: str) -> bool:
                        for liste in ("sachnamen", "etiketten_person", "berufe")))
 
 
+# Nachbesserung 11, Runde 2 (Torverletzung V-TW2-05..07): name_im_wert übersprang jedes Wort, das _name_moeglich nicht
+# prüft (mindestens drei Buchstaben, keine Ziffer) – kurze Namen („Xu musste“, „Ng klagt“), Namen mit kurzem Teil vor dem
+# Apostroph („O'Neill stürzte“) und die Lesart der Texterkennung mit Ziffer statt Buchstabe („Pfnür1 musste“: 1 statt l;
+# „5chmidt“, „0'Neill“). daa58e4 und dad88a5 schwärzten solche Werte (die KI nimmt nie eine Schwärzung weg). Ein solches
+# Wort kann jetzt ebenso ein Name sein (_kurzform_name): ein Vor- oder Familienname der Wissensbasis jeder Länge, auch
+# in Versalien („XU“), außer einem deutschen Kurzwort aus zwei Buchstaben („Du“, „Na“, „Am“, „Do“ als Wochentag); ein
+# Wort aus Groß- und Kleinbuchstaben mit zwei Buchstaben, das kein Kurzwort, keine Abkürzung, kein Namenspartikel und
+# kein bekanntes Wort ist („Oz“); ein Wort mit Apostroph, dessen Teil nach dem Apostroph groß beginnt („D'Arcy“); ein
+# Wort mit höchstens zwei Ziffern im Wortinnern oder am Rand, die die Texterkennung für Buchstaben liest (0 o, 1 l, 2 z,
+# 4 a, 5 s, 6 b, 8 b), das so gelesen die Gestalt eines Namens hat – nicht neben einem Bindestrich („3-Zimmer-Wohnung“,
+# „10-jährige“) und nicht ein bekanntes Wort mit Zahl dahinter („Stufe2“). Nie Anrede, Rechtsform, Währung, Etikett,
+# Abkürzung oder Organisation der Erlaubnisliste.
+_KURZWOERTER = frozenset({"ab", "am", "an", "da", "du", "ei", "er", "es", "im", "in", "ja", "je", "na", "ob", "oh", "so",
+                          "um", "wo", "zu", "öl", "mo", "di", "mi", "do", "fr", "sa"})
+_APOSTROPH_NAME_RE = re.compile(r"[^\W\d_]{1,3}['’][A-ZÄÖÜ][^\W\d_]+(?:-[^\W\d_]+)*")
+_OCR_ZIFFER_BUCHSTABE = {"0": "o", "1": "l", "2": "z", "4": "a", "5": "s", "6": "b", "8": "b"}
+_NAMENSGESTALT_RE = re.compile(r"[A-ZÄÖÜ](?:['’][A-ZÄÖÜ])?[a-zäöüß]{2,}(?:-[A-ZÄÖÜ][a-zäöüß]+)*")
+
+
+def _ocr_lesart_name(w: str) -> bool:
+    """Ist ein Wort mit Ziffern die Lesart der Texterkennung eines Namens („Pfnür1“, „5chmidt“, „0'Neill“)?"""
+    ziffern = [ch for ch in w if ch.isdigit()]
+    if not ziffern or len(ziffern) > 2 or sum(ch.isalpha() for ch in w) < 3 or re.search(r"\d-|-\d", w) \
+            or any(ch not in _OCR_ZIFFER_BUCHSTABE for ch in ziffern):
+        return False
+    stamm = w.rstrip("0123456789")
+    if stamm != w and _bekanntes_wort(stamm):
+        return False                                  # „Stufe2“, „Tarif1“
+    gelesen = "".join((_OCR_ZIFFER_BUCHSTABE[ch].upper() if i == 0 else _OCR_ZIFFER_BUCHSTABE[ch])
+                      if ch.isdigit() else ch for i, ch in enumerate(w))
+    return bool(_NAMENSGESTALT_RE.fullmatch(gelesen))
+
+
+def _kurzform_name(wort: str) -> bool:
+    """Kann ein Wort, das _name_moeglich wegen seiner Gestalt nicht prüft, ein Name sein (V-TW2-05..07)?"""
+    w = str(wort or "")
+    if not w or wissen.ist_anrede_titel(w) or _RECHTSFORM_RE.match(w) or _WAEHRUNG_RE.match(w) \
+            or _ETIKETT_WORT_RE.match(w) or _ABKUERZUNG_RE.match(w) or wissen.ist_allowlist(w):
+        return False
+    if any(ch.isdigit() for ch in w):
+        return _ocr_lesart_name(w)
+    if not w[:1].isupper() or (len(w) == 2 and w.casefold() in _KURZWOERTER):
+        return False
+    if _auch_name(w):
+        return True                                   # „Xu“, „Ng“, „O'Neill“, „XU“
+    if re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß]", w):
+        return not _bekanntes_wort(w) and not wissen.ist_partikel(w)
+    return bool(_APOSTROPH_NAME_RE.fullmatch(w)) and not _bekanntes_wort(w)
+
+
 def name_im_wert(such: str) -> bool:
     """Steht im Wert ein groß geschriebenes Wort, das ein Name sein kann (V-T8-N11)? Ein Vor- oder Familienname der
     Wissensbasis (ein Kalenderwort nicht in einem Datum: „bis Freitag“, „am Mittwoch“, „12. Mai 2026“) oder ein Wort,
-    das die Wissensbasis nicht als bekanntes Wort ohne Namen kennt (_bekanntes_wort)."""
+    das die Wissensbasis nicht als bekanntes Wort ohne Namen kennt (_bekanntes_wort); dazu kurze Namen, Namen mit
+    Apostroph und Lesarten der Texterkennung mit Ziffer (_kurzform_name: „Xu“, „Ng“, „O'Neill“, „Pfnür1“; V-TW2-05..07)."""
     woerter = " ".join(str(such or "").split()).split()
     for i, roh in enumerate(woerter):
         w = roh.strip(_ANGEBOT_RAND)
+        if w and not _name_moeglich(w) and _kurzform_name(w):
+            return True
         if not w or not w[:1].isupper() or not _name_moeglich(w):
             continue
         if _KALENDER_RE.match(w):
@@ -636,6 +689,56 @@ def name_im_wert(such: str) -> bool:
         if _auch_name(w) or not _bekanntes_wort(w):
             return True
     return False
+
+
+# Nachbesserung 11, Runde 2 (Torverletzung V-TW2-08/09): auch eine KURZE Kennung in einem einzelnen Satz, den das Modell
+# als Kennung nennt („Die Akte 4471 wurde gestern an den Regulierer weitergeleitet.“, „Die Sache K-12 liegt beim
+# Gutachter zur Prüfung vor.“), blieb nur Angebot – kennungsteil verlangt fünf Zeichen, _kennung vier; dad88a5 schwärzte
+# den ganzen Satz. Jetzt bleibt jedes Wort des Satzes mit einer Ziffer geschwärzt, das eine Kennung sein kann: nicht eine
+# höchstens zweistellige Zahl („Nr. 7“, „12.“), ein Betrag („1.250,00“, „800 EUR“) oder ein Datum in der Zukunft
+# (_nie_geheim_wort), nicht eine Zahl mit Tausenderpunkt oder Dezimalkomma („1.600“, „2,5“), ein Datum oder sein Teil
+# („12.05.2026“, „12.03.“), eine Uhrzeit („14:30“), ein Prozentsatz („80%“), eine Fundstelle („§ 823“, „Abs. 113“) und
+# eine Jahreszahl in einer Zeitangabe („12. Mai 2027“, „im Jahr 2027“, „seit 2019“) – eine Jahreszahl hinter einem
+# anderen Wort („Akte 2027“) gilt als Kennung. Der Satz selbst bleibt Angebot (V-T8-03).
+_UHRZEIT_RE = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
+_DATUMSTEIL_RE = re.compile(r"\d{1,2}\.\d{1,2}\.?(?:\d{2}|\d{4})?|\d{4}-\d{2}(?:-\d{2})?|\d{1,2}/\d{1,2}(?:/\d{2,4})?")
+_ZAHL_GEGLIEDERT_RE = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d+")
+_FUNDSTELLE_DAVOR = frozenset({"§", "§§", "art", "artikel", "abs", "absatz", "ziff", "ziffer", "satz", "s", "seite",
+                               "seiten", "kap", "kapitel", "anlage", "tz", "rn", "randnummer"})
+_JAHRESZAHL_RE = re.compile(r"(?:19|20)\d{2}")
+_MONAT_WORT_RE = re.compile(r"(?i)^" + _MONAT + r"$")
+_ZEITWORT_RE = re.compile(r"(?i)^(?:[^\W\d_]*jahr(?:e|es|s|gang|gangs)?|stand|anfang|mitte|ende|frühjahr|sommer|herbst|"
+                          r"winter|um|circa|ca)$")
+
+
+def kurze_kennung(wort: str, davor: str = "") -> bool:
+    """Kann ein Wort mit Ziffer in einem Satz, den das Modell als Kennung nennt, eine Kennung sein („4471“, „K-12“,
+    „A7“, „Akte 2027“)? davor: das Wort vor ihm im Satz (Zeitangabe vor einer Jahreszahl)."""
+    w = str(wort or "").strip(_ANGEBOT_RAND)
+    if not w or not any(ch.isdigit() for ch in w) or _nie_geheim_wort(w, "kennung"):
+        return False
+    if w.endswith("%") or _UHRZEIT_RE.fullmatch(w) or _DATUMSTEIL_RE.fullmatch(w) or _DATUM_RE.fullmatch(w) \
+            or _ZAHL_GEGLIEDERT_RE.fullmatch(w):
+        return False
+    if str(davor or "").strip(_ANGEBOT_RAND).casefold() in _FUNDSTELLE_DAVOR:
+        return False                                  # „§ 823“, „Abs. 113“
+    if _JAHRESZAHL_RE.fullmatch(w):
+        vor = str(davor or "").strip(_ANGEBOT_RAND.replace(".", ""))
+        if _TAG_DAVOR_RE.match(vor) or _MONAT_WORT_RE.match(vor) or _ZEITWORT_RE.match(vor.rstrip(".")) \
+                or vor.casefold() in _DATUM_DAVOR:
+            return False                              # „12. Mai 2027“, „im Jahr 2027“, „seit 2019“
+    return True
+
+
+def kennungen_im_satz(satz: str) -> list:
+    """Die Wörter eines Satzes, die eine Kennung sein können (kurze_kennung; Beträge mit Währung zählen nicht)."""
+    aus, vor = [], ""
+    for roh in _BETRAG_IM_TEXT_RE.sub(" ", " ".join(str(satz or "").split())).split():
+        w = roh.strip(_ANGEBOT_RAND)
+        if w and kurze_kennung(w, vor) and w not in aus:
+            aus.append(w)
+        vor = roh
+    return aus
 
 
 def gestalt_unpassend(art: str, kategorie: str, such: str) -> bool:
@@ -739,9 +842,14 @@ def ki_zweitpruefung(dok, kontext):
             ganz = " ".join(str(roh).split())
             # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04)
             angebote = nie_frei_anbieten(roh, teile)
-            for kategorie, wert, such in teile + angebote:
+            # im einzelnen Satz auch die kurzen Kennungen („4471“, „K-12“; V-TW2-08/09) – als eigene Teile, wo die
+            # Zerlegung sie nicht schon nennt (_kennung braucht vier Buchstaben oder Ziffern)
+            kurz = kennungen_im_satz(ganz) if satz else []
+            schon = {s for _k, _w, s in teile}
+            zusatz = [z for w in kurz if w not in schon for z in (_kennung(w) or [("vertrag", w, w)])]
+            for kategorie, wert, such in teile + angebote + zusatz:
                 teil_im_satz = satz and such != ganz and (kategorie, wert, such) not in angebote \
-                    and kennungsteil(such)
+                    and (kennungsteil(such) or such in kurz)
                 angebot = (unpassend and not teil_im_satz) or (kategorie, wert, such) in angebote \
                     or nur_anbieten(art, kategorie, such, roh) or gestalt_unpassend(art, kategorie, such)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)

@@ -1947,6 +1947,9 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: boo
     """Gesundheitsfunde nach dem Personenbezug des Dokuments einordnen (angehakte Funde von Personen-Kategorien;
     Organe in Pflichtangaben sind schon abgewählt und zählen nicht – GU-06):
     - Fachbegriffe ganz ohne Zusammenhang (Klasse „ohne“) nur mit Personenbezug, sonst verworfen (GP-V02);
+      Personenbezug ist auch hier jede Person, die das Dokument nennt – ein angehakter Personen-Fund oder eine Person
+      laut Detektor (person_text), auch wenn die Namenserkennung den Namen nicht kennt („Mitglied Hinterstoißer“ ⏎
+      „Ihr Tarif erstattet Logopädie …“: angeboten wie in 0.9.1, nicht verworfen – Nachbesserung 11, Runde 2);
     - „Hoch“ (vermutet_anbieten): allgemeiner Zusammenhang und Begriffe ohne Zusammenhang immer, vermutete ohne
       Personenbezug angeboten statt geschwärzt; sichere und mit Personenbezug vermutete bleiben angehakt;
     - nur angebotene vermutete Funde („Ausgewogen“) gelten mit Personenbezug als sichere Gesundheitsdaten;
@@ -1965,7 +1968,7 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: boo
             behalten.append(f)
             continue
         klasse = f.pop("_klasse")
-        if f.pop("_nur_ohne", False) and not person:
+        if f.pop("_nur_ohne", False) and not person_genannt:
             continue
         eigene = [st for st in f["stellen"] if not st.get("grund")]
         angeboten = bool(eigene) and not any(st.get("an", True) for st in eigene)

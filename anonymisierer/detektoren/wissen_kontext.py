@@ -334,6 +334,80 @@ def _person_locker(text: str, a: int, b: int) -> bool:
     return False
 
 
+# Nachbesserung 11, Runde 2 (Torverletzung V-TW2-01..04): ein Schreiben nennt seine Person auch in der Grußzeile
+# („Hallo Frau Wimbauer,“, „Guten Tag Herr Kreitmair,“, „Servus Quirin,“, „Liebe Anna,“ – _personen_in überspringt die
+# Anrede eines Briefs, _PERSONENZEILE_RE kannte nur „Sehr geehrte“) und mit einem Rollenwort vor dem Namen ohne
+# Doppelpunkt („Versicherungsnehmer Achleitner“, „VN Huberbauer“, „Kundin Frau Lorch“, „Familie Bschorr“). Dann ist im
+# Dokument nichts „allgemein“ (ohne_person; NB1-Rücknahme GU-05: mit Person nie allgemein). Ohne Namen bleibt es beim
+# Angebot (Nr. 2): „Hallo zusammen,“, „Liebe Kolleginnen und Kollegen,“, „Guten Tag,“, „Versicherungsnehmer und
+# versicherte Person“, „Kunde Nr. 4711“.
+_GRUSS_MIT_NAME_RE = re.compile(
+    r"(?m)^[ \t]*(?i:hallo|hi|hey|liebe[rs]?|guten[ \t]+(?:tag|morgen|abend)|moin|servus|grüß[ \t]+gott|grüezi)"
+    r"[ \t]*,?[ \t]+((?:Herrn?|Frau|Hr\.|Fr\.)[ \t]+(?:(?:Dr|Prof)\.(?:[ \t]*(?:med|dent)\.)?[ \t]*)*)?"
+    rf"({_NAMENSWORT})(?![\wäöüß'’\-])")
+# Rollenwort vor dem Namen; „Familie“/„Eheleute“ (Gruppe 3) nur mit einem Namen der Wissensbasis oder Anrede – sonst
+# auch Tarifnamen („Familie Komfort“, „Familie Premium“)
+_ROLLE_MIT_NAME_RE = re.compile(
+    r"(?<![\wäöüß])(?:(?i:versicherungsnehmer(?:in)?|versicherte[rn]?(?:[ \t]+person)?|zu[ \t]+versichernde[ \t]+person|"
+    r"patient(?:in)?|antragsteller(?:in)?|mitarbeiter(?:in)?|arbeitnehmer(?:in)?|beschäftigte[rn]?|kund(?:e|in)|"
+    r"kontoinhaber(?:in)?|beihilfeberechtigte[rn]?|geschädigte[rn]?|verletzte[rn]?|mitglied)|VN|VP"
+    r"|((?i:familie|eheleute)))"
+    r"[ \t]+((?:Herrn?|Frau|Hr\.|Fr\.)[ \t]+(?:(?:Dr|Prof)\.(?:[ \t]*(?:med|dent)\.)?[ \t]*)*)?"
+    rf"({_NAMENSWORT})(?![\wäöüß'’\-])(?![ \t]*:)")
+# Anrede einer Gruppe statt eines Namens (Sprachgebrauch der Grußzeile, keine Namensliste): „Liebe Kolleginnen und
+# Kollegen“, „Hallo zusammen“, „Liebe Kundin“, „Hallo Team“; dazu Pronomen und die Grußwörter selbst („Moin Moin“)
+_ANREDE_OHNE_NAMEN = frozenset({"damen", "herren", "leute", "alle", "allen", "allerseits", "zusammen", "team",
+                                "ihr", "euch", "ihnen", "du", "dich", "dir", "sie", "hallo", "moin", "servus", "hey"})
+# Gruppen- und Rollenwörter als Anrede: Beginn wie ein Rollenwort („Patienten“, „Kundin“, „Versicherte“, „Mitglieder“),
+# weibliche Mehrzahl auf -innen („Bürgerinnen“), substantiviertes Partizip auf -ende(n) („Mitarbeitende“)
+_GRUPPENWORT_RE = re.compile(
+    r"(?i)(?:(?:versicherungsnehmer|versichert|patient|antragsteller|mitarbeit|arbeitnehmer|beschäftigt|kund|"
+    r"kontoinhaber|beihilfeberechtigt|geschädigt|verletzt|mitglied|kolleg|leser|interessent|freund|nachbar|bewohner|"
+    r"mieter|teilnehm|bürger|gäst|gast|eltern)[\wäöüß]*|[\wäöüß]{3,}innen|[\wäöüß]{5,}enden?)")
+
+
+def _name_hinter_gruss_oder_rolle(wort: str, text: str, ende: int, streng: bool = False) -> bool:
+    """Ist das Wort hinter einer Grußformel oder einem Rollenwort (ohne Anrede) ein Name? Ein Vor- oder Familienname
+    der Wissensbasis immer (auch mehrdeutige: „Koch“, „Max“); sonst ein groß geschriebenes Wort, das kein Gruppen- oder
+    Rollenwort („Damen“, „Patientinnen“, „Mitarbeitende“, „Kundin“), keine Abkürzung („Nr.“) und der Wissensbasis nicht
+    als Alltags-, Sach-, Berufs-, Etikett-, Orts-, Titel- oder Funktionswort bekannt ist. streng („Familie“,
+    „Eheleute“): nur Namen der Wissensbasis."""
+    try:
+        if wissen.ist_vorname(wort) or wissen.ist_nachname(wort) or wissen.ist_mehrdeutig(wort) \
+                or wissen.ist_vorname_mehrdeutig(wort):
+            return True
+        if streng:
+            return False
+        klein = wort.casefold()
+        if klein in _ANREDE_OHNE_NAMEN or klein in kennungsformen.FUNKTIONSWOERTER \
+                or klein in kennungsformen.KEIN_NAMENSWERT or _GRUPPENWORT_RE.fullmatch(wort):
+            return False
+        if text[ende:ende + 1] == "." and len(wort) <= 4:
+            return False                              # Abkürzung („Nr.“, „Tel.“)
+        if wissen.ist_anrede_titel(wort) or wissen.ist_allerweltswort(wort) or wissen.ist_beruf(wort) \
+                or wissen.ist_ort(wort) or kennungsformen.etikettwort(wort) or _ist_gesundheitswort(wort) \
+                or any(wissen.normalisieren(wort) in wissen.menge(liste)
+                       for liste in ("etiketten_person", "sachnamen", "berufe")):
+            return False
+    except Exception:  # Wissensbasis nicht lesbar: im Zweifel eine Person
+        return True
+    return True
+
+
+def _person_gegruesst_oder_mit_rolle(text: str, a: int, b: int) -> bool:
+    """Steht in text[a:b] eine Grußzeile mit Namen („Hallo Frau Wimbauer,“, „Servus Quirin,“) oder ein Rollenwort mit
+    Namen ohne Doppelpunkt („Versicherungsnehmer Achleitner“, „VN Huberbauer“, „Familie Koch“)? Hinter „Herr“/„Frau“
+    zählt jedes groß geschriebene Wort als Name, sonst nur ein Wort, das ein Name sein kann
+    (_name_hinter_gruss_oder_rolle)."""
+    for m in _GRUSS_MIT_NAME_RE.finditer(text, a, b):
+        if m.group(1) or _name_hinter_gruss_oder_rolle(m.group(2), text, m.end(2)):
+            return True
+    for m in _ROLLE_MIT_NAME_RE.finditer(text, a, b):
+        if m.group(2) or _name_hinter_gruss_oder_rolle(m.group(3), text, m.end(3), streng=bool(m.group(1))):
+            return True
+    return False
+
+
 # Rolle eines Organs im Fließtext („Für den Geschäftsführer ist Psychotherapie … versichert“): die Angabe betrifft dann
 # das Organ selbst – seine Namen in den Pflichtangaben zählen als Personenbezug (Abnahme 10, n2_43)
 ORGAN_ROLLE_RE = re.compile(
@@ -1112,11 +1186,15 @@ class _Dokumentkontext:
 
     def ohne_person(self) -> bool:
         """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Personenetikett mit Wert („VN: KAYA DENIZ“,
-        Abnahme 10) noch ein Name im Text (_person_locker) – außer in den Organzeilen der Pflichtangaben (A10-UE-02:
-        Vorstand, Aufsichtsrat, Geschäftsführung sind für Nr. 2 kein Personenbezug, auch wo sie geschwärzt bleiben)."""
+        Abnahme 10) noch ein Name im Text (_person_locker) noch eine Grußzeile mit Namen oder ein Rollenwort mit Namen
+        ohne Doppelpunkt (_person_gegruesst_oder_mit_rolle, V-TW2-01..04) – außer in den Organzeilen der Pflichtangaben
+        (A10-UE-02: Vorstand, Aufsichtsrat, Geschäftsführung sind für Nr. 2 kein Personenbezug, auch wo sie geschwärzt
+        bleiben)."""
         if self._ohne_person is None:
+            zonen = _ohne_organzonen(self.text)
             self._ohne_person = not self.personenzeile and not self.personenetikett \
-                and not any(_person_locker(self.text, a, b) for a, b in _ohne_organzonen(self.text))
+                and not any(_person_gegruesst_oder_mit_rolle(self.text, a, b) for a, b in zonen) \
+                and not any(_person_locker(self.text, a, b) for a, b in zonen)
         return self._ohne_person
 
     def person_benannt(self) -> bool:
