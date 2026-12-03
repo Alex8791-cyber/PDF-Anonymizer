@@ -485,8 +485,8 @@ def test_k2_satz_als_kennung_ende_zu_ende(lms, satz, nummer, offen):
     assert _zustand(erg, text, offen) == "angeboten", _uebersicht(erg)      # der Satz selbst: Angebot
 
 
-# Ohne die Angabe „einzelner Satz“ sperrt ein unbekanntes Wort ohne Namensbeleg („Lohmken“, „Hagelschauer“) nicht (ganze
-# Seite, P2); im einzelnen Satz sperrt es nur ohne Begleiter (unten: test_k2_gesundheitssatz_unbekannt_ohne_begleiter).
+# Jedes Wort ohne positiven Beleg bleibt geschwärzt – im einzelnen Satz wie in einem Text aus mehreren Sätzen, auch hinter
+# einem Begleiter, auch klein geschrieben mit Namenslesart („starke“: Starke); Wiederaufnahme Runde 3, unten test_k3w_*.
 @pytest.mark.parametrize("satz, gesperrt, offen", [
     ("Notiz vom Montag: Brandstetter leidet seit Jahren an starken Rückenschmerzen und war deshalb mehrfach beim Arzt.",
      ["Brandstetter"], ["leidet", "seit", "Jahren", "starken", "deshalb", "beim"]),
@@ -495,11 +495,11 @@ def test_k2_satz_als_kennung_ende_zu_ende(lms, satz, nummer, offen):
     ("Notiz: Mo musste nach dem Sturz auf der Treppe ins Krankenhaus und bekam am 12.03.2026 eine Spritze.",
      ["Mo", "12.03.2026"], ["musste", "Sturz", "Treppe", "Krankenhaus"]),
     ("Laut Notiz klagt der Pfnürl seit Wochen über starke Schmerzen in der Schulter und im Knie.",
-     ["Pfnürl"], ["klagt", "starke", "Schmerzen", "Knie"]),
+     ["Pfnürl", "starke"], ["klagt", "Schmerzen", "Knie"]),
     ("Herr Anton von Lohmken leidet an Diabetes und nimmt seit Jahren täglich zwei Tabletten Metformin.",
      ["Anton", "von", "Lohmken"], ["leidet", "nimmt", "täglich", "zwei"]),
     ("Laut Gesprächsnotiz klagt huber seit dem Sturz am 3. Mai über starke Schmerzen im Rücken.",
-     ["huber", "3."], ["klagt", "starke", "Rücken"]),
+     ["huber", "3.", "starke"], ["klagt", "Rücken"]),
     ("Gesprächsnotiz: K. leidet seit dem Unfall unter Kopfschmerzen und nimmt dagegen 400 mg Ibuprofen.",
      ["K.", "400"], ["leidet", "Unfall", "nimmt"]),
     ("Gesprächsnotiz: Çelik leidet seit dem Unfall unter Kopfschmerzen und war deshalb in der Klinik.",
@@ -686,10 +686,13 @@ def test_k3_gesundheitssatz_sperren(satz, gesperrt, offen):
         assert w not in sperr, (satz, w, sperr)
 
 
-def test_k3_gesundheitstext_ohne_satzangabe_sperrt_unbekannte_woerter_nicht():
-    """Eine ganze Seite als Gesundheitsangabe (nicht ein Satz): ein unbekanntes Wort ohne Namensbeleg bleibt Angebot."""
+def test_k3_gesundheitstext_ohne_satzangabe_sperrt_unbekannte_woerter():
+    """Eine ganze Seite als Gesundheitsangabe (nicht ein Satz): ein unbekanntes Wort ohne Beleg bleibt geschwärzt
+    (Wiederaufnahme Runde 3, P1 – auf 39b0004 blieb es Angebot); belegte Wörter bleiben Angebot."""
     satz = "Gesprächsnotiz: Lohmken nimmt Tabletten."
-    assert "Lohmken" not in _gesperrte_woerter(kd.gesundheit_sperrwoerter, satz)
+    sperr = _gesperrte_woerter(kd.gesundheit_sperrwoerter, satz)
+    assert "Lohmken" in sperr
+    assert "nimmt" not in sperr and "Tabletten." not in sperr and "Tabletten" not in sperr
 
 
 @pytest.mark.parametrize("satz, art, wert, offen", [
@@ -712,3 +715,116 @@ def test_k3_satz_ende_zu_ende(lms, satz, art, wert, offen):
     erg = _mit_ki(lms, text, [(satz, art)])
     assert _zustand(erg, text, wert) == "geschwaerzt", _uebersicht(erg)
     assert _zustand(erg, text, offen) == "angeboten", _uebersicht(erg)      # der Satz selbst: Angebot
+
+
+# ----------------------------------------------------------------------
+# Runde 3, Wiederaufnahme (K2 Gesundheitssatz, P1): auf 39b0004 bot die Prüfung einen ganzen Gesundheitssatz bzw. -text an
+# und ließ darin ein unbekanntes Wort hinter einem Begleiter („unsere Lohmken“, „der Lohmken“), jedes unbekannte Wort
+# eines Texts aus mehreren Sätzen und klein geschriebene Namen („lohmken“, „Frau lohmken“) frei – dad88a5 schwärzte den
+# Satz (Probe a12). Jetzt bleibt jedes Wort ohne positiven Beleg geschwärzt.
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("text, gesperrt, offen", [
+    # unbekanntes Wort hinter bestimmtem Artikel oder Pronomen: kein Beleg
+    ("Seit dem Unfall hat unsere Lohmken Schmerzen im Knie.", ["Lohmken"], ["Unfall", "Schmerzen", "Knie"]),
+    ("Gestern kam der Lohmken wegen der starken Schmerzen im Knie zu uns.", ["Lohmken"], ["Gestern", "Schmerzen"]),
+    ("Laut Arztbericht hat die Wendrock seit dem Sturz starke Schmerzen im Rücken.", ["Wendrock", "starke"],
+     ["Arztbericht", "Sturz", "Schmerzen", "Rücken"]),
+    ("Nach dem Unfall musste ihr Trubeck mehrere Wochen lang ins Krankenhaus.", ["Trubeck"],
+     ["Unfall", "Wochen", "Krankenhaus"]),
+    ("Beim Termin klagte seine Kalthoeft über Migräne und nimmt seitdem Tabletten.", ["Kalthoeft"],
+     ["Termin", "Migräne", "Tabletten"]),
+    # Text aus mehreren Sätzen (ganze Seite): dieselbe Regel
+    ("Die Kundin klagt über Schmerzen. Lohmken nimmt seit dem Unfall Tabletten gegen die Migräne.", ["Lohmken"],
+     ["Kundin", "Schmerzen", "Unfall", "Tabletten", "Migräne"]),
+    ("Schadenmeldung zum Sturz. Danach kam Spieckhoff ins Krankenhaus; die Behandlung dauert an.", ["Spieckhoff"],
+     ["Sturz", "Danach", "Krankenhaus", "Behandlung"]),
+    # klein geschrieben: hinter Anrede, als Hauptwort hinter Begleiter oder Präposition, am Satzanfang, ganz klein
+    ("Seit dem Unfall war Frau lohmken mehrfach beim Arzt wegen der Schmerzen im Knie.", ["lohmken"], ["mehrfach"]),
+    ("Die lohmken hat seit dem Unfall Schmerzen im Knie und nimmt Tabletten.", ["lohmken"], ["Schmerzen", "Tabletten"]),
+    ("Bei lohmken wurde nach dem Unfall eine Depression festgestellt, sie nimmt Tabletten.", ["lohmken"],
+     ["Unfall", "Depression", "festgestellt"]),
+    ("Die Behandlung endete am 12.03.2026. lohmken nimmt weiter Tabletten gegen die Schmerzen.", ["lohmken", "12.03.2026"],
+     ["Behandlung", "Tabletten"]),
+    ("seit dem unfall hat unsere lohmken schmerzen im knie.", ["lohmken"], ["unfall", "schmerzen", "knie"]),
+    # klein hinter Begleiter vor einem Hauptwort: ohne Beiwort-Endung kein Beiwort
+    ("Seit dem Unfall hat unsere wendrock Schmerzen im Knie.", ["wendrock"], ["Unfall", "Schmerzen", "Knie"]),
+    ("Gestern kam die trubeck Kundin wegen der Schmerzen im Knie.", ["trubeck"], ["Gestern", "Schmerzen", "Knie"]),
+    # klein geschrieben mit Namenslesart, auch mehrdeutig (P1: in irgendeiner Schreibweise)
+    ("Seit dem Unfall hat die Kundin lange Schmerzen im Knie gehabt.", ["lange"], ["Kundin", "Schmerzen", "gehabt"]),
+])
+def test_k3w_gesundheitssatz_ohne_beleg_geschwaerzt(text, gesperrt, offen):
+    sperr = _gesperrte_woerter(kd.gesundheit_sperrwoerter, text, kd.ein_satz(text))
+    for w in gesperrt:
+        assert w in sperr, (text, w, sperr)
+    for w in offen:
+        assert w not in sperr, (text, w, sperr)
+
+
+@pytest.mark.parametrize("text, offen", [
+    # q11b satz_gesundheit (V-T8-03): jedes Wort bleibt lesbar
+    ("Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.",
+     ["Am", "Dienstag", "zog", "ein", "Hagelschauer", "über", "den", "Ort", "das", "Carportdach", "ist", "eingedrückt"]),
+    # Belege: Liste, gebeugte Form, Zusammensetzung, Hauptwort hinter unbestimmtem Artikel, Grammatikwort am Satzanfang
+    ("Gestern kam die Kundin nach dem Sturz zum Orthopäden und bekam eine Spritze ins Knie.",
+     ["Gestern", "Kundin", "Sturz", "Orthopäden", "Spritze", "Knie"]),
+    ("Die Kopfverletzung und der Wasserschaden wurden im Gutachten des Gutachters genannt.",
+     ["Kopfverletzung", "Wasserschaden", "Gutachten", "Gutachters"]),
+    ("Seit dem Unfall nimmt die Kundin täglich Schmerzmittel und Tabletten gegen die Kopfschmerzen.",
+     ["Unfall", "täglich", "Schmerzmittel", "Tabletten", "Kopfschmerzen"]),
+    ("Die Kundin klagt über Schmerzen. Danach kam ein Notarzt und brachte sie ins Krankenhaus.",
+     ["Kundin", "Schmerzen", "Danach", "Notarzt", "Krankenhaus"]),
+    # Beiwort mit Endung hinter Begleiter vor dem Hauptwort (kein Name; Namenslesart würde sperren, „starke“)
+    ("Seit dem Unfall hat die Kundin im linken Knie und in der rechten Schulter Schmerzen.",
+     ["linken", "Knie", "rechten", "Schulter", "Schmerzen"]),
+])
+def test_k3w_gesundheitssatz_belegte_woerter_bleiben_angebot(text, offen):
+    sperr = _gesperrte_woerter(kd.gesundheit_sperrwoerter, text, kd.ein_satz(text))
+    for w in offen:
+        assert w not in sperr, (text, w, sperr)
+
+
+@pytest.mark.parametrize("wort, erwartet", [
+    ("Carportdach", True), ("Kopfverletzung", True), ("Wasserschaden", True), ("Gartenzaun", True),
+    # Gegenproben: ein Teil mit Namenslesart, unbekannte Teile, Familienname
+    ("Hagelschauer", False), ("Hausmann", False), ("Steinhaus", False), ("Lohmken", False), ("Spieckhoff", False),
+])
+def test_k3w_kompositum_nur_aus_listenwoertern(wort, erwartet):
+    assert kd._kompositum_belegt(wort) is erwartet
+
+
+@pytest.mark.parametrize("wort, erwartet", [
+    ("Orthopäden", True), ("Gutachters", True),
+    # Gegenproben: Grundform mit Namenslesart („Schneider“), unbekannt
+    ("Schneiders", False), ("Lohmkens", False), ("Wendrocks", False),
+])
+def test_k3w_gebeugte_form_nur_von_listenwort_ohne_namenslesart(wort, erwartet):
+    assert kd._gebeugt_belegt(wort) is erwartet
+
+
+@pytest.mark.parametrize("wort, erwartet", [
+    ("unsere", True), ("allen", True), ("diese", True), ("dies", True), ("letzten", True), ("eure", True), ("Ihr", True),
+    # Gegenproben: Hauptwörter, die mit einem Begleiter beginnen, sind keine Begleiter
+    ("Allergie", False), ("Meinung", False), ("Diesel", False), ("Jedermann", False), ("EUR", False),
+])
+def test_k3w_bestimmungswort_nur_gebeugte_formen(wort, erwartet):
+    assert bool(kd._BESTIMMUNGSWORT_RE.match(wort)) is erwartet
+
+
+def test_k3w_klein_hinter_hauptwort_kein_begleiter():
+    """Gegenprobe: „einer Allergie täglich“ – das Beiwort hinter einem Hauptwort steht nicht als Hauptwort."""
+    satz = "Die Kundin muss wegen einer Allergie täglich 5 ml Cetirizin nehmen."
+    sperr = _gesperrte_woerter(kd.gesundheit_sperrwoerter, satz, True)
+    assert "täglich" not in sperr and "5" in sperr
+
+
+@pytest.mark.parametrize("text, name, offen", [
+    ("Seit dem Unfall hat unsere Lohmken Schmerzen im Knie.", "Lohmken", "Schmerzen im Knie"),
+    ("Die Kundin klagt über Schmerzen. Lohmken nimmt seit dem Unfall Tabletten gegen die Migräne.", "Lohmken",
+     "Tabletten gegen die"),
+    ("Seit dem Unfall war Frau lohmken mehrfach beim Arzt wegen der Schmerzen im Knie.", "lohmken", "mehrfach beim"),
+])
+def test_k3w_gesundheitssatz_ende_zu_ende(lms, text, name, offen):
+    dok = "Aktenvermerk\n" + text
+    erg = _mit_ki(lms, dok, [(text, "gesundheit")])
+    assert _zustand(erg, dok, name) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, dok, offen) == "angeboten", _uebersicht(erg)      # der Satz selbst: Angebot

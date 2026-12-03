@@ -983,10 +983,12 @@ def kennungen_im_satz(satz: str) -> list:
 # kennungsartige Wort ohne Ziffer („KX-AB“, „O“ in „4 O 12/24“), jeder Name und jedes unbekannte Wort. Angeboten wird nur
 # der Rest („Die Akte“, „an den“, „zur Prüfung“). Über-Schwärzung von Daten und Beträgen im Satz wird hingenommen
 # (dad88a5 schwärzte den ganzen Satz). Eine ganze Seite als Kennung bleibt ganz Angebot (q11b ganze_seite_kennung).
-_BESTIMMUNGSWORT_RE = re.compile(r"(?i)^(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|kein\w*|mein\w*|"
-                                 r"dein\w*|sein\w*|ihr\w*|unser\w*|euer\w*|eur\w*|dies\w*|jen\w*|jed\w*|letzte\w*|"
-                                 r"nächste\w*|vergangene\w*|kommende\w*|vorige\w*|erste\w*|zweite\w*|dritte\w*|beide\w*|"
-                                 r"alle\w*)$")
+# Nur die gebeugten Formen (-e/-em/-en/-er/-es), kein beliebiger Wortrest: „Allergie“, „Meinung“, „Diesel“,
+# „Jedermann“ sind keine Begleiter (Wiederaufnahme Runde 3).
+_BESTIMMUNGSWORT_RE = re.compile(r"(?i)^(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|dies|euer|"
+                                 r"(?:kein|mein|dein|sein|ihr|unser)(?:e[mnrs]?)?|"
+                                 r"(?:eur|dies|jen|jed|letzt|nächst|vergangen|kommend|vorig|erst|zweit|dritt|beid|all)"
+                                 r"e[mnrs]?)$")
 _NAMENSPARTIKEL = frozenset({"von", "van", "de", "di", "da", "del", "della", "dos", "du", "le", "la", "ten", "ter", "zu",
                              "al", "el", "bin", "ibn", "mac", "mc"})
 
@@ -1128,12 +1130,13 @@ _MENGENWORT = frozenset({"zwei", "drei", "vier", "fünf", "sechs", "sieben", "ac
 _BEIWORT_ENDUNG_RE = re.compile(r"(?:e|er|en|es|em)$")
 
 
-def _begleiter_davor(woerter: list, i: int) -> bool:
+def _begleiter_davor(woerter: list, i: int, zahl: bool = True) -> bool:
     """Weist ein Begleiter das groß geschriebene Wort an Stelle i als Hauptwort aus: Artikel, Pronomen- oder Zahlwort
     (_BESTIMMUNGSWORT_RE, _MENGENWORT: „ein Hagelschauer“, „das Carportdach“, „seine Schulter“, „drei Wochen“), mit dem
     Artikel verschmolzene Präposition („im Knie“, „beim Orthopäden“) oder Zahl („2 Tabletten“) – auch über höchstens
     zwei klein geschriebene gebeugte Beiwörter hinweg („ein heftiger Hagelschauer“)? Ein Satzzeichen davor beendet die
-    Suche; eine Präposition ohne Artikel („bei Lohmken“, „mit Gips“) ist kein Beleg."""
+    Suche; eine Präposition ohne Artikel („bei Lohmken“, „mit Gips“) ist kein Beleg. zahl=False: eine Zahl ist kein
+    Begleiter („seit dem 28.02. täglich“, „2 tabletten“)."""
     beiwoerter = 0
     j = i - 1
     while j >= 0:
@@ -1142,7 +1145,7 @@ def _begleiter_davor(woerter: list, i: int) -> bool:
         if not w:
             return False
         if any(ch.isdigit() for ch in w):
-            return roh.rstrip(_RAND_RECHTS) == roh or bool(re.fullmatch(r"\d{1,2}\.", w))   # „2 Tabletten“
+            return zahl and (roh.rstrip(_RAND_RECHTS) == roh or bool(re.fullmatch(r"\d{1,2}\.", w)))  # „2 Tabletten“
         if roh.rstrip(_RAND_RECHTS) != roh or w.endswith("."):
             return False                              # Satzzeichen: „Gesprächsnotiz: Lohmken“
         kl = w.casefold()
@@ -1160,21 +1163,136 @@ def _begleiter_davor(woerter: list, i: int) -> bool:
 # K2 (Gesundheit): einen ganzen Satz bzw. Text, den das Modell als Gesundheitsangabe nennt (nur_anbieten, V-T8-03),
 # bietet die Prüfung weiter an (q11b satz_gesundheit: kein Alltagswort geht verloren) – ein Name oder eine Zahl darin
 # bleibt aber an den Stellen des Satzes geschwärzt: jedes Wort mit Ziffer und ein Kalenderwort in einem Datum mit Ziffern
-# („3. Mai“, „1. Juni 2026“: das ganze Datum), jedes Wort mit Namenslesart (groß oder in Versalien, auch mehrdeutig und
-# auch als Kalenderwort: „Keller“, „HUBER“, „bis Freitag“; klein außerhalb der Funktionswörter nur ohne Alltagslesart:
-# „huber“, nicht „starke“, „lange“), Initiale („K.“), Apostroph („d'Alessandro“), Großbuchstabe außerhalb des deutschen
-# Alphabets („Çelik“), Versalien („PFNÜRL“), kurzes groß geschriebenes Wort außerhalb der Listen („Mo“, „Um“; ein
-# Funktionswort wie „Am“, „Im“, „An“, „Wir“ nur am Satzanfang mit Beleg – nicht „Im stürzte“, „An musste“, „waren
-# Wir“), Wort in Namensgestalt („Pfnürl“, „Brandstetter“), Wort hinter Anrede/Titel und Namenspartikel mit ihrem Namen
-# („von Pfnürl“). Im einzelnen Satz (ein_satz) zudem jedes unbekannte groß geschriebene Wort ohne Beleg als Hauptwort
-# (kein Begleiter davor, keine Hauptwort-Endung, kein medizinisches Wort: „Gesprächsnotiz: Lohmken nimmt …“, „bei
-# Lohmken“) – ein Wort mit Begleiter („ein Hagelschauer“, „das Carportdach“) bleibt Angebot (P2: mehrdeutig -> melden).
+# („3. Mai“, „1. Juni 2026“: das ganze Datum), Initiale („K.“), Apostroph („d'Alessandro“), Großbuchstabe außerhalb des
+# deutschen Alphabets („Çelik“), Versalien („PFNÜRL“), jedes Wort hinter Anrede/Titel („Frau Regen“, auch klein: „Frau
+# lohmken“) und eine Namenspartikel mit ihrem Namen („von Pfnürl“). Nachbesserung 11, Runde 3 (Wiederaufnahme, P1
+# „Beweislast umkehren“): ein Wort bleibt nur mit positivem Beleg lesbar, nie mit einer Namenslesart in irgendeiner
+# Schreibweise („Keller“, „bis Freitag“, „huber“, auch mehrdeutig: „starke“, „lange“). Belege für ein groß geschriebenes
+# Wort: geschlossene Liste (Alltags-, Sach-, Berufs-, Etikett-, Funktionswort der Wissensbasis, Anrede,
+# _GESUNDHEIT_ALLTAG, Begriff der Gesundheitsdaten und seine Ableitung), gebeugte Form eines Listenworts („Orthopäden“),
+# Kalenderwort in Datumsform („am Dienstag“), Grammatikwort am Satzanfang („Gestern“), Zusammensetzung aus zwei
+# Listenwörtern („Carportdach“) oder Hauptwort direkt hinter unbestimmtem Artikel bzw. „im/am/ins/ans“ mit den Sperren
+# von hauptwort_an_der_stelle (Regel von daa58e4, V-T8-03: „ein Hagelschauer“, „im Knie“). Ein Begleiter allein („der
+# Lohmken“, „unsere Lohmken“), eine Hauptwort-Endung oder ein Text aus mehreren Sätzen ist kein Beleg mehr (39b0004 ließ
+# „Seit dem Unfall hat unsere Lohmken Schmerzen im Knie.“ ganz als Angebot; dad88a5 schwärzte den Satz). Klein
+# geschrieben: Funktions- und Grammatikwort der Listen lesbar; ein unbekanntes Wort am Satzanfang, als Hauptwort hinter
+# Begleiter oder Präposition („die lohmken hat“, „bei lohmken wurde“) oder in einem ganz klein geschriebenen Text
+# geschwärzt. Ein klein geschriebenes unbekanntes Wort mitten im normal geschriebenen Satz (Verb, Beiwort: „zog“,
+# „eingedrückt“) bleibt Angebot (q11b, V-T8-03).
+_GESUNDHEIT_ALLTAG = frozenset("""
+    tablette tabletten kapsel kapseln tropfen salbe salben spritze spritzen pflaster verband verbände medikament
+    medikamente schmerzmittel antibiotikum antibiotika einheiten
+    kopf hals nacken schulter schultern arm arme ellenbogen handgelenk hand hände finger rücken brust bauch hüfte
+    hüften bein beine knie knöchel fuß füße zeh zehen auge augen ohr ohren
+    sturz stürze
+""".split())
+_UNBESTIMMT_DAVOR = frozenset({"ein", "eine", "einen", "einem", "einer", "eines", "im", "am", "ins", "ans"})
+_PRAEPOSITION = frozenset({"bei", "mit", "von", "vom", "für", "an", "nach", "seit", "ohne", "gegen", "über", "unter",
+                           "vor", "hinter", "neben", "zwischen", "durch", "aus", "auf", "in", "zum", "zur", "beim",
+                           "laut", "wegen", "trotz", "samt", "nebst"})
+_FUGEN = ("", "s", "es", "n", "en", "e", "er")
+_TAG_MONAT_RE = re.compile(r"\d{1,2}\.\d{1,2}\.")                    # „seit dem 28.02. täglich“: keine Satzgrenze
+_BEUGUNG = ("en", "n", "es", "s")
+
+
+def _gesundheit_alltag(k: str) -> bool:
+    """Steht das Wort in _GESUNDHEIT_ALLTAG oder ist es ein Ereigniswort (personenkontext.HOF_EREIGNIS_WETTER:
+    „Unfall“, „Sturz“)? Die Namenslesart prüft der Aufrufer davor."""
+    kl = k.casefold()
+    if kl in _GESUNDHEIT_ALLTAG:
+        return True
+    try:
+        from .. import personenkontext
+        return kl in personenkontext.HOF_EREIGNIS_WETTER
+    except Exception:  # noqa: BLE001 - Liste nicht verfügbar: kein Beleg
+        return False
+
+
+def _medizinisch_belegt(k: str) -> bool:
+    """Ist das Wort ein Begriff der Gesundheitsdaten der Wissensbasis (Diagnose, Medikament) oder dessen Ableitung bzw.
+    gebeugte Form (wissen_kontext._ableitung: „Massagen“, „Diabetiker“) – nicht bloß ein Wort mit medizinischem
+    Wortteil (_MEDIZIN_RE: auch „Herzberg“, „Krankenhagen“)? Im Zweifel nein."""
+    try:
+        if wissen.ist_diagnose(k) or wissen.ist_medikament(k):
+            return True
+        from . import wissen_kontext
+        return len(k) >= 5 and wissen_kontext._ableitung(k) is not None
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+        return False
+
+
+def _listenwort(k: str, grundwort: bool = False) -> bool:
+    """Ist das groß geschriebene Wort ein Alltags- oder Sachwort der Wissensbasis, ein Wort aus _GESUNDHEIT_ALLTAG oder
+    (nicht als Grundwort einer Zusammensetzung: „Steinmaurer“) ein Berufswort – ohne Namenslesart in irgendeiner
+    Schreibweise („Carport“, „Dach“; nicht „Hagel“, „Schauer“, „Mann“)?"""
+    if len(k) < 3 or "-" in k or not _WORTGESTALT_RE.fullmatch(k) or namenslesart(k):
+        return False
+    try:
+        return bool(wissen.ist_allerweltswort(k) or wissen.normalisieren(k) in wissen.menge("sachnamen")
+                    or _gesundheit_alltag(k) or (not grundwort and wissen.ist_beruf(k)))
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+        return False
+
+
+def _gebeugt_belegt(k: str) -> bool:
+    """Ist das Wort eine gebeugte Form (-n, -en, -s, -es) eines Listenworts (_listenwort), und hat weder das Wort noch
+    die Grundform eine Namenslesart („Orthopäden“, „Gutachters“; nicht „Schneiders“: Schneider ist Familienname)?"""
+    if namenslesart(k):
+        return False
+    return any(k.endswith(e) and len(k) - len(e) >= 4 and _listenwort(k[:-len(e)]) for e in _BEUGUNG)
+
+
+def _kompositum_belegt(k: str) -> bool:
+    """Ist das groß geschriebene Wort ohne Namenslesart eine Zusammensetzung aus zwei Listenwörtern (_listenwort; das
+    Bestimmungswort auch mit Fuge -s, -es, -n, -en, -e, -er, kein Beruf als Grundwort): „Carportdach“ (Carport + Dach),
+    „Kopfverletzung“? Nicht „Hagelschauer“ (Hagel, Schauer: Familiennamen), „Hausmann“ (Mann), „Lohmken“."""
+    if len(k) < 7 or not k[:1].isupper() or "-" in k or not _WORTGESTALT_RE.fullmatch(k) or namenslesart(k):
+        return False
+    for i in range(3, len(k) - 2):
+        if not _listenwort(k[i].upper() + k[i + 1:], grundwort=True):
+            continue
+        vorn = k[:i]
+        if any(vorn.endswith(fuge) and _listenwort(vorn[:len(vorn) - len(fuge)]) for fuge in _FUGEN):
+            return True
+    return False
+
+
+def _hauptwort_hinter_artikel(woerter: list, i: int, k: str) -> bool:
+    """Steht das groß geschriebene Wort k (Stelle i) direkt hinter einem unbestimmten Artikel oder „im/am/ins/ans“ (ohne
+    Satzzeichen dazwischen) und besteht es die Sperren von hauptwort_an_der_stelle (_hauptwort_gestalt) – die Regel von
+    daa58e4 (V-T8-03: „ein Hagelschauer“, „im Knie“)? Hinter einem bestimmten Artikel oder Pronomen („der Lohmken“,
+    „unsere Lohmken“) und hinter „beim/vom/zum“ (Hausnamen) nicht."""
+    if i == 0:
+        return False
+    roh = woerter[i - 1]
+    w = _ohne_rand(roh)
+    return w == roh and w.casefold() in _UNBESTIMMT_DAVOR and _hauptwort_gestalt(k)
+
+
+def _klein_als_hauptwort(woerter: list, i: int) -> bool:
+    """Steht ein klein geschriebenes Wort (Stelle i) wie ein Hauptwort: hinter einem Begleiter (_begleiter_davor) oder
+    direkt hinter einer Präposition, ohne ein groß geschriebenes Wort dahinter – oder davor, aber ohne Beiwort-Endung
+    (-e/-en/-er/-es/-em: „unsere starken Schmerzen“ ist ein Beiwort, „unsere wendrock Schmerzen“ nicht)? „die lohmken
+    hat“, „bei lohmken wurde“, „mit lohmken.“"""
+    if i == 0:
+        return False
+    vor_roh = woerter[i - 1]
+    vor = _ohne_rand(vor_roh)
+    if not (_begleiter_davor(woerter, i, zahl=False) or (vor == vor_roh and vor.casefold() in _PRAEPOSITION)):
+        return False
+    roh = woerter[i]
+    if roh.rstrip(_RAND_RECHTS) != roh or roh.endswith(".") or i + 1 >= len(woerter):
+        return True
+    return not _ohne_rand(woerter[i + 1])[:1].isupper() or not _BEIWORT_ENDUNG_RE.search(_ohne_rand(roh).casefold())
+
+
 def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
     """[(index, art)] der Wörter eines Gesundheitssatzes bzw. -texts (text.split()), die an seinen Stellen geschwärzt
-    bleiben: art "namen" oder None (Zahl, Datum, Versalien, unbekanntes Wort ohne Begleiter: Kategorie des Satzes).
-    satz: der Text ist ein einzelner Satz (ein_satz)."""
-    from .. import personenkontext
+    bleiben: art "namen" oder None (Zahl, Datum, Versalien, unbekanntes Wort ohne Beleg: Kategorie des Satzes). satz:
+    der Text ist ein einzelner Satz (ein_satz) – seit der Wiederaufnahme von Runde 3 gilt für einen Text aus mehreren
+    Sätzen dieselbe Regel."""
     woerter = " ".join(str(text or "").split()).split()
+    klein = not any(ch.isupper() for w in woerter for ch in w)     # ganz klein geschrieben: kein Hauptwort erkennbar
     aus = {}
     for i, roh in enumerate(woerter):
         kern = _ohne_rand(roh)
@@ -1192,25 +1310,33 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
             continue
         if not re.search(r"[^\W\d_]", k):
             continue
-        if _anrede_davor(vor) and k[:1].isupper() and not _anrede(k):
-            aus[i] = "namen"                          # Wort hinter Anrede/Titel („Frau Regen“)
+        kl = k.casefold()
+        if _anrede_davor(vor) and not _anrede(k) and not (
+                k[:1].islower() and (kl in kennungsformen.FUNKTIONSWOERTER or kl in kennungsformen.KEIN_NAMENSWERT
+                                     or kl in _GRAMMATIKWOERTER) and not namenslesart(k)):
+            aus[i] = "namen"                          # hinter Anrede/Titel („Frau Regen“, „Frau lohmken“)
             continue
         if _datumsteil(k, vor, nach):
             aus[i] = None                             # „Mai“ in „am 3. Mai“, „Juni“ in „1. Juni 2026“
             continue
-        kl = k.casefold()
         if k.isupper() and len(k) >= 2:
             if namenslesart(k):
                 aus[i] = "namen"
-            elif not (_WAEHRUNG_RE.match(k) or _RECHTSFORM_RE.match(k) or _medizinisch(k)):
+            elif not (_WAEHRUNG_RE.match(k) or _RECHTSFORM_RE.match(k) or _medizinisch_belegt(k)):
                 aus[i] = None                         # Versalien („PFNÜRL“): Kategorie des Satzes
             continue
         if k[:1].islower():
-            if _namenslesart_sicher(k) and kl not in kennungsformen.FUNKTIONSWOERTER \
-                    and kl not in kennungsformen.KEIN_NAMENSWERT:
-                aus[i] = "namen"                      # „huber“ – nicht „starke“, „lange“ (mehrdeutig, P2)
-            elif _partikel_vor_namen(roh, nach):
+            if _partikel_vor_namen(roh, nach):
                 aus[i] = aus[i + 1] = "namen"         # „von Pfnürl“, „de Vries“, „zu Guttenberg“
+            elif kl in kennungsformen.FUNKTIONSWOERTER or kl in kennungsformen.KEIN_NAMENSWERT:
+                pass                                  # „an“, „das“, „vom“, „bitte“ (wie harmlos_belegt)
+            elif namenslesart(k):
+                aus[i] = "namen"                      # „huber“ – auch mehrdeutig: „starke“, „lange“, „braun“ (P1)
+            elif kl in _GRAMMATIKWOERTER or _in_liste(k) or _gesundheit_alltag(k) or _medizinisch_belegt(k):
+                pass                                  # „wurde“, „gestern“, „unfall“, „knie“, „diabetes“
+            elif klein or (_satzanfang(vor) and not _TAG_MONAT_RE.fullmatch(_ohne_rand(vor))) \
+                    or _klein_als_hauptwort(woerter, i):
+                aus[i] = "namen"                      # „die lohmken hat“, „bei lohmken wurde“; ganz klein geschrieben
             continue
         # groß geschrieben
         if kl in kennungsformen.FUNKTIONSWOERTER:
@@ -1223,15 +1349,18 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
         if _KALENDER_RE.match(k) and _in_datumsform(vor, nach):
             continue                                  # „am Dienstag“, „bis Donnerstag“
         if len(k) <= 3:
-            if not _in_liste(k):
-                aus[i] = "namen"                      # „Mo“, „Um“ – nicht „Ort“, „Tag“, „Uhr“
-        elif _in_liste(k) or _anrede(k) or _medizinisch(k):
+            if not (_in_liste(k) or _gesundheit_alltag(k)):
+                aus[i] = "namen"                      # „Mo“, „Um“ – nicht „Ort“, „Tag“, „Uhr“, „Arm“
             continue
-        elif _namenswort(k):
+        if _in_liste(k) or _anrede(k) or _gesundheit_alltag(k):
+            continue
+        if _namenswort(k):
             aus[i] = "namen"                          # „Pfnürl“, „Brandstetter“
-        elif satz and not (personenkontext._SUBSTANTIV_ENDUNG_RE.search(k) or _begleiter_davor(woerter, i)
-                           or (_satzanfang(vor) and kl in _GRAMMATIKWOERTER)):
-            aus[i] = None                             # „Gesprächsnotiz: Lohmken nimmt …“ – nicht „ein Hagelschauer“
+            continue
+        if _medizinisch_belegt(k) or _gebeugt_belegt(k) or (_satzanfang(vor) and kl in _GRAMMATIKWOERTER) \
+                or _kompositum_belegt(k) or _hauptwort_hinter_artikel(woerter, i, k):
+            continue                                  # „Migräne“, „Orthopäden“, „Carportdach“, „ein Hagelschauer“
+        aus[i] = None                                 # ohne Beleg: „unsere Lohmken“, „der Lohmken“, „Lohmken nimmt“
     return sorted(aus.items())
 
 
@@ -1276,8 +1405,16 @@ def hauptwort_an_der_stelle(text: str, start: int, wert: str) -> bool:
     if not w or " " in w:
         return False
     m = _HAUPTWORT_DAVOR_RE.search(text, max(0, start - 12), start)
-    if not m:
+    if not m or not _hauptwort_gestalt(w):
         return False
+    return m.group(1).casefold() not in _BESTIMMTER_ARTIKEL or harmlos_belegt(w)
+
+
+def _hauptwort_gestalt(w: str) -> bool:
+    """Die Sperren von P1 für ein Hauptwort an der Stelle (hauptwort_an_der_stelle, _hauptwort_hinter_artikel): ein Wort
+    aus Buchstaben mit mindestens vier Zeichen, groß geschrieben (nicht in Versalien, kein Großbuchstabe außerhalb des
+    deutschen Alphabets), ohne Namenslesart in irgendeiner Schreibweise, ohne Anrede, ohne mundartliches „-l“ und ohne
+    Gestalt eines Familiennamens; mit Bindestrich nur positiv belegt harmlos."""
     if not _WORTGESTALT_RE.fullmatch(w) or len(w) <= 3 or not w[:1].isupper() or w.isupper() \
             or any(ch.isupper() and not ch.isascii() and ch not in "ÄÖÜ" for ch in w) \
             or namenslesart(w) or _anrede(w) or _MUNDART_L_RE.search(w):
@@ -1286,11 +1423,9 @@ def hauptwort_an_der_stelle(text: str, start: int, wert: str) -> bool:
         return False                                  # „ein Kreil-Abenthum“ (Runde 3: daa58e4 schwärzte die Teile)
     try:
         from .. import personenkontext
-        if personenkontext.namensgestalt(w, wissen):
-            return False
+        return not personenkontext.namensgestalt(w, wissen)
     except Exception:  # pragma: no cover - Wissensbasis beschädigt: im Zweifel schwärzen
         return False
-    return m.group(1).casefold() not in _BESTIMMTER_ARTIKEL or harmlos_belegt(w)
 
 
 def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
