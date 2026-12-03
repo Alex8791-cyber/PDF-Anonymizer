@@ -1057,7 +1057,15 @@ def _allgemein(text: str, s: int, e: int, sa: int, sb: int, dokument) -> bool:
     GU-09). dokument: _dokument_kontext. Abnahme 10: Personenbezug geht vor „allgemein“ – in einem persönlichen
     Gesundheitsdokument nie (außer der Fragetext mit eindeutigem „nein“, GU-08), die Briefkopf-Aufzählung nur ohne
     Personenbezug im Dokument (A10-P03, briefkopf_ohne_person), in einem Dokument mit Person kein Satz mit Fall- oder
-    Bescheidmarke (A10-P01, _fall_oder_bescheid)."""
+    Bescheidmarke (A10-P01, _fall_oder_bescheid).
+    Nachbesserung 11, Runde 1 (V-A10-01/02): nennt das Dokument eine Person (ohne_person: Anrede mit Namen,
+    Personenzeile, Personenetikett mit Wert, Name im Text außerhalb der Organzeilen), ist nichts „allgemein“ – weder ein
+    Tarif- oder Bedingungssatz im Schreiben an sie („Sehr geehrter Herr Bohnsack, ⏎ die Ergotherapie ist bis … versichert.“,
+    GU-05) noch ein Fragetext mit „☒ nein“ in ihrem Antrag (GU-08) noch die Briefkopf-Aufzählung. GU-05 und GU-08 sind offene
+    Fragen an den Makler: bis zur Antwort gilt die schützende Voreinstellung wie in dad88a5 (geschwärzt). Ohne Person bleibt
+    Nr. 2 (allgemeiner Begriff nur angeboten)."""
+    if not dokument.ohne_person():
+        return False
     if _frage_antwort(text, s, e, sa, sb, dokument) == "nein":
         return True
     if dokument.persoenlich:

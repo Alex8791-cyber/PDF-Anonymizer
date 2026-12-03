@@ -10,7 +10,9 @@ GU-07  Ein Code in Klammern ist nur mit Gesundheitskontext ein Diagnoseschlüsse
 GU-08  Der Fragetext einer Gesundheitsfrage wird nur gemeldet, wenn die Antwort in derselben Zeile/Zelle eindeutig
        „nein“ ist (Text oder beschriftetes, in der Textebene angekreuztes Kästchen, ohne Erläuterung) oder bei einem
        leeren Vordruck ohne Person; bei „ja“ und bei Kästchen im Scan bleibt er geschwärzt, bei fehlender oder
-       unklarer Antwort zählt der Zusammenhang wie ohne Frage (im Zweifel geschwärzt).
+       unklarer Antwort zählt der Zusammenhang wie ohne Frage (im Zweifel geschwärzt). Nachbesserung 11, Runde 1
+       (V-A10-02): auch bei „nein“ nur ohne Person im Dokument; im Antrag einer genannten Person geschwärzt wie auf
+       dad88a5 (offene Maklerfrage GU-08: schützende Voreinstellung).
 GU-09  Angeboten werden nur reine Leistungsaufzählungen (· oder –) im Briefkopf einer Praxis oder Klinik;
        Behandlerzeilen und Praxisnamen, die die Behandlungsart verraten, bleiben geschwärzt.
 GU-11  Die Meldungen „Präposition + Artikel“ und „beim/vom/zum“ bleiben ohne KI gemeldet; nur die KI darf sie nach
@@ -203,20 +205,44 @@ G08C_GEMISCHT = (
     "Erläuterung: Gicht seit 2021, Allopurinol 300 mg täglich")
 
 
+_WERTE_B01 = ["Herzrhythmusstörungen", "Herzinsuffizienz", "Bluthochdruck", "Bandscheibenvorfall", "Skoliose", "Rheuma",
+              "Depression", "Essstörung", "Alkoholabhängigkeit", "Epilepsie", "Tinnitus", "Morbus Crohn",
+              "HIV-Infektion"]
+_WERTE_B02 = ["Wurzelbehandlung", "Parodontosebehandlung", "Implantat", "Zahnspange", "kieferorthopädische Behandlung"]
+_WERTE_B03 = ["Asthma", "Neurodermitis", "Schilddrüsenunterfunktion"]
+
+
 @pytest.mark.parametrize("text, werte", [
-    (B01_NEIN_TAB, ["Herzrhythmusstörungen", "Herzinsuffizienz", "Bluthochdruck", "Bandscheibenvorfall", "Skoliose",
-                    "Rheuma", "Depression", "Essstörung", "Alkoholabhängigkeit", "Epilepsie", "Tinnitus",
-                    "Morbus Crohn", "HIV-Infektion"]),
-    # Kästchen in der Textebene: ☐ ja ☒ nein (bis e0344a6 als „ja ☒“ gelesen und geschwärzt)
-    (B02_KAESTCHEN, ["Wurzelbehandlung", "Parodontosebehandlung", "Implantat", "Zahnspange",
-                     "kieferorthopädische Behandlung"]),
-    (B03_ANTWORT_NEIN, ["Asthma", "Neurodermitis", "Schilddrüsenunterfunktion"]),
+    # Nachbesserung 11, Runde 1 (V-A10-02): eindeutiges „nein“ im Antrag einer genannten Person – geschwärzt wie auf
+    # dad88a5 (bis 679aaea als GU-08-Tausch angeboten); ohne Person angeboten (Gegenprobe unten)
+    (B01_NEIN_TAB, _WERTE_B01),
+    (B02_KAESTCHEN, _WERTE_B02),
+    (B03_ANTWORT_NEIN, _WERTE_B03),
     (G08C_GEMISCHT, ["Asthma", "Neurodermitis"]),
+])
+def test_gu08_fragetext_bei_eindeutigem_nein_mit_person_geschwaerzt(text, werte):
+    _geschwaerzt(text, werte)
+
+
+@pytest.mark.parametrize("text, werte", [
+    # Gegenprobe zu V-A10-02: dieselben Anträge ohne Personenzeile – eindeutiges „nein“ bleibt angeboten
+    (B01_NEIN_TAB.replace("Zu versichernde Person: Theresa Wimbauer, geb. 14.09.1990\n", ""), _WERTE_B01),
+    # Kästchen in der Textebene: ☐ ja ☒ nein (bis e0344a6 als „ja ☒“ gelesen und geschwärzt)
+    (B02_KAESTCHEN.replace("Versicherte Person: Leonhard Strasser, geb. 02.02.1984\n", ""), _WERTE_B02),
+    (B03_ANTWORT_NEIN.replace("Versicherte Person: Sabine Gruberbauer\n", ""), _WERTE_B03),
+    (G08C_GEMISCHT.replace("Versicherte Person: Markus Haslbeck, geb. 08.08.1979\n", ""), ["Asthma", "Neurodermitis"]),
     # leerer Vordruck ohne Person (bis e0344a6 machte „Leiden“ die Begriffe sicher)
     (B05_VORDRUCK, ["Migräne", "Epilepsie", "Tinnitus", "Morbus Crohn", "Bandscheibenvorfall", "Skoliose", "Rheuma"]),
 ])
-def test_gu08_fragetext_bei_eindeutigem_nein_oder_leerem_vordruck_angeboten(text, werte):
+def test_gu08_fragetext_bei_eindeutigem_nein_ohne_person_oder_leerem_vordruck_angeboten(text, werte):
+    assert not any(p in text for p in ("Wimbauer", "Strasser", "Gruberbauer", "Haslbeck"))
     _angeboten_mit_grund(text, werte)
+
+
+def test_gu08_gegenprobe_ja_ohne_person_bleibt_geschwaerzt():
+    """Ohne Person bleibt die Antwort „ja“ mit ihrer Erläuterung geschwärzt."""
+    text = G08C_GEMISCHT.replace("Versicherte Person: Markus Haslbeck, geb. 08.08.1979\n", "")
+    _geschwaerzt(text, ["Diabetes", "Gicht", "Allopurinol"])
 
 
 @pytest.mark.parametrize("text, werte", [
@@ -232,13 +258,31 @@ def test_gu08_ja_und_vordruck_mit_person_bleiben_geschwaerzt(text, werte):
 PERSON = "Antrag Krankheitskostenversicherung\nName, Vorname: Gernreiter, Sophia\n"
 
 
-@pytest.mark.parametrize("zeile, zustand", [
+_NEIN_ZEILEN = [
     # eindeutig „nein“: Text allein, beschriftete Kästchen in beiden Reihenfolgen, Tabellenzellen
-    ("Leiden Sie an Tinnitus?  ☐ ja  ☒ nein", "angeboten"),
-    ("Leiden Sie an Tinnitus?  ja ☐  nein ☒", "angeboten"),
-    ("Leiden Sie an Tinnitus?  [ ] ja  [X] nein", "angeboten"),
-    ("Leiden Sie an Tinnitus?  [X] Nein", "angeboten"),
-    ("Leiden Sie an Tinnitus?  Nein.", "angeboten"),
+    "Leiden Sie an Tinnitus?  ☐ ja  ☒ nein",
+    "Leiden Sie an Tinnitus?  ja ☐  nein ☒",
+    "Leiden Sie an Tinnitus?  [ ] ja  [X] nein",
+    "Leiden Sie an Tinnitus?  [X] Nein",
+    "Leiden Sie an Tinnitus?  Nein.",
+    "Tinnitus oder Hörsturz\t\t☐ ja\t\t☒ nein",
+]
+
+
+@pytest.mark.parametrize("zeile", _NEIN_ZEILEN)
+def test_gu08_gegenprobe_eindeutiges_nein_ohne_person_angeboten(zeile):
+    """Gegenprobe zu V-A10-02: ohne Person im Dokument bleibt der Fragetext bei eindeutigem „nein“ angeboten."""
+    _angeboten_mit_grund("Antrag Krankheitskostenversicherung\n" + zeile, ["Tinnitus"])
+
+
+@pytest.mark.parametrize("zeile, zustand", [
+    # Nachbesserung 11, Runde 1 (V-A10-02): eindeutig „nein“ mit Person – geschwärzt wie auf dad88a5 (bis 679aaea
+    # angeboten); die Tabellenzeile ohne Frage („Tinnitus oder Hörsturz“) bleibt angeboten (dad88a5: frei)
+    ("Leiden Sie an Tinnitus?  ☐ ja  ☒ nein", "geschwaerzt"),
+    ("Leiden Sie an Tinnitus?  ja ☐  nein ☒", "geschwaerzt"),
+    ("Leiden Sie an Tinnitus?  [ ] ja  [X] nein", "geschwaerzt"),
+    ("Leiden Sie an Tinnitus?  [X] Nein", "geschwaerzt"),
+    ("Leiden Sie an Tinnitus?  Nein.", "geschwaerzt"),
     ("Tinnitus oder Hörsturz\t\t☐ ja\t\t☒ nein", "angeboten"),
     # „ja“, widersprüchlich, unbeschriftet, mit Erläuterung, Antwort nicht in derselben Zeile: geschwärzt
     ("Leiden Sie an Tinnitus?  ☒ ja  ☐ nein", "geschwaerzt"),
@@ -267,8 +311,15 @@ def test_gu08_nein_mit_erlaeuterung_bleibt_geschwaerzt(text):
     assert _zustand(text, "Tinnitus") == "geschwaerzt", _funde(text)
 
 
-def test_gu08_gegenprobe_andere_nummer_ohne_verweis_bleibt_angeboten():
+def test_gu08_andere_nummer_ohne_verweis_mit_person_geschwaerzt():
+    """Nachbesserung 11, Runde 1 (V-A10-02): mit Person geschwärzt (bis 679aaea angeboten)."""
     text = PERSON + "4. Leiden Sie an Tinnitus?  nein\n5. Rauchen Sie?  ja\nAngaben zu Frage 5: 10 Zigaretten täglich"
+    assert _zustand(text, "Tinnitus") == "geschwaerzt", _funde(text)
+
+
+def test_gu08_gegenprobe_andere_nummer_ohne_verweis_ohne_person_bleibt_angeboten():
+    text = ("Antrag Krankheitskostenversicherung\n4. Leiden Sie an Tinnitus?  nein\n5. Rauchen Sie?  ja\n"
+            "Angaben zu Frage 5: 10 Zigaretten täglich")
     assert _zustand(text, "Tinnitus") == "angeboten", _funde(text)
 
 
@@ -295,14 +346,18 @@ def test_gu08_antwort_kaestchen_nur_in_der_textebene(rest, scan, antwort):
 
 @braucht_modell
 def test_gu08_kaestchen_im_scan_bleiben_geschwaerzt(monkeypatch):
-    """Dieselbe Zeile wie oben, aber als OCR-Text (Scan): das angekreuzte Nein-Kästchen zählt nicht – geschwärzt."""
-    text = PERSON + "Leiden Sie an Tinnitus?  ☐ ja  ☒ nein"
+    """Dieselbe Zeile wie oben, aber als OCR-Text (Scan): das angekreuzte Nein-Kästchen zählt nicht – geschwärzt.
+    Nachbesserung 11, Runde 1 (V-A10-02): mit Person ist schon die Textebene geschwärzt (bis 679aaea angeboten); ohne
+    Person zeigt erst der Scan den Unterschied."""
     aktive = _aktive("hoch")
-    funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
-    assert _zustand_in(funde, "Tinnitus") == "angeboten"
-    monkeypatch.setattr(wk, "_ocr_bereiche", lambda dok: [(0, len(dok.text))])
-    funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
-    assert _zustand_in(funde, "Tinnitus") == "geschwaerzt", funde
+    for text, textebene in ((PERSON + "Leiden Sie an Tinnitus?  ☐ ja  ☒ nein", "geschwaerzt"),
+                            ("Antrag Krankheitskostenversicherung\nLeiden Sie an Tinnitus?  ☐ ja  ☒ nein", "angeboten")):
+        funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
+        assert _zustand_in(funde, "Tinnitus") == textebene, (text, funde)
+        with monkeypatch.context() as m:
+            m.setattr(wk, "_ocr_bereiche", lambda dok: [(0, len(dok.text))])
+            funde = analyse._analysiere_dokument(dokument_aus_text(text), aktive, [], [], profil="hoch", angebote=True)
+        assert _zustand_in(funde, "Tinnitus") == "geschwaerzt", (text, funde)
 
 
 # ----------------------------------------------------------------------
@@ -321,7 +376,14 @@ G09A_PRAXIS_KOPF = ("Praxis Dr. med. Viktoria Ambrosch · Orthopädie · Osteopa
     (G09A_PRAXIS_KOPF, ["Osteopathie", "Akupunktur"], "geschwaerzt"),
     ("Dr. med. Benedikt Ostermaier – Facharzt für Allgemeinmedizin – Chirotherapie – Sportmedizin\n"
      "Attest für Herrn Valentin Stöckl: arbeitsunfähig vom 10.11. bis 21.11.2026", ["Chirotherapie"], "geschwaerzt"),
+    # Nachbesserung 11, Runde 1 (V-A10-02): der Briefkopf nennt den Arzt mit Namen – Personenbezug, geschwärzt wie auf
+    # dad88a5 (offene Maklerfrage Praxis-Briefkopf: schützende Voreinstellung; bis 679aaea angeboten)
     ("Dr. med. Benedikt Ostermaier – Facharzt für Allgemeinmedizin – Chirotherapie – Akupunktur\n"
+     "Bahnhofstraße 12, 83395 Freilassing\nSchadenmeldung Praxisinventarversicherung\n"
+     "Einbruch in die Praxisräume am 12.11.2026, entwendet: Laptop, Ultraschallgerät, Kasse mit 340 EUR.",
+     ["Chirotherapie", "Akupunktur"], "geschwaerzt"),
+    # Gegenprobe: derselbe Briefkopf ohne Namen – angeboten
+    ("Praxis für Allgemeinmedizin – Chirotherapie – Akupunktur\n"
      "Bahnhofstraße 12, 83395 Freilassing\nSchadenmeldung Praxisinventarversicherung\n"
      "Einbruch in die Praxisräume am 12.11.2026, entwendet: Laptop, Ultraschallgerät, Kasse mit 340 EUR.",
      ["Chirotherapie", "Akupunktur"], "angeboten"),

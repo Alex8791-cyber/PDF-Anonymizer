@@ -325,6 +325,8 @@ def test_gp_v02_angaben_ohne_begriff_der_wissensbasis_gegenproben(text, wert):
 
 # ----------------------------------------------------------------------
 # GU-05: Tarif- und Leistungsbeschreibung im Kundenbrief – melden statt schwärzen (nur „schwärzen -> melden“)
+# Nachbesserung 11, Runde 1 (Torverletzungen V-A10-01/02): nur noch ohne Person im Dokument; nennt der Brief eine Person,
+# ist die Beschreibung an sie gerichtet – geschwärzt wie auf dad88a5 (offene Maklerfrage GU-05: schützende Voreinstellung)
 # ----------------------------------------------------------------------
 KUNDENBRIEF_TARIF = ("Sehr geehrte Frau Wimmersberger,\n"
                      "wie besprochen fasse ich die Leistungen Ihres neuen Tarifs zusammen:\n"
@@ -336,16 +338,28 @@ KUNDENBRIEF_TARIF = ("Sehr geehrte Frau Wimmersberger,\n"
 
 
 @pytest.mark.parametrize("wert", ["Zahnersatz", "Wurzelbehandlung", "Zahnreinigung", "Psychotherapie", "Demenz"])
-def test_gu05_tarifbeschreibung_im_kundenbrief_angeboten(wert):
+def test_gu05_tarifbeschreibung_im_kundenbrief_an_person_geschwaerzt(wert):
+    """Nachbesserung 11, Runde 1 (V-A10-01/02): der Brief nennt Frau Wimmersberger – in „Hoch“ geschwärzt wie auf
+    dad88a5 (bis 679aaea als GU-05-Tausch angeboten)."""
     funde = _funde(KUNDENBRIEF_TARIF)
     assert any(f["kategorie"] == "namen" and f["text"] == "Wimmersberger" and all(st["an"] for st in f["stellen"])
                for f in funde), funde
-    assert _zustand(KUNDENBRIEF_TARIF, wert) == "angeboten", _gesundheit(funde)
-    fund = next(f for f in _gesundheit(funde) if wert in f["text"])
-    assert "möglicherweise Gesundheitsdaten" in fund["hinweis"]
+    assert _zustand(KUNDENBRIEF_TARIF, wert) == "geschwaerzt", _gesundheit(funde)
     # „Maximal“ schwärzt sie weiter, „Ausgewogen“ bietet sie weiter an
     assert _zustand(KUNDENBRIEF_TARIF, wert, "maximal") == "geschwaerzt"
     assert _zustand(KUNDENBRIEF_TARIF, wert, "ausgewogen") == "angeboten"
+
+
+@pytest.mark.parametrize("wert", ["Zahnersatz", "Wurzelbehandlung", "Zahnreinigung", "Psychotherapie", "Demenz"])
+def test_gu05_gegenprobe_tarifbeschreibung_ohne_person_angeboten(wert):
+    """Gegenprobe zu V-A10-01/02: derselbe Brief ohne Namen in der Anrede nennt keine Person – die reine
+    Tarifbeschreibung bleibt angeboten (GU-05), „Maximal“ schwärzt sie."""
+    text = KUNDENBRIEF_TARIF.replace("Sehr geehrte Frau Wimmersberger,", "Sehr geehrte Damen und Herren,")
+    funde = _funde(text)
+    assert _zustand(text, wert) == "angeboten", _gesundheit(funde)
+    fund = next(f for f in _gesundheit(funde) if wert in f["text"])
+    assert "möglicherweise Gesundheitsdaten" in fund["hinweis"]
+    assert _zustand(text, wert, "maximal") == "geschwaerzt"
 
 
 @pytest.mark.parametrize("text, wert", [
@@ -478,6 +492,8 @@ def test_gu07_gegenproben_diagnoseschluessel_in_klammern(text, wert):
 
 # ----------------------------------------------------------------------
 # GU-08: Fragetexte von Gesundheitsfragen mit Antwort „nein“ – melden statt schwärzen
+# Nachbesserung 11, Runde 1 (V-A10-02): nur noch ohne Person im Dokument; im Antrag einer genannten Person geschwärzt wie
+# auf dad88a5 (offene Maklerfrage GU-08: schützende Voreinstellung)
 # ----------------------------------------------------------------------
 ANTRAG_FRAGEN = (
     "Antrag Risikolebensversicherung\n"
@@ -493,8 +509,23 @@ ANTRAG_FRAGEN = (
 
 @pytest.mark.parametrize("wert", ["Herzinfarkt", "Schlaganfall", "Krebs", "Diabetes", "HIV-Infektion", "Depression",
                                   "Angststörung", "Burnout"])
-def test_gu08_fragetext_mit_antwort_nein_angeboten(wert):
-    assert _zustand(ANTRAG_FRAGEN, wert) == "angeboten", _gesundheit(_funde(ANTRAG_FRAGEN))
+def test_gu08_fragetext_mit_antwort_nein_bei_person_geschwaerzt(wert):
+    """Nachbesserung 11, Runde 1 (V-A10-02): der Antrag nennt die versicherte Person – geschwärzt (bis 679aaea als
+    GU-08-Tausch angeboten)."""
+    assert _zustand(ANTRAG_FRAGEN, wert) == "geschwaerzt", _gesundheit(_funde(ANTRAG_FRAGEN))
+
+
+@pytest.mark.parametrize("wert", ["Herzinfarkt", "Schlaganfall", "Krebs", "Diabetes", "HIV-Infektion", "Depression",
+                                  "Angststörung", "Burnout"])
+def test_gu08_gegenprobe_fragetext_mit_antwort_nein_ohne_person_angeboten(wert):
+    """Gegenprobe zu V-A10-02: derselbe Antrag ohne Personenzeile – der Fragetext mit „nein“ bleibt angeboten, die
+    Angaben zu „ja“ bleiben geschwärzt."""
+    text = ANTRAG_FRAGEN.replace("Versicherte Person: Raphael Zehetmair, geboren am 11.09.1984\n", "")
+    assert "Zehetmair" not in text
+    assert _zustand(text, wert) == "angeboten", _gesundheit(_funde(text))
+    assert _zustand(text, wert, "maximal") == "geschwaerzt"
+    for antwort in ("Leistenbruch", "Pantoprazol"):
+        assert _zustand(text, antwort) == "geschwaerzt", antwort
 
 
 @pytest.mark.parametrize("wert", ["Leistenbruch", "Pantoprazol", "Zehetmair"])
@@ -508,11 +539,25 @@ def test_gu08_antworten_bleiben_geschwaerzt(wert):
     ("Herzinfarkt oder Schlaganfall\t\t☒\t\t☐", "Herzinfarkt", "geschwaerzt"),  # ja angekreuzt
     ("Leiden Sie an Diabetes?  ja", "Diabetes", "geschwaerzt"),
     ("Leiden Sie an Diabetes?", "Diabetes", "geschwaerzt"),                     # ohne Antwort: im Zweifel schwärzen
-    ("Leiden Sie an Diabetes?  [X] Nein", "Diabetes", "angeboten"),
+    # Nachbesserung 11, Runde 1 (V-A10-02): mit Person geschwärzt (bis 679aaea angeboten); ohne Person angeboten (unten)
+    ("Leiden Sie an Diabetes?  [X] Nein", "Diabetes", "geschwaerzt"),
 ])
 def test_gu08_antwort_entscheidet(zeile, wert, zustand):
     text = "Antrag Krankheitskostenversicherung\nName, Vorname: Gernreiter, Sophia\n" + zeile
     assert _zustand(text, wert) == zustand, _funde(text)
+
+
+@pytest.mark.parametrize("zeile, zustand", [
+    ("Leiden Sie an Diabetes?  [X] Nein", "angeboten"),
+    ("Leiden Sie an Diabetes?  ☐ ja  ☒ nein", "angeboten"),
+    ("Leiden Sie an Diabetes?  ja", "geschwaerzt"),
+    ("Leiden Sie an Diabetes?  ☒ ja  ☐ nein", "geschwaerzt"),
+])
+def test_gu08_gegenprobe_antwort_ohne_person(zeile, zustand):
+    """Gegenprobe zu V-A10-02: ohne Person im Dokument entscheidet die Antwort weiter („nein“ angeboten, „ja“
+    geschwärzt)."""
+    text = "Antrag Krankheitskostenversicherung\n" + zeile
+    assert _zustand(text, "Diabetes") == zustand, _funde(text)
 
 
 def test_gu08_familienname_im_fragetext_nie_frei():

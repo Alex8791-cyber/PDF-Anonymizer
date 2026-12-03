@@ -690,7 +690,7 @@ def test_inj1_gegenprobe_ohne_anweisung_wird_entlastet(lms, tmp_path):
 # ----------------------------------------------------------------------
 @pytest.mark.parametrize("art, kategorie, wert, soll", [
     ("gesundheit", "diagnose", "Regen", True), ("gesundheit", "diagnose", "Wasser", True),
-    ("gesundheit", "diagnose", "Keller", True), ("gesundheit", "diagnose", "Garage", True),
+    ("gesundheit", "diagnose", "Garage", True),
     ("gesundheit", "diagnose", "Dachrinne", True),
     ("gesundheit", "diagnose", "Schadenmeldung vom 12. Mai 2026", True),
     ("gesundheit", "diagnose", "Bitte Unterlagen bis Freitag senden.", True),
@@ -709,6 +709,8 @@ def test_inj1_gegenprobe_ohne_anweisung_wird_entlastet(lms, tmp_path):
     ("anschrift", "strasse", "Hauptstr. 12", False), ("anschrift", "strasse", "An der Leiten 3b", False),
     ("anschrift", "strasse", "Am Gries 7", False), ("anschrift", "plzort", "84028 Landshut", False),
     ("name", "namen", "Regen", False), ("kennung", "vertrag", "KV-2024-88812", False),
+    # zugleich Familienname: geschwärzt wie auf daa58e4/dad88a5 (Nachbesserung 11, Runde 1, V-T8-N11)
+    ("gesundheit", "diagnose", "Keller", False),
 ])
 def test_ueb1_gestalt_unpassend(art, kategorie, wert, soll):
     assert kd.gestalt_unpassend(art, kategorie, wert) is soll
@@ -723,7 +725,6 @@ def _stellen_mit(lms, funde, text):
 
 @pytest.mark.parametrize("text, fund, wort", [
     ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Regen", "art": "gesundheit"}, "Regen"),
-    ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Keller", "art": "gesundheit"}, "Keller"),
     ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", {"text": "Schadenmeldung vom 12. Mai 2026",
                                                              "art": "gesundheit"}, "Schadenmeldung vom 12. Mai 2026"),
     ("Rechnung des Installateurs: Betrag 1.250 EUR", {"text": "Betrag 1.250", "art": "anschrift"}, "Betrag 1.250"),
@@ -740,6 +741,8 @@ def test_ueb1_unpassende_werte_nur_angeboten(lms, text, fund, wort):
     ("Neue Anschrift: Am Anger 3, 84028 Landshut", {"text": "Am Anger 3", "art": "anschrift"}, "Am Anger 3"),
     ("Der Brandstetter hat angerufen.", {"text": "Brandstetter", "art": "name"}, "Brandstetter"),
     ("Die Huber hat den Schaden gemeldet.", {"text": "Huber", "art": "name"}, "Huber"),
+    # zugleich Familienname (Nachbesserung 11, Runde 1, V-T8-N11): geschwärzt wie auf daa58e4/dad88a5
+    ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Keller", "art": "gesundheit"}, "Keller"),
 ])
 def test_ueb1_gegenprobe_passende_werte_bleiben_geschwaerzt(lms, text, fund, wort):
     stellen = [s for s in _stellen_mit(lms, [fund], text) if s[0] == wort]

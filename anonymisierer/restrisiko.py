@@ -881,6 +881,7 @@ _PLATZHALTER_WOERTER = ("PERSON", "FAMILIE", "ADRESSE", "STRASSE", "TELEFON", "V
 _PLATZHALTER_KOMPAKT = _PLATZHALTER_WOERTER + tuple(
     f"{wort}{zusatz}" for wort in ("PERSON", "FAMILIE") for zusatz in "ABCDEFGHIJKLMNOPQRSTUVWXYZ") + (
     "STEUER-ID", "STEUER-NR", "VERTRAGS-NR", "AUSWEIS-NR", "KINDERGELD-NR", "PLZORT")
+_PLATZHALTER_KOMPAKT_MENGE = frozenset(_PLATZHALTER_KOMPAKT)
 _PLATZHALTER_NUMMER_RE = re.compile(r"(?:PERSON|FAMILIE)\d{1,3}")     # ab der 27. Person: "[PERSON 27]"
 _KLAMMER_OCR = "]IJL1|)}!"              # so liest die OCR die schließende Klammer eines Platzhalters ("ORTI", "PERSONAJ")
 # Rollen-/Funktionswörter, hinter denen Personennamen stehen (zusätzlich zu den Personen-Etiketten)
@@ -1221,7 +1222,11 @@ def _platzhalter_bruchstueck(wort: str, weit: bool = False, abschneiden=True) ->
     Selbstkontrolle erlaubt das nur für ein Wort der Texterkennung, das an einen Platzhalter oder eine Schwärzung
     grenzt (_Seitenpruefung._bruchstueck_lage; Abnahme 10, A10-P06: sonst galten Familiennamen in Versalien wie
     „KREIL“, „PERL“, „MANDL“, „KINDL“ als Bruchstück von KREDITKARTE, PERSON, MANDATSREFERENZ, KINDERGELD und
-    übergingen die Namensregeln). Ohne Abschneiden zählt nur der genaue Anfang eines ganzen Platzhaltertexts."""
+    übergingen die Namensregeln). Ohne Abschneiden zählt nur der genaue Anfang eines ganzen Platzhaltertexts.
+    Nachbesserung 11, Runde 1 (V-A10-05): die schließende Klammer folgt auf den GANZEN Platzhaltertext – was nach dem
+    Abschneiden bleibt, muss ein ganzer Platzhaltertext sein („ORTI“ → ORT, „PERSONAJ“ → PERSONA), nicht bloß dessen
+    Anfang (bisher galten „PERL“ → PER…, „MANDL“ → MAND…, „MANI“, „KENJI“ als Bruchstück; auf dad88a5 und 4925503
+    gingen sie durch die Namensregeln)."""
     if "[" in wort or "]" in wort:
         return True
     w = wort.strip("()|!.,:;")
@@ -1229,16 +1234,21 @@ def _platzhalter_bruchstueck(wort: str, weit: bool = False, abschneiden=True) ->
         return False
     if weit:
         return any(p.startswith(w) or (len(w) >= 4 and w.startswith(p)) for p in _PLATZHALTER_WOERTER)
-    # der Anfang eines ganzen Platzhaltertexts ("PERS", "PERSONA", "STEUER-ID"), mit abschneiden auch ohne bis zu zwei
-    # Zeichen, zu denen die OCR die Klammer las ("ORTI") – ein Wort, das nur mit einem Platzhalterwort beginnt, nicht
-    # ("ORTMANN", "FINK")
-    kerne = [w]
-    if abschneiden and w[-1] in _KLAMMER_OCR and len(w) > 3 and (not callable(abschneiden) or abschneiden()):
-        for _ in range(2):                              # abschneiden: bool oder Funktion (erst hier ausgewertet)
-            if kerne[-1][-1:] and kerne[-1][-1] in _KLAMMER_OCR and len(kerne[-1]) > 3:
-                kerne.append(kerne[-1][:-1])
-    return any(p.startswith(k) for k in kerne for p in _PLATZHALTER_KOMPAKT) or any(
-        _PLATZHALTER_NUMMER_RE.fullmatch(k) for k in kerne)
+    # der Anfang eines ganzen Platzhaltertexts ("PERS", "PERSONA", "STEUER-ID") – ein Wort, das nur mit einem
+    # Platzhalterwort beginnt, nicht ("ORTMANN", "FINK")
+    if any(p.startswith(w) for p in _PLATZHALTER_KOMPAKT) or _PLATZHALTER_NUMMER_RE.fullmatch(w):
+        return True
+    # mit abschneiden: ohne bis zu zwei Endzeichen, zu denen die OCR die Klammer las, ein GANZER Platzhaltertext
+    # ("ORTI", "PERSONAJ"); die Lage (abschneiden als Funktion) wird erst geprüft, wenn das Abschneiden passt
+    if not abschneiden or w[-1] not in _KLAMMER_OCR or len(w) <= 3:
+        return False
+    kern, ganz = w, False
+    for _ in range(2):
+        if not (kern[-1:] and kern[-1] in _KLAMMER_OCR and len(kern) > 3):
+            break
+        kern = kern[:-1]
+        ganz = ganz or kern in _PLATZHALTER_KOMPAKT_MENGE or bool(_PLATZHALTER_NUMMER_RE.fullmatch(kern))
+    return ganz and (not callable(abschneiden) or bool(abschneiden()))
 
 
 def _personenzeile(zeile: str, ms: int, me: int) -> tuple:

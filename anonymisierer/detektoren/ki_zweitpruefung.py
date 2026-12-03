@@ -29,7 +29,7 @@ from __future__ import annotations
 import datetime
 import re
 
-from .. import ki, muster, wissen
+from .. import kennungsformen, ki, muster, wissen
 from ..seitenmodell import ganzwort_stellen_viele, modus_fuer
 from . import ALLE_PROFILE, Treffer, detektor
 
@@ -495,6 +495,44 @@ def nur_anbieten(art: str, kategorie: str, such: str, roh: str) -> bool:
     return False
 
 
+# Nachbesserung 11, Runde 1 (Torverletzung V-A10-06): nennt das Modell einen einzelnen Satz als Kennung („Die Sache
+# 448812 wurde an den Regulierer weitergeleitet …“), wird der Satz nur angeboten (nur_anbieten), seine kennungsartigen
+# Teile (mindestens fünf Ziffern bzw. Buchstaben mit mindestens zwei Ziffern; Datum und Betrag sind schon in _kennung
+# keine Teile) aber geschwärzt wie in dad88a5. Eine ganze Seite (mehrere Sätze oder Zeilen, mehr als 30 Wörter oder 200
+# Zeichen) bleibt ganz Angebot – auch ihre Teile (q11b ganze_seite_kennung: die KI schwärzt dort nichts, was die
+# Regeln nicht schwärzen)
+_SATZENDE_RE = re.compile(r"([^\s.!?;]+)([.!?;])[ \t]+(?=[A-ZÄÖÜ0-9])")
+_ABKUERZUNG_RE = re.compile(r"(?i)^(?:[a-zäöü]|nr|dr|hr|fr|frl|tel|fax|ca|bzw|ggf|vgl|str|geb|inkl|zzgl|abs|ziff|"
+                            r"prof|dipl|ing|med|jur|st|jr|sen|jun|mio|mrd|tsd|az|aktz|evtl|usw|etc|bspw|lfd|kw|"
+                            r"verw|vers|kd|kto|blz|abt|zi|nachf|ehem|gem|lt)$")
+
+
+def ein_satz(roh) -> bool:
+    """Ist der Wert des Modells ein einzelner Satz: eine Zeile, höchstens 30 Wörter und 200 Zeichen, ohne Satzgrenze
+    im Innern (Punkt, Ausrufe-/Fragezeichen oder Semikolon vor einem groß geschriebenen Wort oder einer Zahl – nicht
+    hinter einer Tageszahl „12. Mai“ oder einer Abkürzung „Nr. 4711“)?"""
+    text = str(roh or "").strip()
+    if not text or "\n" in text or "\r" in text:
+        return False
+    ganz = " ".join(text.split())
+    if len(ganz) > 200 or len(ganz.split()) > 30:
+        return False
+    for m in _SATZENDE_RE.finditer(ganz):
+        vor, zeichen = m.group(1), m.group(2)
+        if zeichen == "." and (re.fullmatch(r"\d{1,2}", vor) or _ABKUERZUNG_RE.match(vor)):
+            continue                                       # „12. Mai“, „Nr. 4711“, „z. B. Herr …“
+        return False
+    return True
+
+
+def kennungsteil(such: str) -> bool:
+    """Hat ein Teil eines Satzes die Gestalt einer Kennung: mindestens fünf Ziffern („448812“, „4471-208“) oder
+    Buchstaben mit mindestens zwei Ziffern bei mindestens fünf Zeichen („WG-2027-30418“, „AB12C“)?"""
+    ziffern = sum(ch.isdigit() for ch in such)
+    buchstaben = sum(ch.isalpha() for ch in such)
+    return ziffern >= 5 or (ziffern >= 2 and buchstaben >= 1 and ziffern + buchstaben >= 5)
+
+
 # Nachbesserung 11 (UEB-1, Rest von KI-11): auch kurze Werte, deren Gestalt nicht zur genannten Art passt, nur anbieten
 # (schwärzen -> anbieten, nie verwerfen): eine Gesundheitsangabe ohne jedes medizinische Wort (kein Begriff und keine
 # Ableitung der Wissensbasis, keine Dosis, kein ICD-Code, kein Wort medizinischer Wortbildung – „Regen“, „Keller“,
@@ -550,10 +588,61 @@ def _strassen_gestalt(text: str) -> bool:
         and not _BETRAG_IM_TEXT_RE.search(text)
 
 
+# Nachbesserung 11, Runde 1 (Torverletzung V-T8-N11-01..04): UEB-1 bot auch Werte nur an, in denen ein Name steht –
+# mehrere Wörter ohne medizinisches Wort („Lohmken Blitzschlag“, „Pfnürl musste“, „Kreidimayr weggezogen“ aus der
+# Texterkennung) und ein einzelnes Wort, das zugleich Familienname ist („Fink.“); daa58e4 und dad88a5 schwärzten sie
+# (die KI nimmt nie eine Schwärzung weg). Ein Wort, das ein Name sein kann, hält den Wert jetzt geschwärzt: ein Vor- oder
+# Familienname der Wissensbasis (auch mehrdeutig; ein Kalenderwort nur außerhalb eines Datums – „bis Freitag“, „12. Mai
+# 2026“ sind Daten) oder ein groß geschriebenes Wort, das die Wissensbasis weder als Alltags-, Berufs-, Sach-,
+# Etikett-, Kalender- noch als Funktionswort kennt (auch Zusammensetzungen und Orte: „Huberbauer“ ist aus zwei
+# Wörtern gebildet und doch ein Familienname). Nur Werte ganz aus bekannten Wörtern bleiben Angebot (UEB-1: „Garage“,
+# „Bitte Rückruf bis Donnerstag.“)
+_DATUM_DAVOR = frozenset({"am", "ab", "bis", "vom", "von", "seit", "zum", "zur", "im", "jeden", "jedem", "diesen",
+                          "dieser", "diesem", "nächsten", "nächster", "nächstem", "kommenden", "kommender", "letzten",
+                          "letzter", "vergangenen", "vergangener", "anfang", "mitte", "ende"})
+_TAG_DAVOR_RE = re.compile(r"^\d{1,2}\.$")
+_JAHR_DAHINTER_RE = re.compile(r"^\d{4}[.,;:!?)]*$")
+
+
+def _auch_name(wort: str) -> bool:
+    """Ist das Wort ein Vor- oder Familienname der Wissensbasis (auch ein mehrdeutiges Wort: „Fink“, „Keller“)?"""
+    return bool(wissen.ist_vorname(wort) or wissen.ist_nachname(wort) or wissen.ist_mehrdeutig(wort)
+                or wissen.ist_vorname_mehrdeutig(wort))
+
+
+def _bekanntes_wort(wort: str) -> bool:
+    """Kennt die Wissensbasis das Wort als Alltags-, Berufs-, Sach-, Etikett-, Kalender- oder Funktionswort?"""
+    k = wort.casefold()
+    return bool(k in kennungsformen.FUNKTIONSWOERTER or k in kennungsformen.KEIN_NAMENSWERT
+                or _KALENDER_RE.match(wort) or wissen.ist_allerweltswort(wort) or wissen.ist_beruf(wort)
+                or any(wissen.normalisieren(wort) in wissen.menge(liste)
+                       for liste in ("sachnamen", "etiketten_person", "berufe")))
+
+
+def name_im_wert(such: str) -> bool:
+    """Steht im Wert ein groß geschriebenes Wort, das ein Name sein kann (V-T8-N11)? Ein Vor- oder Familienname der
+    Wissensbasis (ein Kalenderwort nicht in einem Datum: „bis Freitag“, „am Mittwoch“, „12. Mai 2026“) oder ein Wort,
+    das die Wissensbasis nicht als bekanntes Wort ohne Namen kennt (_bekanntes_wort)."""
+    woerter = " ".join(str(such or "").split()).split()
+    for i, roh in enumerate(woerter):
+        w = roh.strip(_ANGEBOT_RAND)
+        if not w or not w[:1].isupper() or not _name_moeglich(w):
+            continue
+        if _KALENDER_RE.match(w):
+            vor = woerter[i - 1].strip(_ANGEBOT_RAND.replace(".", "")) if i > 0 else ""
+            nach = woerter[i + 1] if i + 1 < len(woerter) else ""
+            if vor.casefold() in _DATUM_DAVOR or _TAG_DAVOR_RE.match(vor) or _JAHR_DAHINTER_RE.match(nach):
+                continue                                  # ein Datum („bis Freitag“, „12. Mai 2026“)
+        if _auch_name(w) or not _bekanntes_wort(w):
+            return True
+    return False
+
+
 def gestalt_unpassend(art: str, kategorie: str, such: str) -> bool:
     """Passt die Gestalt eines kurzen Werts nicht zur genannten Art (UEB-1)? Dann nur anbieten. Gesundheit: kein
-    medizinisches Wort und entweder ein einzelnes Alltags-, Sach-, Orts-, Berufs- oder Etikettwort (auch eines, das
-    zugleich Familienname ist: angeboten, nie frei) oder mehrere Wörter. Anschrift: eine „Straße“ ohne Straßengestalt."""
+    medizinisches Wort, kein Wort, das ein Name sein kann (name_im_wert: „Pfnürl musste“, „Fink.“ bleiben geschwärzt), und
+    entweder ein einzelnes Alltags-, Sach-, Orts-, Berufs- oder Etikettwort oder mehrere Wörter. Anschrift: eine „Straße“
+    ohne Straßengestalt."""
     such = " ".join(str(such or "").split())
     if not such:
         return False
@@ -562,12 +651,14 @@ def gestalt_unpassend(art: str, kategorie: str, such: str) -> bool:
             return False
         woerter = such.split()
         if len(woerter) > 1:
-            return True
+            return not name_im_wert(such)
         w = woerter[0].strip(_ANGEBOT_RAND)
-        return bool(w) and (wissen.ist_allerweltswort(w) or wissen.ist_mehrdeutig(w) or wissen.ist_ort(w)
-                            or bool(wissen.ist_beruf(w)) or bool(_KALENDER_RE.match(w))
-                            or wissen.normalisieren(w) in wissen.menge("sachnamen")
-                            or wissen.normalisieren(w) in wissen.menge("etiketten_person"))
+        if not w or _auch_name(w):
+            return False                              # „Fink.“: zugleich Familienname – geschwärzt (V-T8-N11-03)
+        return bool(wissen.ist_allerweltswort(w) or wissen.ist_ort(w)
+                    or bool(wissen.ist_beruf(w)) or bool(_KALENDER_RE.match(w))
+                    or wissen.normalisieren(w) in wissen.menge("sachnamen")
+                    or wissen.normalisieren(w) in wissen.menge("etiketten_person"))
     if art == "anschrift" and kategorie == "strasse":
         return not _strassen_gestalt(such)
     return False
@@ -643,11 +734,16 @@ def ki_zweitpruefung(dok, kontext):
             # ein unpassender Wert (ganzer Satz bzw. ganze Seite, V-T8-03): auch seine Teile nur anbieten – eine
             # unpassende Antwort schwärzt nichts, was die Regeln nicht schwärzen (q11b ganze_seite_kennung)
             unpassend = any(nur_anbieten(art, k, s, roh) for k, _w, s in teile)
+            # ein einzelner Satz als Kennung (V-A10-06): seine kennungsartigen Teile bleiben geschwärzt
+            satz = unpassend and art == "kennung" and ein_satz(roh)
+            ganz = " ".join(str(roh).split())
             # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04)
             angebote = nie_frei_anbieten(roh, teile)
             for kategorie, wert, such in teile + angebote:
-                angebot = unpassend or (kategorie, wert, such) in angebote or nur_anbieten(art, kategorie, such, roh) \
-                    or gestalt_unpassend(art, kategorie, such)
+                teil_im_satz = satz and such != ganz and (kategorie, wert, such) not in angebote \
+                    and kennungsteil(such)
+                angebot = (unpassend and not teil_im_satz) or (kategorie, wert, such) in angebote \
+                    or nur_anbieten(art, kategorie, such, roh) or gestalt_unpassend(art, kategorie, such)
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
                     je_such = gesucht.setdefault(modus_fuer(kategorie), {})

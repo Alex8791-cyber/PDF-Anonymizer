@@ -129,19 +129,18 @@ def test_p01_fall_oder_bescheid_einer_person_bleibt_geschwaerzt(text, werte):
 
 
 @pytest.mark.parametrize("wert", ["Zahnersatz", "Wurzelbehandlung", "Psychotherapie"])
-def test_p01_gegenprobe_reine_tarifbeschreibung_an_person_bleibt_angeboten(wert):
-    """Der registrierte GU-05-Tausch (reine Tarifbeschreibung ohne Fall) bleibt – aber der Hinweis sagt nicht mehr
-    „ohne … Bezug zu einer Person“: das Dokument nennt eine."""
+def test_p01_reine_tarifbeschreibung_an_person_geschwaerzt(wert):
+    """Nachbesserung 11, Runde 1 (Torverletzung V-A10-01): auch die reine Tarifbeschreibung ohne Fall ist an eine
+    genannte Person nicht „allgemein“ – geschwärzt wie auf dad88a5 (offene Maklerfrage GU-05: schützende
+    Voreinstellung; bis 679aaea als GU-05-Tausch angeboten)."""
     text = ("Sehr geehrte Frau Wimmersberger,\nwie besprochen fasse ich die Leistungen Ihres neuen Tarifs zusammen:\n"
             "Ihr Tarif erstattet Zahnersatz zu 80 % der Rechnung.\n"
             "Zahnbehandlung und Wurzelbehandlung werden zu 100 % erstattet.\n"
             "Psychotherapie ist bis 20 Sitzungen je Kalenderjahr versichert.")
     funde = _funde(text)
-    assert _zustand_in(funde, wert) == "angeboten", _gesund(funde)
+    assert _zustand_in(funde, wert) == "geschwaerzt", _gesund(funde)
     fund = next(f for f in funde if f["kategorie"] in muster.GESUNDHEIT and wert in f["text"])
-    assert "möglicherweise Gesundheitsdaten" in fund["hinweis"]
-    assert OHNE_BEZUG not in fund["hinweis"] and "nennt aber eine Person" in fund["hinweis"], fund["hinweis"]
-    assert analyse.gesundheit_nur_vermutet(fund)
+    assert OHNE_BEZUG not in (fund.get("hinweis") or ""), fund.get("hinweis")
 
 
 def test_p01_meldung_ohne_bezug_nur_ohne_person():
@@ -247,6 +246,15 @@ def test_p03_briefkopf_im_schreiben_an_patienten_geschwaerzt(text, werte):
 
 @pytest.mark.parametrize("text, werte", [
     ("Praxis Dr. med. Jonas Kern · Orthopädie · Akupunktur\nUnsere Sprechzeiten: Mo–Fr 8–12 Uhr", ["Akupunktur"]),
+])
+def test_p03_gegenprobe_briefkopf_ohne_personenbezug_angeboten(text, werte):
+    _angeboten(text, werte)
+
+
+# Nachbesserung 11, Runde 1 (Torverletzung V-A10-02): nennt das Dokument erkennbar eine Person (hier die Ärztin bzw.
+# den Arzt mit vollem Namen), ist die Aufzählung im Briefkopf nie „allgemein“ – geschwärzt (offene Maklerfrage
+# Praxis-Briefkopf: schützende Voreinstellung; bis 679aaea angeboten)
+@pytest.mark.parametrize("text, werte", [
     ("Dr. med. Benedikt Ostermaier – Facharzt für Allgemeinmedizin – Chirotherapie – Akupunktur\n"
      "Bahnhofstraße 12, 83395 Freilassing\nSchadenmeldung Praxisinventarversicherung\n"
      "Einbruch in die Praxisräume am 12.11.2026, entwendet: Laptop, Ultraschallgerät, Kasse mit 340 EUR.",
@@ -255,8 +263,8 @@ def test_p03_briefkopf_im_schreiben_an_patienten_geschwaerzt(text, werte):
     ("Praxis Dr. med. Ines Holzner - Osteopathie - Akupunktur\nSchadenmeldung Inhaltsversicherung", ["Osteopathie",
                                                                                                    "Akupunktur"]),
 ])
-def test_p03_gegenprobe_briefkopf_ohne_personenbezug_angeboten(text, werte):
-    _angeboten(text, werte)
+def test_p03_briefkopf_mit_person_geschwaerzt(text, werte):
+    _geschwaerzt(text, werte)
 
 
 def test_p03_gegenprobe_trenner_ohne_patient():
@@ -295,8 +303,17 @@ def test_p04_nein_mit_erlaeuterung_bleibt_geschwaerzt(text, wert):
 
 
 @pytest.mark.parametrize("text, werte", [
-    # registrierte GU-08-Tausche: Fragen mit „nein“, die nächste Zeile ist wieder eine Frage oder das Ende
+    # registrierter GU-08-Tausch ohne Person: Fragen mit „nein“, die nächste Zeile ist wieder eine Frage oder das Ende
     ("Gesundheitsfragen\nLeiden Sie an Epilepsie? nein\nLeiden Sie an Asthma? nein", ["Epilepsie", "Asthma"]),
+])
+def test_p04_gegenprobe_eindeutiges_nein_bleibt_angeboten(text, werte):
+    _angeboten(text, werte)
+
+
+# Nachbesserung 11, Runde 1 (Torverletzung V-A10-02): mit einer Person im Dokument ist auch der Fragetext mit
+# eindeutigem „nein“ nie „allgemein“ – geschwärzt wie auf dad88a5 (offene Maklerfrage GU-08: schützende
+# Voreinstellung; bis 679aaea als GU-08-Tausch angeboten)
+@pytest.mark.parametrize("text, werte", [
     ("Antrag Krankheitskostenversicherung\nName, Vorname: Gernreiter, Sophia\n"
      "4. Leiden Sie an Tinnitus?  nein\n5. Rauchen Sie?  ja\nAngaben zu Frage 5: 10 Zigaretten täglich", ["Tinnitus"]),
     ("Gesundheitsfragen\nAntragsteller: Jonas Brettschneider\n"
@@ -305,8 +322,8 @@ def test_p04_nein_mit_erlaeuterung_bleibt_geschwaerzt(text, wert):
     ("Gesundheitsfragen\nAntragstellerin: Lea Brunner\n1. Leiden Sie an Rheuma?  nein\n\nUnterschrift Antragstellerin",
      ["Rheuma"]),
 ])
-def test_p04_gegenprobe_eindeutiges_nein_bleibt_angeboten(text, werte):
-    _angeboten(text, werte)
+def test_p04_eindeutiges_nein_mit_person_geschwaerzt(text, werte):
+    _geschwaerzt(text, werte)
 
 
 # ----------------------------------------------------------------------

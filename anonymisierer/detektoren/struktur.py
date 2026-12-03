@@ -1829,6 +1829,28 @@ _AUFZ_MENGENWORT_RE = re.compile(r"(?i)alle[nrs]?|beide[nrs]?|einige[nrs]?|etlic
                                  r"wenige[nrs]?|weitere[nrs]?|sonstige[nrs]?|andere[nrs]?|diverse[nr]?|"
                                  r"verschiedene[nr]?|übrige[nrs]?|sämtliche[nrs]?|jede[mnrs]?|kein(?:e[mnrs]?)?|"
                                  r"niemand|ja|nein|nicht|siehe|vgl|laut|gemäß|unbekannt(?:e[nrs]?)?")
+# Nachbesserung N11 (V-T4-N11-01): steht vor dem Personenetikett im selben Feld ein Hauptwort mit Präposition oder
+# Artikel („Schaden am Gegner:“, „Fahrzeug des Gegners:“, „Verletzungen beim Fahrer:“), ist das Etikett nur die
+# Ergänzung dieses Hauptworts – der Wert beschreibt den Schaden, das Fahrzeug, die Verletzung, nicht die Person. Ein Kopf
+# für Personenangaben („Namen der Zeugen:“, „Name und Anschrift des Gegners:“, „Angaben zum Unfallgegner:“) bleibt ein
+# Namensfeld. Feldgrenze: Zeilenanfang, Tabulator, zwei Leerzeichen, „|“, „;“ oder Doppelpunkt
+_AUFZ_FELDGRENZE_RE = re.compile(r"[\n\t|;:]|[ ]{2,}")
+_AUFZ_ERGAENZUNG_RE = re.compile(r"(?:^|[ \t(])([A-ZÄÖÜ][\wäöüß\-]*[a-zäöüß])[ \t]+(?:am|an|ans|auf|aus|bei|beim|des|der|"
+                                 r"dem|den|durch|für|gegen|gegenüber|im|in|mit|nach|vom|von|vor|zum|zur|zu|über|unter|"
+                                 r"eines|einer|einem|seines|seiner|seinem|ihres|ihrer|ihrem)[ \t]+$")
+_AUFZ_PERSONENKOPF_RE = re.compile(r"(?i)(?:vor|nach|familien|zu|ruf|geburts|bei)?namen?|angaben|personalien|"
+                                   r"(?:kontakt|personen|stamm)?daten|anschriften?|adressen?|kontakte?|"
+                                   r"unterschriften?|liste|verzeichnis|benennung|identität")
+
+
+def _etikett_als_ergaenzung(text: str, et: Etikett) -> bool:
+    """Ist das Personenetikett die Ergänzung eines Hauptworts davor im selben Feld („Schaden am Gegner:“)? Dann liest
+    die Aufzählungsregel (V-D) dahinter keine Namen; ein Kopf für Personenangaben („Namen der Zeugen:“) nicht."""
+    anfang = max(0, et.start - 80)
+    for m in _AUFZ_FELDGRENZE_RE.finditer(text, anfang, et.start):
+        anfang = m.end()
+    m = _AUFZ_ERGAENZUNG_RE.search(text[anfang:et.start])
+    return m is not None and not _AUFZ_PERSONENKOPF_RE.fullmatch(m.group(1))
 
 
 def _personenrolle(et: Etikett) -> str | None:
@@ -2004,6 +2026,8 @@ def _namens_werte(text: str, i: int, e: int, et: Etikett, mit_trenner: bool) -> 
     # nur hinter „Etikett:“ – in einer Tabelle steht in der Nachbarzelle des Kopfs der nächste Spaltenkopf („Mieter ⇥⇥
     # Objekt ⇥⇥ Miete“), kein Wert
     rolle = _personenrolle(et) if mit_trenner and not org and ":" in text[et.ende:i] else None
+    if rolle is not None and _etikett_als_ergaenzung(text, et):
+        rolle = None                                 # „Schaden am Gegner: Kotflügel und Scheinwerfer“ (V-T4-N11-01)
     if rolle is not None:
         # V-D: jedes Glied der Aufzählung, auch ein Gesundheits- oder Alltagswort („Zeugen: Krebs, Fieber“) und das
         # zweite und weitere Glied hinter einem Einzelnamen („Beteiligte: Husten und Blase“)
