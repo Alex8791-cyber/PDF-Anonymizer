@@ -153,20 +153,32 @@ def test_vtw2_01_04_gesundheit_bei_gruss_oder_rolle_mit_namen_geschwaerzt(text, 
      "Ergotherapie"),
     ("Mitglied Nr. 4711\nDer Tarif erstattet Physiotherapie bis 800 EUR.", "Physiotherapie"),
     ("Hallo Team,\ndie Physiotherapie ist bis 800 EUR versichert.", "Physiotherapie"),
-    ("Liebe Patientinnen und Patienten,\ndie Ergotherapie erstattet der Tarif bis 1.600 EUR.", "Ergotherapie"),
     ("Tarif Familie Komfort\nDie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie"),
-    ("Moin Moin,\ndie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie"),
-    ("Hallo Mitarbeitende,\ndie Physiotherapie ist bis 800 EUR versichert.", "Physiotherapie"),
     ("Lieber Kunde,\nIhr Tarif erstattet Ergotherapie bis 1.600 EUR.", "Ergotherapie"),
     ("Liebe Versicherte,\nder Tarif erstattet Physiotherapie bis 800 EUR.", "Physiotherapie"),
     ("Leistungsübersicht\nVersicherungsnehmer Daten siehe Antrag\nDie Ergotherapie ist bis 1.600 EUR versichert.",
      "Ergotherapie"),
-    ("Liebe Leserinnen und Leser,\ndie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie"),
     ("Liebe Grüße\nDie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie"),
 ])
 def test_vtw2_01_04_gegenprobe_ohne_namen_angeboten(text, wert):
     funde = _funde(text)
     assert _zustand_in(funde, wert) == "angeboten", _uebersicht(funde)
+
+
+@pytest.mark.parametrize("text, wert, name", [
+    ("Liebe Patientinnen und Patienten,\ndie Ergotherapie erstattet der Tarif bis 1.600 EUR.", "Ergotherapie",
+     "Patientinnen"),
+    ("Moin Moin,\ndie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie", "Moin Moin"),
+    ("Hallo Mitarbeitende,\ndie Physiotherapie ist bis 800 EUR versichert.", "Physiotherapie", "Mitarbeitende"),
+    ("Liebe Leserinnen und Leser,\ndie Ergotherapie ist bis 1.600 EUR versichert.", "Ergotherapie", "Leserinnen"),
+])
+def test_vtw2_01_04_gegenprobe_mit_namensfund_geschwaerzt(text, wert, name):
+    """Nachbesserung 11, Runde 3 (G1): bis 5335c81 Gegenproben „ohne Namen“ (angeboten). Die Namenserkennung meldet hier
+    selbst einen Namen (Grußregel bzw. Namenserkennung; der Fund wird geschwärzt) – jeder Personenfund schließt
+    „allgemein“ aus, der Gesundheitsbegriff wird geschwärzt (Schutz steigt)."""
+    funde = _funde(text)
+    assert any(f["kategorie"] == "namen" and f["text"] == name for f in funde), _uebersicht(funde)
+    assert _zustand_in(funde, wert) == "geschwaerzt", _uebersicht(funde)
 
 
 @pytest.mark.parametrize("text", [

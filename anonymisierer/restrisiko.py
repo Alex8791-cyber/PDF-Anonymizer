@@ -128,6 +128,7 @@ from __future__ import annotations
 
 import datetime
 import difflib
+import functools
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
@@ -584,13 +585,15 @@ _A13_SCHADEN_PARTIZIP_RE = re.compile(r"(?i)(?:[ \t]+[^\s.,;:!?]+){0,4}?[ \t]+(?
                                       r"gerammt)(?![\wäöüß])")
 
 
+@functools.lru_cache(maxsize=4096)
 def _sachwort_er(w: str) -> bool:
     """Ist ein Wort mit der Gestalt eines Familiennamens ein Rollen-, Fahrzeug- oder Gerätewort auf "-er": eines der
     Grundwörter _ER_SACHWORT_ENDUNGEN allein ("Schwager", "Radler", "Bagger"), mit Vorsilben ("Anwohner",
     "Mitbewohner", "Aufsteiger", "Untermieter") oder mit Vorsilbe hinter einem Bestimmungswort ("Hausbewohner",
     "Wohnungsvermieter")? Ein Familien- oder Hausname aus Bestimmungswort und Grundwort ("Kirchsteiger",
     "Hochsteiger", "Oberhalter", "Grubhalter", "Hofsteiger") ist es nicht: die Endung allein schließt ihn nicht aus
-    (Abnahme 2 R2)."""
+    (Abnahme 2 R2). Zwischenspeicher je Wort (Nachbesserung 11, Runde 3, L1: die Selbstkontrolle fragt es je Wort einer
+    Seite, oft für dasselbe Wort)."""
     k = (w or "").lower()
     for endung in _ER_SACHWORT_ENDUNGEN:
         if k.endswith(endung):
@@ -882,6 +885,10 @@ _PLATZHALTER_KOMPAKT = _PLATZHALTER_WOERTER + tuple(
     f"{wort}{zusatz}" for wort in ("PERSON", "FAMILIE") for zusatz in "ABCDEFGHIJKLMNOPQRSTUVWXYZ") + (
     "STEUER-ID", "STEUER-NR", "VERTRAGS-NR", "AUSWEIS-NR", "KINDERGELD-NR", "PLZORT")
 _PLATZHALTER_KOMPAKT_MENGE = frozenset(_PLATZHALTER_KOMPAKT)
+# alle Anfänge der ganzen Platzhaltertexte bzw. der Platzhalterwörter: eine Mengenabfrage je Wort statt einer Schleife
+# über alle Platzhaltertexte (Nachbesserung 11, Runde 3, L1 – die Selbstkontrolle fragt das für jedes Wort einer Seite)
+_PLATZHALTER_KOMPAKT_ANFAENGE = frozenset(p[:i] for p in _PLATZHALTER_KOMPAKT for i in range(1, len(p) + 1))
+_PLATZHALTER_WOERTER_ANFAENGE = frozenset(p[:i] for p in _PLATZHALTER_WOERTER for i in range(1, len(p) + 1))
 _PLATZHALTER_NUMMER_RE = re.compile(r"(?:PERSON|FAMILIE)\d{1,3}")     # ab der 27. Person: "[PERSON 27]"
 _KLAMMER_OCR = "]IJL1|)}!"              # so liest die OCR die schließende Klammer eines Platzhalters ("ORTI", "PERSONAJ")
 # Rollen-/Funktionswörter, hinter denen Personennamen stehen (zusätzlich zu den Personen-Etiketten)
@@ -1095,6 +1102,14 @@ class _Wissen:
             self._cache[schluessel] = self._frage("ist_grossstadt", wort)
         return self._cache[schluessel]
 
+    def fachwort_medizin(self, wort: str) -> bool:
+        """personenkontext.fachwort_medizin mit Zwischenspeicher je Lauf (Nachbesserung 11, Runde 3, L1: die
+        Selbstkontrolle fragt es je Wort einer Seite)."""
+        schluessel = ("fachwort_medizin", wort)
+        if schluessel not in self._cache:
+            self._cache[schluessel] = personenkontext.fachwort_medizin(wort, self.modul)
+        return self._cache[schluessel]
+
     def frage(self, name: str, wort: str) -> bool:
         """Frage an die Wissensbasis (ist_nachname, ist_ort …) mit Zwischenspeicher; ohne Wissensbasis: nein."""
         schluessel = (name, wort)
@@ -1233,10 +1248,10 @@ def _platzhalter_bruchstueck(wort: str, weit: bool = False, abschneiden=True) ->
     if len(w) < 3 or not w.isupper():
         return False
     if weit:
-        return any(p.startswith(w) or (len(w) >= 4 and w.startswith(p)) for p in _PLATZHALTER_WOERTER)
+        return w in _PLATZHALTER_WOERTER_ANFAENGE or (len(w) >= 4 and w.startswith(_PLATZHALTER_WOERTER))
     # der Anfang eines ganzen Platzhaltertexts ("PERS", "PERSONA", "STEUER-ID") – ein Wort, das nur mit einem
     # Platzhalterwort beginnt, nicht ("ORTMANN", "FINK")
-    if any(p.startswith(w) for p in _PLATZHALTER_KOMPAKT) or _PLATZHALTER_NUMMER_RE.fullmatch(w):
+    if w in _PLATZHALTER_KOMPAKT_ANFAENGE or _PLATZHALTER_NUMMER_RE.fullmatch(w):
         return True
     # mit abschneiden: ohne bis zu zwei Endzeichen, zu denen die OCR die Klammer las, ein GANZER Platzhaltertext
     # ("ORTI", "PERSONAJ"); die Lage (abschneiden als Funktion) wird erst geprüft, wenn das Abschneiden passt
@@ -2373,8 +2388,10 @@ class _Seitenpruefung:
         oben durchgegangen, solange sie Werte (Ziffern, Platzhalter) tragen; die erste Zelle mit einem Etikett
         entscheidet."""
         z = self.zeile(s)
+        if z is None or not self.zeilen_oberhalb(z, 1):
+            return None                        # keine Zeile darüber: kein Kopf (vor der Lage der Stelle geprüft; L1)
         b = self.box(s, e)
-        if z is None or b is None:
+        if b is None:
             return None
         eigene = self.zeilen_text(z)
         if re.match(r"\s*[^\t:]{1,40}:\s*\t", eigene) and not self._kopfzeile(z):
@@ -3963,15 +3980,25 @@ class _Seitenpruefung:
             w = woerter[i][2]
             return w[:1].isupper() and not _ocr_unsinn(w)
 
+        # Merkmale, die nur vom Wort und seinen Nachbarn abhängen: je Wort einmal bestimmt (Nachbesserung 11, Runde 3, L1 –
+        # die Regeln unten fragen sie je Wort mehrfach, auch für die Nachbarwörter)
+        stark_vn: list = [None] * n
+        stark_nn: list = [None] * n
+        artikel: list = [None] * n
+
         def vorname_stark(i) -> bool:
-            vn, nn, vnm, nnm, aw, tit, allow, part = arten[i]
-            return (vn and not vnm and not aw and not tit and not allow and len(woerter[i][2]) >= 3 and gross(i)
-                    and namenswort(i) and woerter[i][2].lower() not in _STOPPWOERTER)
+            if stark_vn[i] is None:
+                vn, nn, vnm, nnm, aw, tit, allow, part = arten[i]
+                stark_vn[i] = (vn and not vnm and not aw and not tit and not allow and len(woerter[i][2]) >= 3
+                               and gross(i) and namenswort(i) and woerter[i][2].lower() not in _STOPPWOERTER)
+            return stark_vn[i]
 
         def nachname_stark(i) -> bool:
-            vn, nn, vnm, nnm, aw, tit, allow, part = arten[i]
-            return (nn and not nnm and not aw and not tit and not allow and len(woerter[i][2]) >= 3 and gross(i)
-                    and namenswort(i) and woerter[i][2].lower() not in _STOPPWOERTER)
+            if stark_nn[i] is None:
+                vn, nn, vnm, nnm, aw, tit, allow, part = arten[i]
+                stark_nn[i] = (nn and not nnm and not aw and not tit and not allow and len(woerter[i][2]) >= 3
+                               and gross(i) and namenswort(i) and woerter[i][2].lower() not in _STOPPWOERTER)
+            return stark_nn[i]
 
         def titel_davor(i) -> bool:
             k = woerter[i][3]
@@ -4020,7 +4047,8 @@ class _Seitenpruefung:
                             enden.append(z.start + v.ende)
                 enden.sort()
                 etikett_zeilen[z.id] = enden
-            ende = max((x for x in enden if x <= s), default=-1)
+            k = bisect_right(enden, s)                  # sortiert: das letzte Etikettende bis s (V-T5-01: lange
+            ende = enden[k - 1] if k else -1            # Zeilen mit vielen Etiketten wuchsen sonst quadratisch)
             if not (0 <= ende <= s):
                 return False
             zwischen = text[ende:s]
@@ -4210,7 +4238,9 @@ class _Seitenpruefung:
         def artikel_davor(i) -> bool:
             """Steht direkt davor ein Artikel oder Begleiter ("Die Scheibe", "eine Weber-Grillstation")? Dann ist das
             großgeschriebene Wort ein Substantiv (Befund 66)."""
-            return i > 0 and direkt(i, i - 1) and woerter[i - 1][2].lower() in _ARTIKEL
+            if artikel[i] is None:
+                artikel[i] = i > 0 and direkt(i, i - 1) and woerter[i - 1][2].lower() in _ARTIKEL
+            return artikel[i]
 
         def ortszusatz(i) -> bool:
             """Zusatz eines Ortsnamens hinter "/" ("Fürstenberg/Havel", "[PLZ ORT]/Havel", "Frankfurt/Oder")?"""
@@ -4504,7 +4534,8 @@ class _Seitenpruefung:
                 text[max(text.rfind("\n", max(0, s - 30), s) + 1, s - 30, 0):s]) is not None)
             kontext = (titel or platzhalter or etikett or links_vorname or rechts_nachname or komma_paar or gruss
                        or geboren or rolle or laut)
-            if personenkontext.tierangabe(text, s) or (personenkontext.medizinisch(w, text, s, self.w.modul)
+            if personenkontext.tierangabe(text, s) or (personenkontext.medizinisch(w, text, s, self.w.modul,
+                                                                                    self.w.fachwort_medizin(w))
                                                        and not titel):
                 continue                                # "Abstammung: v. Gribaldi", "Baker-Zyste", "Morbus Scheuermann"
             if sachname(i) and not (titel or etikett):
