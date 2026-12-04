@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import functools
 import re
+from bisect import bisect_right
 
 from .kennungsformen import FUNKTIONSWOERTER, KEIN_NAMENSWERT
 
@@ -459,13 +460,34 @@ def _tierzeile(zeile: str) -> tuple:
     return (m.end() if m else -1), bool(TIERZEILE_RE.match(zeile))
 
 
+@functools.lru_cache(maxsize=8)
+def _zeilenanfaenge(text: str) -> tuple:
+    """Anfänge der Zeilen eines Texts (0 und die Stelle hinter jedem Zeilenumbruch) – einmal je Text."""
+    return (0,) + tuple(m.end() for m in re.finditer("\n", text))
+
+
+@functools.lru_cache(maxsize=256)
+def _tierzeile_von(text: str, anfang: int, ende: int) -> tuple:
+    """_tierzeile der Zeile text[anfang:ende] – je Zeile eines Texts einmal ausgeschnitten."""
+    return _tierzeile(text[anfang:ende])
+
+
 def tierangabe(text: str, start: int) -> bool:
     """Steht die Stelle in der Abstammung eines Tiers (hinter "Abstammung" in derselben Zeile, in einer Zeile mit
-    "Muttervater") oder direkt hinter dem Namens-Etikett eines Tiers ("Name des Pferdes:")?"""
-    zeilenanfang = text.rfind("\n", 0, start) + 1
-    zeilenende = text.find("\n", start)
-    zeile = text[zeilenanfang:len(text) if zeilenende < 0 else zeilenende]
-    abstammung_ende, tierzeile = _tierzeile(zeile)
+    "Muttervater") oder direkt hinter dem Namens-Etikett eines Tiers ("Name des Pferdes:")? Die Zeile der Stelle über
+    die Zeilenanfänge des Texts (einmal je Text) statt je Stelle gesucht und ausgeschnitten (Nachbesserung 11, Runde 3,
+    L1: auf einer langen Zeile wuchs das je Wort mit der Zeilenlänge)."""
+    if 0 <= start <= len(text):
+        anfaenge = _zeilenanfaenge(text)
+        k = bisect_right(anfaenge, start) - 1
+        zeilenanfang = anfaenge[k]
+        zeilenende = anfaenge[k + 1] - 1 if k + 1 < len(anfaenge) else len(text)
+        abstammung_ende, tierzeile = _tierzeile_von(text, zeilenanfang, zeilenende)
+    else:
+        zeilenanfang = text.rfind("\n", 0, start) + 1
+        zeilenende = text.find("\n", start)
+        zeile = text[zeilenanfang:len(text) if zeilenende < 0 else zeilenende]
+        abstammung_ende, tierzeile = _tierzeile(zeile)
     if tierzeile or 0 <= abstammung_ende <= start - zeilenanfang:
         return True
     return bool(TIERNAME_DAVOR_RE.search(text, max(zeilenanfang, start - 40), start))
@@ -518,10 +540,11 @@ def fachwort_medizin(wort: str, wissen=None) -> bool:
     return False
 
 
-def medizinisch(wort: str, text: str = "", start: int = 0, wissen=None) -> bool:
+def medizinisch(wort: str, text: str = "", start: int = 0, wissen=None, fachwort=None) -> bool:
     """Fachwort der Medizin (fachwort_medizin) oder Eponym hinter "Morbus" bzw. Diagnose hinter "M."
-    ("M. Parkinson", nicht "M. Weber")?"""
-    if fachwort_medizin(wort, wissen):
+    ("M. Parkinson", nicht "M. Weber")? fachwort: das schon bekannte Ergebnis von fachwort_medizin(wort, wissen)
+    (Zwischenspeicher des Aufrufers je Wort; None: hier nachgeschlagen)."""
+    if fachwort_medizin(wort, wissen) if fachwort is None else fachwort:
         return True
     if not text:
         return False
@@ -1157,15 +1180,26 @@ def allerwelt_namenslagen(text: str, wissen=None) -> list:
     if wissen is None:
         return []
     aus = []
+    # je Wort einmal nachschlagen (V-T5-01: eine lange Seite mit vielen gleichen Paaren prüfte jedes Vorkommen neu)
+    kandidaten, vornamen = {}, {}
 
     def kandidat(m, g=1) -> bool:
-        return allerwelt_familienname(m.group(g), wissen)
+        w = m.group(g)
+        r = kandidaten.get(w)
+        if r is None:
+            r = kandidaten[w] = allerwelt_familienname(w, wissen)
+        return r
 
     def vorname_sicher(w: str) -> bool:
-        try:
-            return wissen.ist_vorname(w) and not wissen.ist_vorname_mehrdeutig(w) and not wissen.ist_allerweltswort(w)
-        except Exception:  # pragma: no cover - Wissensbasis beschädigt
-            return False
+        r = vornamen.get(w)
+        if r is None:
+            try:
+                r = bool(wissen.ist_vorname(w) and not wissen.ist_vorname_mehrdeutig(w)
+                         and not wissen.ist_allerweltswort(w))
+            except Exception:  # pragma: no cover - Wissensbasis beschädigt
+                r = False
+            vornamen[w] = r
+        return r
     if "." in text:
         gliederung = {m.group(1) for m in _NL_GLIEDERUNG_RE.finditer(text)}
         for m in _NL_INITIALE_RE.finditer(text):

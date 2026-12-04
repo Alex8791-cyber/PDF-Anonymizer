@@ -109,6 +109,12 @@ ARTEN_ATTRIBUT = "gesundheit_arten"
 # nennt der Text eine Person (Personenzeile, Personenetikett, Name – _Dokumentkontext.ohne_person)? Dann nennt kein
 # Hinweis der Analyse einen angebotenen Fachbegriff „ohne Bezug zu einer Person“ (Abnahme 10, A10-P01)
 PERSON_ATTRIBUT = "gesundheit_person"
+# Nachbesserung 11, Runde 3 (G1): die Stellen der Art „allgemein“, die es nur mangels Person im Text sind (Tarif-,
+# Leistungs-, Bedingungs-, PIB- oder Schulungstext, Fragetext mit „nein“, Briefkopf-Aufzählung: _allgemein) –
+# {(kategorie, start, ende)}. Die Analyse stuft sie hoch (geschwärzt wie „vermutet“ mit Person), sobald irgendein
+# Detektor eine Person fand oder person_im_text eine nennt; ein Code in Klammern ohne Gesundheitsbezug (GU-07) und eine
+# zweifelhafte Ableitung (A10-UE-01) gehören nicht dazu – sie bleiben angeboten
+KONTEXT_ATTRIBUT = "gesundheit_allgemein_kontext"
 # Fachbegriff ganz ohne Zusammenhang: nur in einem Dokument mit Personenbezug gemeldet (angeboten), sonst verworfen
 # (Gegenprüfung GP-V02/GP-L06: „Prellung“ einer Geschädigten ohne Kontextwort blieb still)
 QUELLE_GESUNDHEIT_OHNE_KONTEXT = "wissen.gesundheit.ohne_kontext"
@@ -1183,6 +1189,8 @@ class _Dokumentkontext:
         self.sichere_zeilen: set = set()    # Zeilenanfänge mit einem sicheren Code in Klammern
         self.briefkopf_zeilen: dict = {}    # Zeilenanfang -> kann Briefkopf-Aufzählung tragen (_briefkopf_zeile)
         self.namen_belegt: dict = {}        # Wort -> im Text als Teil eines Personennamens belegt (_als_name_belegt)
+        # (start, ende) je Kategorie der Stellen, die nur mangels Person „allgemein“ sind (G1, KONTEXT_ATTRIBUT)
+        self.allgemein_kontext: dict = {"diagnose": [], "medikament": []}
 
     def ohne_person(self) -> bool:
         """Weder eine Personenzeile (Patient:, Name:, Anrede …) noch ein Personenetikett mit Wert („VN: KAYA DENIZ“,
@@ -2143,6 +2151,8 @@ def _zusatz_stellen(text: str, bereiche, dokument) -> list:
     for m in _MESSWERT_RE.finditer(text):
         art = _gesundheitskontext_art(text, m.start(), m.end(), bereiche, dokument)
         if art is not None:
+            if art == "allgemein":                    # nur mangels Person allgemein (_allgemein; G1)
+                dokument.allgemein_kontext["diagnose"].append((m.start(), m.end()))
             aus.append((m.start(), m.end(), art))
     for a, b in bereiche:
         for m in _LABORWERT_RE.finditer(text, a, b):
@@ -2330,6 +2340,8 @@ def _diagnosen_mit_art(text: str, dokument=None) -> list:
             schluss = text.find(")", klammer, b)
             if schluss > 0:
                 e = schluss + 1
+        if art == "allgemein":                        # nur mangels Person allgemein (_allgemein; G1)
+            dokument.allgemein_kontext["diagnose"].append((s, e))
         aus.append((s, e, art))
     aus.extend(dokument.codes)
     aus.extend(_zusatz_stellen(text, bereiche, dokument))
@@ -2375,6 +2387,8 @@ def _medikamente_mit_art(text: str, dokument=None) -> list:
                 continue
         e = dosis.end() if mit_dosis else (zahl.end() if zahl else ende)
         s, e = _rstrip_stelle(text, start, e)
+        if art == "allgemein":                        # nur mangels Person allgemein (_allgemein; G1)
+            dokument.allgemein_kontext["medikament"].append((s, e))
         aus.append((s, e, art))
     return _vereinigen_mit_art(aus)
 
@@ -2439,9 +2453,291 @@ def gesundheit(dok, kontext):
         setattr(dok, ARTEN_ATTRIBUT, arten)
         # Abnahme 10 (A10-P01): nennt der Text eine Person, sagt kein Hinweis „ohne Bezug zu einer Person“
         setattr(dok, PERSON_ATTRIBUT, not dokument.ohne_person())
+        setattr(dok, KONTEXT_ATTRIBUT, _kontext_schluessel(arten, dokument.allgemein_kontext))
     except AttributeError:      # Dokument ohne eigene Attribute: ohne „allgemein“ (bleibt vermutet – geschwärzt)
         pass
     return treffer
+
+
+def _kontext_schluessel(arten: dict, spannen: dict) -> frozenset:
+    """G1: die Schlüssel (kategorie, start, ende) der Stellen der Art „allgemein“, die eine nur mangels Person
+    allgemeine Stelle (spannen: _Dokumentkontext.allgemein_kontext) berühren – linear über sortierte Spannen."""
+    aus = set()
+    for kategorie, liste in spannen.items():
+        if not liste:
+            continue
+        liste = sorted(liste)
+        anfaenge = [a for a, _ in liste]
+        max_ende, m = [], -1
+        for _a, b in liste:
+            m = max(m, b)
+            max_ende.append(m)
+        for (k, s, e), art in arten.items():
+            if k != kategorie or art != "allgemein":
+                continue
+            i = bisect.bisect_left(anfaenge, e)       # Spannen, die vor dem Ende der Stelle beginnen
+            if i and max_ende[i - 1] > s:
+                aus.add((k, s, e))
+    return frozenset(aus)
+
+
+# ----------------------------------------------------------------------
+# Nachbesserung 11, Runde 3 (G1, V-TW3-01..03): nennt der Text eine Person? Rückfallnetz der Analyse für Nr. 2
+# ----------------------------------------------------------------------
+# Ein allgemeiner Gesundheitsbegriff bleibt nur angeboten (Ausnahme Nr. 2), wenn das Dokument nachweislich keine Person
+# nennt. Die Analyse stuft hoch, sobald irgendein Detektor eine Person fand (analyse._gesundheit_einordnen); dieses Netz
+# fängt, was keine Erkennung als Namen kennt: eine Anrede (Herr, Frau, Hr., Fr., Familie, Eheleute, Dr., Prof., Mr,
+# Mrs, Ms, Mme …, jede Schreibung) oder ein Gruß-, Rollen- oder Personenetikett-Wort (auch „/in“, „(in)“, „-in“,
+# Abkürzungen wie „VN“, „Vers.-Nehmer“, „Kd.“) vor einem Wort beliebiger Schrift (Unicode-Großbuchstabe, Versalien,
+# Doppelname, Namenspartikel, Initiale mit Punkt). Beweislast umgekehrt (P1): nur ein POSITIV harmloses Folgewort
+# lässt die Ausnahme bestehen – Funktionswort, Gruppen- oder Rollenwort („Damen“, „zusammen“, „Kolleginnen“),
+# Abkürzung („Nr.“), Alltags-, Sach-, Berufs-, Orts-, Titel-, Etikett- oder Gesundheitswort der Wissensbasis, Tarifstufe
+# („Familie Komfort“); ein Vor- oder Familienname der Wissensbasis nie (P3). Organzonen eines Unternehmens zählen nicht
+# (Nr. 6 eng). Linear: ein Durchlauf über die Wörter, Nachschlagen je Wort höchstens einmal.
+_G1_WORT_RE = re.compile(r"[^\W\d_](?:[\w'’]|-(?=[^\W\d_]))*")
+# Endungen eines Rollen- oder Etikettworts („Versicherungsnehmer/in“, „Patient(in)“, „Mitversicherte/r“, „-in“)
+_G1_ENDUNG_RE = re.compile(r"(?:/-?(?:in|innen|r|n|e)|\((?:in|innen|r|n|e)\)|-in(?![\w]))")
+# zwischen Auslöser und Wort: Leerraum, Nummer und Klammerzusatz („Kind 2:“, „Versicherungsnehmer (VN):“), Doppelpunkt,
+# Komma, Schrägstrich-Trenner nicht; höchstens ein Zeilenumbruch (Anrede bzw. Etikett allein in ihrer Zeile)
+_G1_ZWISCHEN_RE = re.compile(r"[ \t]*(?:\d{1,2}[ \t]*)?(?:\([^()\n]{1,24}\)[ \t]*)?(:[ \t]*)?(,[ \t]*)?(\n[ \t]*)?")
+_G1_ANREDEN = frozenset({"herr", "herrn", "frau", "fräulein", "madame", "monsieur", "signora", "signor", "señora",
+                         "señor", "senora", "senor", "familie", "eheleute"})
+_G1_ANREDEN_STRENG = frozenset({"familie", "eheleute", "fam"})      # auch Tarifnamen („Familie Komfort“)
+_G1_ANREDEN_PUNKT = frozenset({"hr", "fr", "frl", "fam", "dr", "prof", "dres", "mr", "mrs", "ms", "mme", "mlle",
+                               "sig", "sr", "sra", "dhr", "mevr"})    # mit Punkt, jede Schreibung
+_G1_ANREDEN_GROSS = frozenset({"Dr", "Prof", "Mr", "Mrs", "Ms", "Miss", "Mme", "Mlle", "Pan", "Pani"})  # ohne Punkt
+_G1_ANREDEN_GROSS_PUNKT = frozenset({"mr", "mrs", "ms", "mme", "mlle", "sig", "sr", "sra", "dhr", "mevr"})  # nur groß
+_G1_PARTIKEL = frozenset({"von", "van", "de", "di", "del", "della", "da", "dos", "du", "la", "le", "ten", "ter", "zu",
+                          "zur", "vom", "al", "el", "bin", "ibn", "mac", "mc", "op", "auf"})
+_G1_PARTIKEL_ZWEIT = frozenset({"der", "den", "dem", "het", "la", "le", "los", "las", "di", "de"})  # „van der“, „de la“
+_G1_GRUESSE = frozenset({"hallo", "hi", "hey", "servus", "moin", "grüezi", "liebe", "lieber", "liebes", "geehrte",
+                         "geehrter", "geehrtes", "hello", "dear", "bonjour", "ciao", "hola", "merhaba", "salut"})
+_G1_GRUSS_ZWEI = {"guten": frozenset({"tag", "morgen", "abend"}), "grüß": frozenset({"gott"}),
+                  "grüss": frozenset({"gott"}), "gruess": frozenset({"gott"})}
+_G1_ROLLEN = frozenset("""
+versicherungsnehmer versicherungsnehmerin versicherte versicherter versicherten mitversicherte mitversicherter
+mitversicherten patient patientin antragsteller antragstellerin kunde kundin ehepartner ehepartnerin ehegatte
+ehegattin lebenspartner lebenspartnerin partner partnerin leistungsempfänger leistungsempfängerin vertragsinhaber
+vertragsinhaberin beitragszahler beitragszahlerin mitglied kind mitarbeiter mitarbeiterin arbeitnehmer arbeitnehmerin
+beschäftigte beschäftigter kontoinhaber kontoinhaberin beihilfeberechtigte beihilfeberechtigter geschädigte geschädigter
+verletzte verletzter tochter sohn ehemann ehefrau mutter vater bruder schwester enkel enkelin empfänger empfängerin
+inhaber inhaberin teilnehmer teilnehmerin halter halterin fahrer fahrerin zeuge zeugin
+""".split())
+_G1_ROLLEN_PUNKT = frozenset({"kd", "pat", "mitgl", "vers", "versn", "ehem", "verst"})   # Abkürzung mit Punkt
+_G1_ROLLEN_GROSS = frozenset({"VN", "VP", "VNin", "VNs"})
+_G1_VERS_NEHMER_RE = re.compile(r"(?i)\.?[ \t]*-?[ \t]*nehmer(?:in)?(?![\wäöüß])")
+_G1_PERSON_RE = re.compile(r"[ \t]+(?i:person(?:en)?)(?![\w])")    # „versicherte Person(en)“, „zu versichernde Person“
+# zwischen Anrede und Namen durchlässig: Adjektive der Grußzeile, Titel und ihre Kürzel, Namenspartikel vor einem Namen
+_G1_ADJEKTIVE = frozenset({"liebe", "lieber", "liebes", "werte", "werter", "wertes", "geschätzte", "geschätzter",
+                           "verehrte", "verehrter", "hochverehrte", "hochverehrter", "sehr", "geehrte", "geehrter",
+                           "geehrtes"})
+_G1_TITEL_PUNKT = frozenset({"dr", "prof", "med", "dent", "rer", "nat", "vet", "phil", "jur", "habil", "dipl", "ing",
+                             "mag", "univ", "oec", "pol", "sc", "dres", "em"})
+# Tarifstufen und Produktnamen hinter „Familie“, „Kind“, „Kunde“ („Familie Komfort“, „Kind Plus“) – positiv harmlos,
+# außer die Wissensbasis kennt das Wort als Namen (vorher geprüft)
+_G1_TARIFWOERTER = frozenset("""
+komfort comfort premium plus exklusiv exclusiv exclusive kompakt compact optimal optimum classic klassik basis basic top
+smart start spezial special standard select vital aktiv junior senior pro light flex family single duo solo best gold
+silber silver bronze platin platinum mini maxi extra super easy economy business online digital privat sorglos rundum
+""".split())
+_G1_WOCHENTAG_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:mo|di|mi|do|sa|so)\.?[ \t]*(?:[-–—/]|bis|u\.|und)[ \t]*$")
+# klein geschriebenes Wort hinter Gruß, „Familie“/„Eheleute“ oder Rollenwort ohne Doppelpunkt: ein Name, wenn es die
+# Wendung abschließt (Komma, Ausrufezeichen, Klammer, Zeilen- oder Textende: „Liebe Familie hinterstoißer,“, „Kunde
+# zehetbauer⏎“) oder der Auslöser hinter einer Präposition steht („wie mit Familie abenthum besprochen“) – nie hinter
+# einem Artikel oder Besitzwort („Ihre Familie zahlt⏎“, „der Kunde will“), nie ein Hilfs- oder Modalverb (geschlossene
+# Wortart: „Mitglied werden,“) und nie ein Gruppenwort der Grußzeile („Servus miteinander,“)
+_G1_SCHLUSS_RE = re.compile(r"[ \t]*(?:[,!?;)·–—|]|\n|\f|$)")
+_G1_PRAEPOSITION_DAVOR_RE = re.compile(r"(?i)(?<![\wäöüß])(?:mit|an|für|von|bei|zu|gegenüber|über)[ \t]+$")
+_G1_ARTIKEL_DAVOR_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:der|die|das|den|dem|des|ein|eine|einer|einem|einen|eines|kein|keine|keiner|keinem|keinen|"
+    r"(?:ihr|unser|euer|eur|dein|sein|mein)(?:e|er|em|en|es)?|jede[rmns]?|alle|ganze[nr]?|gesamte[nr]?)"
+    r"[ \t]+$")
+_G1_HILFSVERBEN = frozenset("""
+sein bin bist ist sind seid war warst waren wart wäre wären gewesen werden werde wirst wird werdet wurde wurden würde
+würden geworden haben habe hast hat habt hatte hatten hätte hätten gehabt können kann kannst könnt konnte konnten
+könnte könnten müssen muss musst müsst musste mussten müsste müssten sollen soll sollst sollt sollte sollten dürfen
+darf darfst dürft durfte durften dürfte dürften wollen will willst wollt wollte wollten mögen mag magst mögt mochte
+möchte möchten möchtest lassen lässt ließ
+""".split())
+_G1_GRUPPE_KLEIN = frozenset({"miteinander", "beisammen", "beieinander", "gemeinsam", "insgesamt", "allesamt"})
+
+
+def _g1_name_der_wissensbasis(wort: str, cache: dict) -> bool:
+    """Vor- oder Familienname der Wissensbasis (auch mehrdeutig, auch ein Teil eines Doppelnamens)?"""
+    r = cache.get(("n", wort))
+    if r is None:
+        try:
+            teile = [t for t in wort.split("-") if t] or [wort]
+            r = any(wissen.ist_vorname(t) or wissen.ist_nachname(t) or wissen.ist_mehrdeutig(t)
+                    or wissen.ist_vorname_mehrdeutig(t) for t in teile + ([wort] if len(teile) > 1 else []))
+        except Exception:  # Wissensbasis nicht lesbar: im Zweifel ein Name
+            r = True
+        cache[("n", wort)] = r
+    return r
+
+
+def _g1_harmlos(wort: str, cache: dict) -> bool:
+    """Ist das Wort POSITIV harmlos – kein Name (geschlossene Listen und Wissensbasis, siehe oben)? Ein Doppelwort
+    („Ergotherapie-Team“) nach seinem letzten Teil."""
+    r = cache.get(("h", wort))
+    if r is not None:
+        return r
+    klein = wort.casefold()
+    r = False
+    if klein in kennungsformen.FUNKTIONSWOERTER or klein in kennungsformen.KEIN_NAMENSWERT \
+            or klein in _ANREDE_OHNE_NAMEN or klein in _G1_TARIFWOERTER or klein in _G1_ADJEKTIVE \
+            or _GRUPPENWORT_RE.fullmatch(wort):
+        r = True
+    else:
+        kopf = wort.rsplit("-", 1)[-1] if "-" in wort.strip("-") else wort
+        try:
+            r = bool(wissen.ist_anrede_titel(kopf) or wissen.ist_allerweltswort(kopf) or wissen.ist_beruf(kopf)
+                     or wissen.ist_ort(kopf) or kennungsformen.etikettwort(kopf) or _ist_gesundheitswort(kopf)
+                     or wissen.ist_partikel(kopf) or wissen.ist_allowlist(kopf)
+                     or any(wissen.normalisieren(kopf) in wissen.menge(liste)
+                            for liste in ("etiketten_person", "sachnamen", "berufe")))
+        except Exception:  # Wissensbasis nicht lesbar: nicht harmlos
+            r = False
+        if not r and kopf is not wort:
+            r = _g1_harmlos(kopf, cache)
+    cache[("h", wort)] = r
+    return r
+
+
+def _g1_ausloeser(text: str, m, woerter_etikett, cache: dict):
+    """Art des Auslösers am Wort m ("anrede", "streng", "gruss", "rolle") und sein Ende – oder (None, 0)."""
+    wort, e = m.group(), m.end()
+    klein = wort.casefold()
+    punkt = text[e:e + 1] == "."
+    if punkt and klein in _G1_ANREDEN_PUNKT:
+        if klein in _G1_ANREDEN_GROSS_PUNKT and not wort[0].isupper():
+            return None, 0                                  # „ms.“, „sr.“ klein: keine Anrede
+        if klein == "fr" and _G1_WOCHENTAG_DAVOR_RE.search(text[max(0, m.start() - 14):m.start()]):
+            return None, 0                                  # „Mo.–Fr.“: Wochentag
+        return ("streng" if klein in _G1_ANREDEN_STRENG else "anrede"), e + 1
+    if klein in _G1_ANREDEN:
+        return ("streng" if klein in _G1_ANREDEN_STRENG else "anrede"), e
+    if wort in _G1_ANREDEN_GROSS:
+        return "anrede", e
+    if klein in _G1_GRUESSE:
+        return "gruss", e
+    if klein in _G1_GRUSS_ZWEI:
+        n = _G1_WORT_RE.match(text, e + 1) if text[e:e + 1] in (" ", "\t") else None
+        if n is not None and n.group().casefold() in _G1_GRUSS_ZWEI[klein]:
+            return "gruss", n.end()
+        return None, 0
+    if klein == "vers":
+        n = _G1_VERS_NEHMER_RE.match(text, e)
+        if n is not None:
+            return "rolle", _g1_endung(text, n.end())
+    if punkt and klein in _G1_ROLLEN_PUNKT:
+        return "rolle", e + 1
+    if wort in _G1_ROLLEN_GROSS:
+        return "rolle", _g1_endung(text, e)
+    if klein in _G1_ROLLEN or (klein in ("versicherte", "versichernde") and _G1_PERSON_RE.match(text, e)):
+        p = _G1_PERSON_RE.match(text, e)
+        return "rolle", _g1_endung(text, p.end() if p else e)
+    if klein in woerter_etikett:
+        r = cache.get(("g", wort))
+        if r is None:
+            r = cache[("g", wort)] = _ist_gesundheitswort(wort)
+        if not r:                                           # „Physiotherapie:“ ist kein Personenetikett
+            return "rolle", _g1_endung(text, e)
+    return None, 0
+
+
+def _g1_endung(text: str, e: int) -> int:
+    n = _G1_ENDUNG_RE.match(text, e)
+    return n.end() if n else e
+
+
+def _g1_name_dahinter(text: str, art: str, e: int, b: int, cache: dict, s: int = -1) -> bool:
+    """Steht hinter dem Auslöser (Anfang s, Ende e, Abschnittsende b) ein Wort, das ein Name sein kann?"""
+    z = _G1_ZWISCHEN_RE.match(text, e, b)
+    doppelpunkt, komma, umbruch = bool(z.group(1)), bool(z.group(2)), bool(z.group(3))
+    if (komma and art != "gruss") or (doppelpunkt and art == "gruss"):
+        return False
+    if umbruch and text[e:z.start(3)].strip(" \t:,"):
+        return False                                        # Zeilenumbruch nur hinter einem Auslöser am Zeilenende
+    pos = z.end()
+    partikel = False
+    for _ in range(6):
+        w = _G1_WORT_RE.match(text, pos, b)
+        if w is None:
+            return False                                    # Zahl, Zeichen, Leerfeld („Name: ____“)
+        wort, we = w.group(), w.end()
+        punkt = text[we:we + 1] == "."
+        klein = wort.casefold()
+        weiter = we + (1 if punkt else 0)
+        naechstes = re.match(r"[ \t]*-?[ \t]*", text[weiter:weiter + 8])
+        folgt = _G1_WORT_RE.match(text, weiter + (naechstes.end() if naechstes else 0), b)
+        # durchlässig: Adjektiv der Grußzeile, Titel-Kürzel, Namenspartikel vor einem großgeschriebenen Wort
+        if klein in _G1_ADJEKTIVE and folgt is not None:
+            pos = weiter + naechstes.end()
+            continue
+        if punkt and klein in _G1_TITEL_PUNKT and folgt is not None:
+            pos = weiter + naechstes.end()
+            continue
+        if folgt is not None and not punkt and (klein in _G1_PARTIKEL or (partikel and klein in _G1_PARTIKEL_ZWEIT)) \
+                and (folgt.group()[:1].isupper() or folgt.group().casefold() in _G1_PARTIKEL_ZWEIT):
+            pos = weiter + naechstes.end()
+            partikel = True
+            continue
+        if klein in _G1_ANREDEN or (punkt and klein in _G1_ANREDEN_PUNKT):
+            return False                                    # die Anrede prüft der Durchlauf selbst
+        if len(wort) == 1:                                  # Initiale („W.“) – hinter einer Anrede auch ohne Punkt
+            return (punkt or art == "anrede") and not wort.islower()
+        if _g1_name_der_wissensbasis(wort, cache):
+            # klein geschrieben hinter einem Rollenwort ohne Doppelpunkt nur ein eindeutiger Name („Kunde will …“)
+            if wort[0].islower() and art == "rolle" and not doppelpunkt:
+                try:
+                    return not (wissen.ist_mehrdeutig(wort) or wissen.ist_vorname_mehrdeutig(wort)
+                                or klein in kennungsformen.FUNKTIONSWOERTER) and not _g1_harmlos(wort, cache)
+                except Exception:  # Wissensbasis nicht lesbar: im Zweifel ein Name
+                    return True
+            return True
+        if punkt and len(wort) <= 4:
+            return False                                    # Abkürzung („Nr.“, „Tel.“, „Abs.“)
+        if _g1_harmlos(wort, cache):
+            return False
+        if not wort[0].islower():                           # Großbuchstabe jeder Schrift, Versalien, ohne Groß/klein
+            return True
+        # klein geschrieben: hinter einer Anrede oder einem Etikett mit Doppelpunkt ein Name; hinter Gruß, „Familie“,
+        # „Eheleute“ oder Rollenwort nur, wenn es die Wendung abschließt oder der Auslöser hinter einer Präposition steht
+        if art == "anrede" or (art == "rolle" and doppelpunkt):
+            return True
+        if klein in _G1_HILFSVERBEN or klein in _G1_GRUPPE_KLEIN:
+            return False
+        davor = text[max(0, s - 16):s] if s >= 0 else ""
+        if art != "gruss" and _G1_ARTIKEL_DAVOR_RE.search(davor):
+            return False
+        return _G1_SCHLUSS_RE.match(text, we, b) is not None or (
+            art != "gruss" and _G1_PRAEPOSITION_DAVOR_RE.search(davor) is not None)
+    return False
+
+
+def person_im_text(text: str) -> bool:
+    """G1: nennt der Text eine Person – Anrede, Gruß-, Rollen- oder Personenetikett-Wort vor einem Wort, das ein Name
+    sein kann (siehe oben)? Außerhalb der Organzonen eines Unternehmens; linear."""
+    if not text:
+        return False
+    try:
+        etikett = frozenset(x.strip().casefold() for x in wissen.liste("etiketten_person") if " " not in x.strip())
+    except Exception:  # Wissensbasis nicht lesbar: nur die festen Rollenwörter
+        etikett = frozenset()
+    cache: dict = {}
+    for a, b in _ohne_organzonen(text):
+        for m in _G1_WORT_RE.finditer(text, a, b):
+            klein = m.group().casefold()
+            if klein not in etikett and klein not in _G1_ROLLEN and klein not in _G1_ANREDEN \
+                    and klein not in _G1_ANREDEN_PUNKT and klein not in _G1_GRUESSE and klein not in _G1_GRUSS_ZWEI \
+                    and klein not in _G1_ROLLEN_PUNKT and m.group() not in _G1_ROLLEN_GROSS \
+                    and m.group() not in _G1_ANREDEN_GROSS and klein != "vers":
+                continue
+            art, e = _g1_ausloeser(text, m, etikett, cache)
+            if art is not None and _g1_name_dahinter(text, art, e, b, cache, m.start()):
+                return True
+    return False
 
 
 # ======================================================================

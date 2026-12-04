@@ -268,12 +268,14 @@ def test_p03_briefkopf_mit_person_geschwaerzt(text, werte):
 
 
 def test_p03_gegenprobe_trenner_ohne_patient():
-    """Die Trennerregel der Aufzählung bleibt: „Physiotherapie- und Ergotherapie“ ist kein Glied (geschwärzt), die
-    Glieder hinter „·“ sind es (angeboten) – ohne Patient im Dokument."""
+    """Die Trennerregel der Aufzählung bleibt: „Physiotherapie- und Ergotherapie“ ist kein Glied (geschwärzt) – ohne
+    Patient im Dokument. Nachbesserung 11, Runde 3 (G1): „Praxis Huber“ nennt eine Person (Namensfund „Huber“); jeder
+    Personenfund schließt „allgemein“ aus, daher sind auch die Glieder hinter „·“ geschwärzt (bis 5335c81 angeboten).
+    Ohne Namen („Praxis für …“) bleiben sie angeboten (tests/test_n11_nb3_gl.py)."""
     text = ("Praxis Huber für Physiotherapie- und Ergotherapie · Lymphdrainage · Fango\n"
             "Schadenmeldung Inhaltsversicherung: Wasserschaden im Behandlungsraum")
     funde = _funde(text)
-    assert _zustand_in(funde, "Lymphdrainage") == "angeboten", _gesund(funde)
+    assert _zustand_in(funde, "Lymphdrainage") == "geschwaerzt", _gesund(funde)
     assert _zustand_in(funde, "Physiotherapie") == "geschwaerzt", _gesund(funde)
 
 

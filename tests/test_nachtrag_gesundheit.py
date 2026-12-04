@@ -227,8 +227,10 @@ def test_gu08_fragetext_bei_eindeutigem_nein_mit_person_geschwaerzt(text, werte)
 @pytest.mark.parametrize("text, werte", [
     # Gegenprobe zu V-A10-02: dieselben Anträge ohne Personenzeile – eindeutiges „nein“ bleibt angeboten
     (B01_NEIN_TAB.replace("Zu versichernde Person: Theresa Wimbauer, geb. 14.09.1990\n", ""), _WERTE_B01),
-    # Kästchen in der Textebene: ☐ ja ☒ nein (bis e0344a6 als „ja ☒“ gelesen und geschwärzt)
-    (B02_KAESTCHEN.replace("Versicherte Person: Leonhard Strasser, geb. 02.02.1984\n", ""), _WERTE_B02),
+    # Kästchen in der Textebene: ☐ ja ☒ nein (bis e0344a6 als „ja ☒“ gelesen und geschwärzt); Kopfzeile ohne „Zahn“
+    # (Namensfund, Nachbesserung 11, Runde 3: test_gu08_kaestchen_ohne_personenzeile_mit_namensfund_geschwaerzt)
+    (B02_KAESTCHEN.replace("Versicherte Person: Leonhard Strasser, geb. 02.02.1984\n", "")
+     .replace("Antrag Krankenzusatzversicherung Zahn", "Antrag Zahnzusatzversicherung"), _WERTE_B02),
     (B03_ANTWORT_NEIN.replace("Versicherte Person: Sabine Gruberbauer\n", ""), _WERTE_B03),
     (G08C_GEMISCHT.replace("Versicherte Person: Markus Haslbeck, geb. 08.08.1979\n", ""), ["Asthma", "Neurodermitis"]),
     # leerer Vordruck ohne Person (bis e0344a6 machte „Leiden“ die Begriffe sicher)
@@ -237,6 +239,17 @@ def test_gu08_fragetext_bei_eindeutigem_nein_mit_person_geschwaerzt(text, werte)
 def test_gu08_fragetext_bei_eindeutigem_nein_ohne_person_oder_leerem_vordruck_angeboten(text, werte):
     assert not any(p in text for p in ("Wimbauer", "Strasser", "Gruberbauer", "Haslbeck"))
     _angeboten_mit_grund(text, werte)
+
+
+def test_gu08_kaestchen_ohne_personenzeile_mit_namensfund_geschwaerzt():
+    """Nachbesserung 11, Runde 3 (G1): Kopfzeile „Antrag Krankenzusatzversicherung Zahn“ – die Namenserkennung meldet
+    „Zahn“ (auch ein Familienname) als Namen und schwärzt ihn; jeder Personenfund schließt „allgemein“ aus: die Begriffe
+    werden geschwärzt (bis 5335c81 angeboten). Ohne Namensfund bleiben sie angeboten (oben)."""
+    text = B02_KAESTCHEN.replace("Versicherte Person: Leonhard Strasser, geb. 02.02.1984\n", "")
+    funde = _funde(text)
+    assert any(f["kategorie"] == "namen" and f["text"] == "Zahn" for f in funde), [
+        (f["kategorie"], f["text"]) for f in funde]
+    _geschwaerzt(text, _WERTE_B02)
 
 
 def test_gu08_gegenprobe_ja_ohne_person_bleibt_geschwaerzt():

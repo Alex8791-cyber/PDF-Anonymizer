@@ -222,6 +222,9 @@ _OHNE_KONTEXT = ".ohne_kontext"         # Fachbegriff ohne jeden Zusammenhang (w
 _VERMUTET_ENDUNGEN = (_VERMUTET, _OHNE_KONTEXT)
 _GESUNDHEIT_ARTEN = "gesundheit_arten"  # Art je Stelle am Dokument (detektoren/wissen_kontext.ARTEN_ATTRIBUT)
 _GESUNDHEIT_PERSON = "gesundheit_person"  # nennt der Text eine Person? (detektoren/wissen_kontext.PERSON_ATTRIBUT)
+# Stellen, die nur mangels Person „allgemein“ sind (detektoren/wissen_kontext.KONTEXT_ATTRIBUT; G1)
+_GESUNDHEIT_KONTEXT = "gesundheit_allgemein_kontext"
+_KLASSE_KONTEXT = "allgemein_kontext"     # Klasse solcher Stellen: mit Personenbezug wie „vermutet“, sonst „allgemein“
 _NEUTRALE_QUELLEN = {"weitergabe", "weitergabe.aehnlich"}   # Weitergabe im Dokument: erbt die Art der übrigen Quellen
 # Angehakte Funde dieser Kategorien zeigen eine Person im Dokument: dann sind auch allgemeine Fachbegriffe
 # („Physiotherapie“ in einer Leistungsabrechnung) vermutlich Angaben über sie – die Meldung ist sicher. Anschrift,
@@ -257,20 +260,23 @@ def _ist_religion(kategorie: str) -> bool:
 # ICD-Code, Dosierung, Personenbezug) > vermutet (allgemeine Kontextwörter) > ohne (kein Kontext: nur mit
 # Personenbezug im Dokument gemeldet) > allgemein (Tarif- und Leistungsbeschreibung, Bedingungen, Fragetext mit
 # „nein“, Briefkopf: in „Hoch“ angeboten statt geschwärzt). „neutral“: nur Weitergabe im Dokument (erbt die übrigen).
-_GESUNDHEIT_KLASSEN_RANG = {"allgemein": 0, "ohne": 1, "vermutet": 2, "sicher": 3}
+_GESUNDHEIT_KLASSEN_RANG = {"allgemein": 0, _KLASSE_KONTEXT: 0.5, "ohne": 1, "vermutet": 2, "sicher": 3}
 
 
-def _gesundheit_klasse(quellen, arten=None, kategorie="", s=0, e=0) -> str:
+def _gesundheit_klasse(quellen, arten=None, kategorie="", s=0, e=0, kontext=frozenset()) -> str:
     """Klasse einer Stelle aus ihren eigenen Quellen; eine vermutete Stelle, die nur aus Stellen der Art „allgemein“
-    des Detektors besteht (arten: {(kategorie, start, ende): art} am Dokument), ist „allgemein“."""
+    des Detektors besteht (arten: {(kategorie, start, ende): art} am Dokument), ist „allgemein“ – _KLASSE_KONTEXT, wenn
+    eine davon nur mangels Person allgemein ist (kontext: Schlüssel aus wissen_kontext.KONTEXT_ATTRIBUT; G1)."""
     eigene = set(quellen or ()) - _NEUTRALE_QUELLEN
     if not eigene:
         return "neutral"
     if not all(q.endswith(_VERMUTET_ENDUNGEN) for q in eigene):
         return "sicher"
     if any(q.endswith(_VERMUTET) for q in eigene):
-        teile = [a for (k, a0, e0), a in (arten or {}).items() if k == kategorie and a0 < e and s < e0]
-        return "allgemein" if teile and all(a == "allgemein" for a in teile) else "vermutet"
+        teile = [(k, a0, e0) for (k, a0, e0), a in (arten or {}).items() if k == kategorie and a0 < e and s < e0]
+        if teile and all(arten[t] == "allgemein" for t in teile):
+            return _KLASSE_KONTEXT if kontext and any(t in kontext for t in teile) else "allgemein"
+        return "vermutet"
     return "ohne"
 
 
@@ -1241,7 +1247,7 @@ def _organ_zeilen(text: str) -> list:
     return [(anfaenge[i], enden[min(i + 1, len(enden) - 1)]) for i in nummern]
 
 
-def _nur_organnamen(dok, funde: list, kundenliste=None, immer=()) -> set:
+def _nur_organnamen(dok, funde: list, kundenliste=None, immer=(), alle: bool = False) -> set:
     """Abnahme 10, A10-UE-02: id() der angehakten Namensfunde, die nur als Organe in Pflichtangaben stehen – jede Stelle
     hinter einem Organ-Etikett einer Seite mit Pflichtangabe (Amtsgericht, HRB, Sitz …), in den Folgezeilen nur unter
     einer reinen Etikettzeile („Vorstand: ⇥ Aufsichtsrat:“) oder einer offen endenden Aufzählung –, auch wo sie
@@ -1253,7 +1259,8 @@ def _nur_organnamen(dok, funde: list, kundenliste=None, immer=()) -> set:
     Zusammenführung der Nachbesserung 11 (Strang Namen): nur Organe eines Unternehmens (A10-P05,
     wissen_kontext.organ_zonen_unternehmen); steht ein Kunde oder ein Name der Immer-Liste im Organblock – auch in
     Kurzform („Dr. R. Danner“, A10-L01: dok.organ_gesperrt, _organ_kurzform_treffer; kundenliste, immer: die des
-    Laufs) –, zählen alle Namen."""
+    Laufs) –, zählen alle Namen.
+    alle (G1): auch abgewählte und angebotene Stellen – für den Personenbeleg zählt jeder Namensfund."""
     from .detektoren import wissen_kontext
     if getattr(dok, "organ_gesperrt", False):
         return set()
@@ -1274,7 +1281,7 @@ def _nur_organnamen(dok, funde: list, kundenliste=None, immer=()) -> set:
     for f in funde:
         if f.get("kategorie") not in _PERSONEN_KATEGORIEN or _ORGAN_NIE_QUELLEN & set(f.get("quellen") or ()):
             continue
-        stellen = [st for st in f.get("stellen") or () if st.get("an", True) and "start" in st]
+        stellen = [st for st in f.get("stellen") or () if (alle or st.get("an", True)) and "start" in st]
         if stellen and all(any(a <= st["start"] and st["ende"] <= b for a, b in zonen.get(st.get("seite"), ()))
                            for st in stellen):
             aus.add(id(f))
@@ -1594,10 +1601,12 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     nie = _NieHuellen(dok, whitelist)
     behalten = []
     frei_spannen = set()
+    nie_person = False                    # G1: eine Person, die nur die NIE-Liste freigab, nennt das Dokument trotzdem
     titel = []                            # (start, ende, Quelle, Sicherheit): Titel ohne Namen, keine Person
     for t in treffer:
         if t.kategorie != "begriff" and nie.umhuellt(t.start, t.ende):
             frei_spannen.add((t.start, t.ende))
+            nie_person = nie_person or t.kategorie in _PERSONEN_KATEGORIEN
             continue
         if _gesundheitsbegriff_als_name(kontext.wissen, text, t):
             continue
@@ -1830,6 +1839,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     # 5) Funde
     je_fund: dict = {}
     gesundheit_arten = getattr(dok, _GESUNDHEIT_ARTEN, None)
+    gesundheit_kontext = getattr(dok, _GESUNDHEIT_KONTEXT, None) or frozenset()
     for s, e, schl, kategorie, quellen, sicherheit, arten, eigene in stellen:
         eintrag = je_fund.setdefault(schl, {"stellen": [], "quellen": set(), "sicherheit": 0.0, "arten": set(),
                                             "kategorie": kategorie, "eigene": set(), "klassen": set()})
@@ -1839,7 +1849,7 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
         eintrag["arten"] |= arten
         eintrag["eigene"] |= eigene
         if _ist_gesundheit(kategorie):
-            eintrag["klassen"].add(_gesundheit_klasse(eigene, gesundheit_arten, kategorie, s, e))
+            eintrag["klassen"].add(_gesundheit_klasse(eigene, gesundheit_arten, kategorie, s, e, gesundheit_kontext))
     aus_je_fund: dict = {}
     if ausgelassen:
         gesehen_aus = set()
@@ -1918,9 +1928,15 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     if angebote:
         _organe_lesbar(dok, funde, kundenliste, immer_schwaerzen)   # Entscheidung Nr. 6: Organe lesbar – vor dem
         #                                              Personenbezug der Gesundheitsdaten (Organe zählen nicht, GU-06)
+    # G1: hängt die Einordnung am Personenbezug (vermutet oder nur mangels Person allgemein), zählt jede Person, die
+    # irgendein Detektor fand – ohne Organnamen eines Unternehmens (Nr. 6 eng) –, sonst das Rückfallnetz
+    gesund_funde = any("_klasse" in f for f in funde)
+    abhaengig = any(f.get("_klasse") in ("vermutet", _KLASSE_KONTEXT) for f in funde)
     funde, gesund_angeboten, sicher_angeboten, vermutet_beispiel, person_genannt = _gesundheit_einordnen(
         funde, vermutet_anbieten, bool(getattr(dok, _GESUNDHEIT_PERSON, False)),
-        _nur_organnamen(dok, funde, kundenliste, immer_schwaerzen) if angebote else set())
+        _nur_organnamen(dok, funde, kundenliste, immer_schwaerzen) if angebote else set(),
+        organe=_nur_organnamen(dok, funde, kundenliste, immer_schwaerzen, alle=True) if angebote and gesund_funde
+        else frozenset(), nie_person=nie_person, rueckfall=(lambda: _person_im_text(dok)) if abhaengig else None)
     angeboten |= gesund_angeboten
     if angebote:
         funde += _firmenanschriften(dok, funde, aktive)
@@ -1942,8 +1958,26 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
     return funde
 
 
+def _person_im_text(dok) -> bool:
+    """G1-Rückfallnetz: nennt der Text des Dokuments eine Person (wissen_kontext.person_im_text)? Im Fehlerfall ja."""
+    from .detektoren import wissen_kontext
+    try:
+        return wissen_kontext.person_im_text(dok.text or "")
+    except Exception:  # im Zweifel eine Person: die Begriffe bleiben geschwärzt
+        return True
+
+
+def _personenfund(f: dict, organe) -> bool:
+    """G1: belegt der Fund eine Person? Jeder Fund einer Personen-Kategorie jeder Quelle, angehakt, abgewählt oder nur
+    angeboten (KI-Angebot, Namensbestandteil, Titel) – außer Organnamen eines Unternehmens (Nr. 6 eng: lesbar gelassen
+    oder nur in dessen Organzonen, organe: id() aus _nur_organnamen(alle=True))."""
+    return f.get("kategorie") in _PERSONEN_KATEGORIEN and id(f) not in organe \
+        and QUELLE_ORGAN not in (f.get("quellen") or ())
+
+
 def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: bool = False,
-                          nur_organe: set = frozenset()) -> tuple:
+                          nur_organe: set = frozenset(), organe=frozenset(), nie_person: bool = False,
+                          rueckfall=None) -> tuple:
     """Gesundheitsfunde nach dem Personenbezug des Dokuments einordnen (angehakte Funde von Personen-Kategorien;
     Organe in Pflichtangaben sind schon abgewählt und zählen nicht – GU-06):
     - Fachbegriffe ganz ohne Zusammenhang (Klasse „ohne“) nur mit Personenbezug, sonst verworfen (GP-V02);
@@ -1957,27 +1991,41 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: boo
       Personenbezug, auch wenn sie geschwärzt bleiben (Abnahme 10, A10-UE-02);
     - nennt das Dokument eine Person (angehakter Personen-Fund oder person_text: der Detektor sah eine Personenzeile,
       ein Personenetikett oder einen Namen), sagt kein Hinweis „ohne Bezug zu einer Person“ (Abnahme 10, A10-P01).
+    Nachbesserung 11, Runde 3 (G1, Grundsatz statt Einzelformen): ein Fachbegriff gilt nur dann als allgemein ohne
+    Personenbezug (Ausnahme Nr. 2, angeboten), wenn das Dokument NACHWEISLICH keine Person nennt. Personenbeleg (belegt)
+    ist jeder Fund einer Personen-Kategorie irgendeines Detektors, auch abgewählt oder nur angeboten (_personenfund;
+    ohne Organnamen eines Unternehmens, organe), eine von der NIE-Liste freigegebene Person (nie_person) und – als
+    Rückfallnetz, nur wenn sonst nichts belegt – eine Anrede, ein Gruß-, Rollen- oder Etikettwort vor einem Wort, das
+    ein Name sein kann (rueckfall: wissen_kontext.person_im_text). Mit Beleg werden Stellen, die nur mangels Person
+    „allgemein“ sind (_KLASSE_KONTEXT: Tarif-, Leistungs-, Bedingungs-, PIB-, Schulungstext, Fragetext mit „nein“,
+    Briefkopf), und vermutete Fachbegriffe geschwärzt (nur HOCHGESTUFT, nie abgestuft); ein Code in Klammern ohne
+    Gesundheitsbezug (GU-07) und eine zweifelhafte Ableitung (A10-UE-01) bleiben angeboten.
     Liefert (Funde, Kategorien angebotener Gesundheitsfunde, eine davon sicher?, Text des ersten nur vermuteten,
     nennt das Dokument eine Person?)."""
     person = any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st.get("an", True) for st in f["stellen"])
                  and id(f) not in nur_organe for f in funde)        # Organe der Pflichtangaben: kein Bezug (UE-02)
-    person_genannt = person or person_text
+    belegt = person or nie_person or any(_personenfund(f, organe) for f in funde)
+    if not belegt and rueckfall is not None:
+        belegt = bool(rueckfall())
+    person_genannt = person or person_text or belegt
     behalten, kategorien, sicher, beispiele = [], set(), False, []
     for f in funde:
         if "_klasse" not in f:
             behalten.append(f)
             continue
         klasse = f.pop("_klasse")
+        if klasse == _KLASSE_KONTEXT:
+            klasse = "vermutet" if belegt else "allgemein"     # G1: mit Person nie „allgemein“
         if f.pop("_nur_ohne", False) and not person_genannt:
             continue
         eigene = [st for st in f["stellen"] if not st.get("grund")]
         angeboten = bool(eigene) and not any(st.get("an", True) for st in eigene)
-        if vermutet_anbieten and not angeboten and klasse != "sicher" and (klasse != "vermutet" or not person):
+        if vermutet_anbieten and not angeboten and klasse != "sicher" and (klasse != "vermutet" or not belegt):
             for st in f["stellen"]:
                 st["an"] = False
             f["hinweis"] = _hinweise_verbinden(HINWEIS_GESUNDHEIT_VERMUTET, f.get("hinweis"))
             angeboten = True
-        elif angeboten and person and klasse == "vermutet":
+        elif angeboten and belegt and klasse == "vermutet":
             # Personenbezug im Dokument: die Fachbegriffe gelten als sichere Gesundheitsdaten (Hinweis und Meldung)
             f["hinweis"] = _hinweise_verbinden(*(HINWEIS_GESUNDHEIT if h == HINWEIS_GESUNDHEIT_VERMUTET else h
                                                  for h in str(f.get("hinweis") or "").split("; ")))
@@ -1986,7 +2034,7 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: boo
                                                  else h for h in str(f.get("hinweis") or "").split("; ")))
         if angeboten:
             kategorien.add(f["kategorie"])
-            if klasse == "sicher" or (klasse == "vermutet" and person):
+            if klasse == "sicher" or (klasse == "vermutet" and belegt):
                 sicher = True
             else:
                 st0 = min(f["stellen"], key=lambda st: (st["seite"], st["start"]))
