@@ -22,7 +22,8 @@ V-TW4-01/02  Im Gesundheitssatz der KI bleibt ein klein geschriebenes Wort auße
              zwischen Begleiter und Hauptwort („unsere lemberger Schmerzen“). Ohne Sprachmodell gibt es keinen Beleg.
 V-TW4-03     Ein Code in Klammern ohne Gesundheitsbezug (Baureihe, Gerät, Raum) ist nur ohne Person im Dokument ein
              Angebot; mit genannter Person bleibt er geschwärzt wie auf dad88a5 (Grundsatz G1, Tauschliste 1097–1100).
-V-T8-06      Der Wissensindex legt Einträge aus genau einem Wort ohne Regex an (Kaltstart): derselbe Index wie bisher.
+V-T8-06      Der Wissensindex legt Einträge aus genau einem Wort ohne Regex an (Kaltstart): derselbe Index wie bisher;
+             durch die Zerlegung laufen nur noch Einträge mit Trenner, Satzzeichen oder mehreren Wörtern.
 Alle Namen, Nummern, Codes und Anschriften sind frei erfunden."""
 import pytest
 
@@ -398,6 +399,43 @@ def test_t806_schnellpfad_traegt_die_meisten_eintraege():
     """Der Vergleich oben deckt den Schnellpfad ab: die meisten Einträge der Listen sind ein einzelnes Wort."""
     eintraege = [e for name in wissen.LISTEN for e in wissen._liste(name)]
     assert sum(e.isalnum() for e in eintraege) > len(eintraege) // 2
+
+
+@pytest.mark.parametrize("name", sorted(wissen.LISTEN))
+def test_t806_indexaufbau_zerlegt_nur_mehrwort_eintraege(name, monkeypatch):
+    """Kaltstart (rot auf 5099ea1, dort lief jeder Eintrag je Faltung durch die Regex-Zerlegung): nur Einträge mit
+    Trenner, Satzzeichen oder mehreren Wörtern werden zerlegt, je Faltung einmal; jede Liste hat Einwort-Einträge."""
+    aufrufe = []
+    echt = wissen._zerlegen
+
+    def zaehlend(eintrag, falte):
+        aufrufe.append(eintrag)
+        return echt(eintrag, falte)
+
+    monkeypatch.setattr(wissen, "_zerlegen", zaehlend)
+    eintraege = wissen._liste(name)
+    wissen.Phrasenindex(eintraege, name=name)
+    mehrwort = [e for e in eintraege if not e.isalnum()]
+    assert len(mehrwort) < len(eintraege)
+    assert sorted(aufrufe) == sorted(mehrwort * 2)
+
+
+@pytest.mark.parametrize("eintrag, text, treffer", [
+    # Gegenproben: Einträge mit Bindestrich, Apostroph, Punkt oder Leerzeichen laufen weiter über die Zerlegung,
+    # Einwort-Einträge über den Schnellpfad – beide werden in Originalschreibung, Umschrift und Versalien gefunden
+    ("Haslbeck-Quandel", "Herr Haslbeck-Quandel kam.", "Haslbeck-Quandel"),
+    ("O'Lohmken", "Frau O'Lohmken rief an.", "O'Lohmken"),
+    ("Dr. med.", "Dr. med. Quandel", "Dr. med."),
+    ("Bad Tölz", "Er wohnt in Bad Tölz.", "Bad Tölz"),
+    ("Çelikbaş", "Kundin Çelikbaş", "Çelikbaş"),
+    ("Straße", "Die Strasse ist nass.", "Strasse"),
+    ("Brändl", "Herr Braendl kam.", "Braendl"),
+    ("Wimbauer", "Herr WIMBAUER kam.", "WIMBAUER"),
+])
+def test_t806_gegenprobe_eintraege_werden_gefunden(eintrag, text, treffer):
+    index = wissen.Phrasenindex([eintrag])
+    assert [v[2] for v in index.finde(text)] == [treffer]
+    assert index.eintrag_fuer(treffer) == eintrag
 
 
 # ----------------------------------------------------------------------
