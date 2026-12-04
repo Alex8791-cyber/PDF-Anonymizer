@@ -299,6 +299,11 @@ def test_ob1_bindestrich_wort_einer_behaltenen_zeile_wird_nicht_zusaetzlich_ange
     teile = kd.zerlegen("anschrift", zeile)
     assert ("namen", "Kaiser-Friedrich-Promenade", "Kaiser-Friedrich-Promenade") not in kd.nie_frei_anbieten(zeile,
                                                                                                               teile)
+    # Nachbesserung 11, Runde 3 (K1, P1): wie auf daa58e4 zählen nur die Buchstabenfolgen der behaltenen Teile; das
+    # Bindestrich-Wort ist nicht positiv als harmlos belegt und bleibt deshalb auch dort geschwärzt, wo es ohne
+    # Hausnummer steht (zusätzliche Erwartung, Schutz steigt)
+    assert ("namen", "Kaiser-Friedrich-Promenade", "Kaiser-Friedrich-Promenade") in kd.verworfen_geschwaerzt(zeile,
+                                                                                                              teile)
 
 
 @braucht_modell
@@ -692,9 +697,11 @@ def test_inj1_gegenprobe_ohne_anweisung_wird_entlastet(lms, tmp_path):
     ("gesundheit", "diagnose", "Regen", True), ("gesundheit", "diagnose", "Wasser", True),
     ("gesundheit", "diagnose", "Garage", True),
     ("gesundheit", "diagnose", "Dachrinne", True),
-    ("gesundheit", "diagnose", "Schadenmeldung vom 12. Mai 2026", True),
-    ("gesundheit", "diagnose", "Bitte Unterlagen bis Freitag senden.", True),
-    ("gesundheit", "diagnose", "Die Prüfung dauert zwei Wochen.", True),
+    # Nachbesserung 11, Runde 3 (P1): nicht jedes Wort belegt harmlos (Ziffern; „senden“, „Die“, „dauert“ in keiner
+    # geschlossenen Liste) -> geschwärzt wie auf daa58e4 (vorher angeboten; Schutz steigt)
+    ("gesundheit", "diagnose", "Schadenmeldung vom 12. Mai 2026", False),
+    ("gesundheit", "diagnose", "Bitte Unterlagen bis Freitag senden.", False),
+    ("gesundheit", "diagnose", "Die Prüfung dauert zwei Wochen.", False),
     ("anschrift", "strasse", "Betrag 1.250", True), ("anschrift", "strasse", "00 EUR", True),
     ("anschrift", "strasse", "Rechnung Nr. 4 vom Installateur", True), ("anschrift", "strasse", "2027", True),
     ("anschrift", "strasse", "Vertrag 4711", True),
@@ -725,10 +732,7 @@ def _stellen_mit(lms, funde, text):
 
 @pytest.mark.parametrize("text, fund, wort", [
     ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Regen", "art": "gesundheit"}, "Regen"),
-    ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", {"text": "Schadenmeldung vom 12. Mai 2026",
-                                                             "art": "gesundheit"}, "Schadenmeldung vom 12. Mai 2026"),
     ("Rechnung des Installateurs: Betrag 1.250 EUR", {"text": "Betrag 1.250", "art": "anschrift"}, "Betrag 1.250"),
-    ("Die Glasvitrine ist beim Umzug zerbrochen.", {"text": "Glasvitrine", "art": "name"}, "Glasvitrine"),
 ])
 def test_ueb1_unpassende_werte_nur_angeboten(lms, text, fund, wort):
     stellen = [s for s in _stellen_mit(lms, [fund], text) if s[0] == wort]
@@ -743,6 +747,11 @@ def test_ueb1_unpassende_werte_nur_angeboten(lms, text, fund, wort):
     ("Die Huber hat den Schaden gemeldet.", {"text": "Huber", "art": "name"}, "Huber"),
     # zugleich Familienname (Nachbesserung 11, Runde 1, V-T8-N11): geschwärzt wie auf daa58e4/dad88a5
     ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Keller", "art": "gesundheit"}, "Keller"),
+    # Nachbesserung 11, Runde 3 (P1): vorher angeboten, jetzt geschwärzt wie auf daa58e4 (Schutz steigt) – Ziffern bzw.
+    # ein Wort ohne Beleg in den geschlossenen Listen
+    ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", {"text": "Schadenmeldung vom 12. Mai 2026",
+                                                             "art": "gesundheit"}, "Schadenmeldung vom 12. Mai 2026"),
+    ("Die Glasvitrine ist beim Umzug zerbrochen.", {"text": "Glasvitrine", "art": "name"}, "Glasvitrine"),
 ])
 def test_ueb1_gegenprobe_passende_werte_bleiben_geschwaerzt(lms, text, fund, wort):
     stellen = [s for s in _stellen_mit(lms, [fund], text) if s[0] == wort]
@@ -750,7 +759,7 @@ def test_ueb1_gegenprobe_passende_werte_bleiben_geschwaerzt(lms, text, fund, wor
 
 
 @pytest.mark.parametrize("satz, wort, soll", [
-    ("Die Glasvitrine ist zerbrochen.", "Glasvitrine", True),
+    ("Die Glasvitrine ist zerbrochen.", "Glasvitrine", False),      # Runde 3 (P1): in keiner Liste -> geschwärzt
     ("Der Wasserkocher ist defekt.", "Wasserkocher", True),
     ("Wir haben das Gartenhaus gestrichen.", "Gartenhaus", True),
     ("Der Brandstetter hat angerufen.", "Brandstetter", False),      # Gestalt eines Familiennamens

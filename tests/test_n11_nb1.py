@@ -160,16 +160,19 @@ def test_vt4_gegenprobe_etikett_fuehrt_das_feld_an_bleibt_geschwaerzt(text, woer
 ])
 def test_vt8_wert_mit_moeglichem_namen_passt(wert):
     assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is False
-    assert kd.name_im_wert(wert)
+    assert not kd.alle_harmlos(wert)          # Runde 3 (P1): statt name_im_wert – nicht jedes Wort belegt harmlos
 
 
-@pytest.mark.parametrize("wert", [
-    "Regen", "Garage", "Wasser", "Dachrinne", "Schadenmeldung vom 12. Mai 2026",
-    "Bitte Unterlagen bis Freitag senden.", "Die Prüfung dauert zwei Wochen.", "am Mittwoch",
+@pytest.mark.parametrize("wert, soll", [
+    ("Regen", True), ("Garage", True), ("Wasser", True), ("Dachrinne", True), ("am Mittwoch", True),
+    # Nachbesserung 11, Runde 3 (P1): Ziffern bzw. Wörter ohne Beleg in den geschlossenen Listen („senden“, „Die“,
+    # „dauert“) -> geschwärzt wie auf daa58e4 (vorher angeboten; Schutz steigt)
+    ("Schadenmeldung vom 12. Mai 2026", False), ("Bitte Unterlagen bis Freitag senden.", False),
+    ("Die Prüfung dauert zwei Wochen.", False),
 ])
-def test_vt8_gegenprobe_bekannte_woerter_bleiben_unpassend(wert):
-    assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is True
-    assert not kd.name_im_wert(wert)
+def test_vt8_gegenprobe_bekannte_woerter_bleiben_unpassend(wert, soll):
+    assert kd.gestalt_unpassend("gesundheit", "diagnose", wert) is soll
+    assert kd.alle_harmlos(wert) is soll      # Runde 3 (P1): statt name_im_wert – jedes Wort belegt harmlos
 
 
 @pytest.mark.parametrize("text, wert, name", [
@@ -189,14 +192,15 @@ def test_vt8_ki_diagnose_mit_namen_bleibt_geschwaerzt(lms, text, wert, name):
     assert _zustand_in(funde, name) == "geschwaerzt", _uebersicht(funde)
 
 
-@pytest.mark.parametrize("text, wert", [
-    ("Bei starkem Regen lief Wasser in den Keller.", "Regen"),
-    ("Die Garage stand nach dem Unwetter unter Wasser.", "Garage"),
-    ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", "Schadenmeldung vom 12. Mai 2026"),
+@pytest.mark.parametrize("text, wert, soll", [
+    ("Bei starkem Regen lief Wasser in den Keller.", "Regen", "angeboten"),
+    ("Die Garage stand nach dem Unwetter unter Wasser.", "Garage", "angeboten"),
+    # Nachbesserung 11, Runde 3 (P1): Ziffern -> geschwärzt wie auf daa58e4 (vorher angeboten; Schutz steigt)
+    ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", "Schadenmeldung vom 12. Mai 2026", "geschwaerzt"),
 ])
-def test_vt8_gegenprobe_ki_wert_ohne_namen_nur_angeboten(lms, text, wert):
+def test_vt8_gegenprobe_ki_wert_ohne_namen_nur_angeboten(lms, text, wert, soll):
     funde = _mit_ki(lms, text, [{"text": wert, "art": "gesundheit"}])
-    assert _zustand_in(funde, wert) == "angeboten", _uebersicht(funde)
+    assert _zustand_in(funde, wert) == soll, _uebersicht(funde)
 
 
 # ----------------------------------------------------------------------
@@ -231,7 +235,10 @@ def test_va10_06_kennungsteil(such, soll):
 def test_va10_06_kennung_im_einzelnen_satz_geschwaerzt(lms, satz, nummer):
     funde = _mit_ki(lms, "Interne Notiz\n" + satz, [{"text": satz, "art": "kennung"}])
     assert _zustand_in(funde, nummer) == "geschwaerzt", _uebersicht(funde)
-    assert _zustand_in(funde, "Regulier") != "geschwaerzt", _uebersicht(funde)   # der Satz selbst: Angebot
+    # Nachbesserung 11, Runde 3 (K2): der Satz selbst bleibt Angebot; darin bleibt jedes nicht belegt harmlose Wort
+    # geschwärzt („Regulierer“, „weitergeleitet“ – vorher lesbar; Schutz steigt)
+    assert any(not st.get("an", True) and (st.get("text") or "").rstrip(".") == satz.rstrip(".")
+               for f in funde for st in f["stellen"]), _uebersicht(funde)
 
 
 _SEITE_A = ["Schadenmeldung Wohngebäude, Vorgang WG-2027-30418",
