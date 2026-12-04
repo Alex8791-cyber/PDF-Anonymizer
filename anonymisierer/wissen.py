@@ -314,6 +314,20 @@ class Phrasenindex:
         self.max_woerter = 0
         gesehen = set()
         for eintrag in eintraege:
+            if eintrag.isalnum():
+                # Nachbesserung 11, Runde 4 (V-T8-06, Kaltstart): ein Eintrag aus genau einem Wort ohne Zeichen davor
+                # oder dahinter (die meisten Einträge: Namen, Alltags- und Berufswörter) – dasselbe Muster wie über
+                # _zerlegen (ein Wort, keine Trenner, kein Vor- oder Nachsatz), in derselben Reihenfolge, ohne Regex
+                for falte in (normalisieren, normalisieren_umschrift):
+                    wort = falte(eintrag)
+                    self._ganz.setdefault(wort, eintrag)
+                    kennung = ((wort,), (), "", "")
+                    if kennung in gesehen:
+                        continue
+                    gesehen.add(kennung)
+                    self._anfang.setdefault(wort, []).append(_Muster((wort,), (), eintrag, "", ""))
+                    self.max_woerter = max(self.max_woerter, 1)
+                continue
             for falte in (normalisieren, normalisieren_umschrift):
                 muster = _zerlegen(eintrag, falte)
                 if muster is None:

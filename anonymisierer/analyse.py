@@ -1998,8 +1998,8 @@ def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: boo
     Rückfallnetz, nur wenn sonst nichts belegt – eine Anrede, ein Gruß-, Rollen- oder Etikettwort vor einem Wort, das
     ein Name sein kann (rueckfall: wissen_kontext.person_im_text). Mit Beleg werden Stellen, die nur mangels Person
     „allgemein“ sind (_KLASSE_KONTEXT: Tarif-, Leistungs-, Bedingungs-, PIB-, Schulungstext, Fragetext mit „nein“,
-    Briefkopf), und vermutete Fachbegriffe geschwärzt (nur HOCHGESTUFT, nie abgestuft); ein Code in Klammern ohne
-    Gesundheitsbezug (GU-07) und eine zweifelhafte Ableitung (A10-UE-01) bleiben angeboten.
+    Briefkopf; seit Runde 4 auch ein Code in Klammern ohne Gesundheitsbezug, GU-07/V-TW4-03), und vermutete
+    Fachbegriffe geschwärzt (nur HOCHGESTUFT, nie abgestuft); eine zweifelhafte Ableitung (A10-UE-01) bleibt angeboten.
     Liefert (Funde, Kategorien angebotener Gesundheitsfunde, eine davon sicher?, Text des ersten nur vermuteten,
     nennt das Dokument eine Person?)."""
     person = any(f["kategorie"] in _PERSONEN_KATEGORIEN and any(st.get("an", True) for st in f["stellen"])

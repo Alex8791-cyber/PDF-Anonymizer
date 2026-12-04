@@ -1621,7 +1621,7 @@ def _icd_klammer_sicher(text: str, m, a: int, b: int, sa: int, sb: int, dokument
     (F41) hat den Termin abgesagt“) – oder mit einem allgemeinen Gesundheitswort bzw. einem Begriff der Wissensbasis in
     Zeile, Satz oder Fenster, wenn der Code nicht in einem allgemeinen Zusammenhang steht (Tarif- oder
     Leistungsbeschreibung, Bedingungen: „Tarif DentaKomfort (T30): Zahnersatz 80 %“ ist kein Diagnoseschlüssel). Sonst
-    nicht (Baureihe, Gerät, Raum, Tarif: angeboten).
+    nicht (Baureihe, Gerät, Raum, Tarif) – angeboten nur, wenn das Dokument keine Person nennt (_icd_codes, G1).
     Die Merkmale der Zeile stehen einmal je Zeile am Dokument (_zeilen_merkmale); außerhalb der Zeile sind Fenster
     (140/100 Zeichen) und Satz (höchstens _SATZ_MAX Zeichen) begrenzt – linear auch bei sehr langen Zeilen (A10-LZ-01;
     vorher wurde je Code die ganze Zeile durchsucht: quadratisch). Kein Treffer der Regeln reicht über einen
@@ -1650,7 +1650,9 @@ def _icd_klammer_sicher(text: str, m, a: int, b: int, sa: int, sb: int, dokument
 def _icd_codes(text: str, etikett_bereiche, dokument) -> list:
     """ICD-10-Codes als (start, ende, art): hinter einem ICD-Etikett oder in einem Gesundheits-Etikett "sicher"; in
     Klammern "sicher" nur als Diagnoseschlüssel (_icd_klammer_sicher), sonst "allgemein" (Baureihe, Gerät, Raum, Tarif:
-    angeboten statt geschwärzt, GU-07); ohne Klammer und Etikett "sicher", wenn der Satz von Gesundheit handelt
+    angeboten statt geschwärzt, GU-07) – nur mangels Person: die Stelle steht in dokument.allgemein_kontext, mit einer
+    Person im Dokument bleibt der Code geschwärzt (G1; Nachbesserung 11, Runde 4, V-TW4-03: „Hörgerät (E10)“ im Brief
+    an Frau Brandl); ohne Klammer und Etikett "sicher", wenn der Satz von Gesundheit handelt
     (Diagnose, Befund, AU, Mutterpass, Arztbrief, ein Begriff der Wissensbasis) oder den Code mit Punkt („F43.1“)
     einer Person zuschreibt – nie hinter einem Gegenstand oder Ordnungswort („Artikel F43.1“, „Zimmer B12“).
     dokument.codes_klammer erhält je Code in Klammern (start, ende, art, Position der Klammer)."""
@@ -1668,6 +1670,8 @@ def _icd_codes(text: str, etikett_bereiche, dokument) -> list:
         sa, sb = _satz_grenzen(text, s, e)
         if klammer >= 0:
             art = "sicher" if _icd_klammer_sicher(text, m, a, b, sa, sb, dokument) else "allgemein"
+            if art == "allgemein":                    # nur mangels Person allgemein (G1, V-TW4-03)
+                dokument.allgemein_kontext["diagnose"].append((m.start(), m.end()))
             aus.append((m.start(), m.end(), art))
             klammern.append((m.start(), m.end(), art, klammer))
             continue

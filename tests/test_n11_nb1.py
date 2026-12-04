@@ -194,7 +194,10 @@ def test_vt8_ki_diagnose_mit_namen_bleibt_geschwaerzt(lms, text, wert, name):
 
 @pytest.mark.parametrize("text, wert, soll", [
     ("Bei starkem Regen lief Wasser in den Keller.", "Regen", "angeboten"),
-    ("Die Garage stand nach dem Unwetter unter Wasser.", "Garage", "angeboten"),
+    # Nachbesserung 11, Runde 4 (V-T8-05, P1): „Die Garage“ (bestimmter Artikel ohne Präposition) ist keine Sachstelle
+    # -> geschwärzt wie auf dad88a5 (vorher angeboten; Schutz steigt); an einer Sachstelle weiter angeboten
+    ("Die Garage stand nach dem Unwetter unter Wasser.", "Garage", "geschwaerzt"),
+    ("In der Garage stand nach dem Unwetter Wasser.", "Garage", "angeboten"),
     # Nachbesserung 11, Runde 3 (P1): Ziffern -> geschwärzt wie auf daa58e4 (vorher angeboten; Schutz steigt)
     ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", "Schadenmeldung vom 12. Mai 2026", "geschwaerzt"),
 ])

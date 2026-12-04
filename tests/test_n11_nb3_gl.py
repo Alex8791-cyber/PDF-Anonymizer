@@ -12,7 +12,8 @@ G1 (V-TW3-01..03; Grundsatz zu V-TW2-01..04 und V-A10-01/02)
     Die Analyse stuft nur HOCH (angeboten -> geschwärzt; analyse._gesundheit_einordnen), (2) und (3) prüft das
     Rückfallnetz wissen_kontext.person_im_text. Gegenproben ohne Person (Tarifübersicht, PIB, AVB, Schulungstext,
     „Sehr geehrte Damen und Herren“, Gruppenanrede, nur die Organ-Fußzeile eines Unternehmens) bleiben Angebot; Codes in
-    Klammern ohne Gesundheitsbezug (GU-07) bleiben auch bei genannter Person Angebot (registrierter Tausch T7).
+    Klammern ohne Gesundheitsbezug (GU-07) bleiben nur ohne Person Angebot (registrierter Tausch T7); mit genannter
+    Person seit Runde 4 geschwärzt (V-TW4-03).
 L1 (V-T5-01)
     Die Selbstkontrolle schlägt Anfänge von Platzhaltertexten in Mengen nach und sucht die Zeile einer Stelle über die
     Zeilenanfänge des Texts: dasselbe Ergebnis wie die bisherige lineare Suche.
@@ -253,15 +254,24 @@ def test_g1_dieselben_texte_mit_namen_geschwaerzt(text, wert):
     _pruefen(text, wert, "geschwaerzt")
 
 
-# GU-07: ein Code in Klammern ohne Gesundheitsbezug bleibt auch bei genannter Person Angebot (registrierter Tausch T7)
-@pytest.mark.parametrize("kopf", ["Sehr geehrte Frau Wimbauer,", "Hallo Herr Çelikbaş,", "VN von Kirchleitner"])
-@pytest.mark.parametrize("satz, code", [
+# GU-07: ein Code in Klammern ohne Gesundheitsbezug ist nur ohne Person Angebot (registrierter Tausch T7); bei genannter
+# Person geschwärzt wie auf dad88a5 (Nachbesserung 11, Runde 4, V-TW4-03; Tauschliste Zeilen 1097–1100)
+_GU07_SAETZE = [
     ("Ihr Mercedes-Benz GLC (X25) ist ab 01.01.2027 versichert.", "X25"),
     ("Für Kellerraum (B12) gilt der Tarif Komfort.", "B12"),
     ("Der Schaden an Heizkessel (E10) wird reguliert.", "E10"),
-])
-def test_g1_gu07_code_ohne_gesundheitsbezug_bleibt_angebot(kopf, satz, code):
-    _pruefen(kopf + "\n" + satz, code, "angeboten")
+]
+
+
+@pytest.mark.parametrize("kopf", ["Sehr geehrte Frau Wimbauer,", "Hallo Herr Çelikbaş,", "VN von Kirchleitner"])
+@pytest.mark.parametrize("satz, code", _GU07_SAETZE)
+def test_g1_gu07_code_bei_person_geschwaerzt(kopf, satz, code):
+    _pruefen(kopf + "\n" + satz, code, "geschwaerzt")
+
+
+@pytest.mark.parametrize("satz, code", _GU07_SAETZE)
+def test_g1_gu07_code_ohne_person_bleibt_angebot(satz, code):
+    _pruefen("Schadenübersicht Gebäude\n" + satz, code, "angeboten")
 
 
 # ----------------------------------------------------------------------
@@ -366,7 +376,8 @@ def test_g1_einordnen_ohne_person_und_organe_bleibt_angebot():
 
 
 def test_g1_einordnen_code_ohne_gesundheitsbezug_bleibt_angebot():
-    """GU-07 und zweifelhafte Ableitungen: Klasse „allgemein“ ohne Kontextschlüssel – auch mit Person Angebot."""
+    """Zweifelhafte Ableitungen: Klasse „allgemein“ ohne Kontextschlüssel – auch mit Person Angebot (ein GU-07-Code
+    trägt seit Runde 4 den Kontextschlüssel und ist mit Person geschwärzt, V-TW4-03)."""
     funde, *_ = analyse._gesundheit_einordnen([_name(True), _gesund("allgemein")], True)
     assert _an(funde) == [False]
 

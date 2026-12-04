@@ -732,7 +732,9 @@ def _stellen_mit(lms, funde, text):
 
 @pytest.mark.parametrize("text, fund, wort", [
     ("Bei starkem Regen lief Wasser in den Keller.", {"text": "Regen", "art": "gesundheit"}, "Regen"),
-    ("Rechnung des Installateurs: Betrag 1.250 EUR", {"text": "Betrag 1.250", "art": "anschrift"}, "Betrag 1.250"),
+    # Nachbesserung 11, Runde 4: an einer Sachstelle („über einen Betrag“); ohne Sachstelle unten geschwärzt
+    ("Rechnung des Installateurs über einen Betrag 1.250 EUR", {"text": "einen Betrag 1.250", "art": "anschrift"},
+     "einen Betrag 1.250"),
 ])
 def test_ueb1_unpassende_werte_nur_angeboten(lms, text, fund, wort):
     stellen = [s for s in _stellen_mit(lms, [fund], text) if s[0] == wort]
@@ -752,6 +754,9 @@ def test_ueb1_unpassende_werte_nur_angeboten(lms, text, fund, wort):
     ("Schadenmeldung vom 12. Mai 2026\nDer Monteur kommt.", {"text": "Schadenmeldung vom 12. Mai 2026",
                                                              "art": "gesundheit"}, "Schadenmeldung vom 12. Mai 2026"),
     ("Die Glasvitrine ist beim Umzug zerbrochen.", {"text": "Glasvitrine", "art": "name"}, "Glasvitrine"),
+    # Nachbesserung 11, Runde 4 (V-T8-05, P1): „Betrag“ hinter dem Doppelpunkt steht an keiner Sachstelle – geschwärzt wie
+    # auf dad88a5 (vorher Fall von test_ueb1_unpassende_werte_nur_angeboten; Schutz steigt, Rücknahme UEB-1 1077)
+    ("Rechnung des Installateurs: Betrag 1.250 EUR", {"text": "Betrag 1.250", "art": "anschrift"}, "Betrag 1.250"),
 ])
 def test_ueb1_gegenprobe_passende_werte_bleiben_geschwaerzt(lms, text, fund, wort):
     stellen = [s for s in _stellen_mit(lms, [fund], text) if s[0] == wort]

@@ -4,7 +4,8 @@ V-A  Ein Code in Klammern bei einer Person ist ein Diagnoseschlüssel, auch wenn
      Fahrzeugmarke ist („Mitarbeiter: Ole Lindner ⏎ Ihre Abwesenheit im März (F32)“): eine Marke zählt nur unmittelbar
      vor der Klammer in derselben Zeile (höchstens mit Modellangabe), und ein Wort, das Teil eines Personennamens ist
      (Vorname, Initiale, Anrede, Titel, Personenetikett oder Rolle davor; im Dokument als Name belegt), ist nie eine
-     Marke. Die Gegenproben GU-07 (Baureihe, Gerät, Raum, Tarif – auch mit Person in der Zeile) bleiben angeboten.
+     Marke. Die Gegenproben GU-07 (Baureihe, Gerät, Raum, Tarif) bleiben ohne Person im Dokument angeboten; mit Person
+     seit Runde 4 (V-TW4-03) geschwärzt wie auf dad88a5.
 V-B  Ein Kürzel aus zwei Großbuchstaben („MS“) ist in anderer Schreibweise an der Stelle einer Maßeinheit kein Kürzel
      („15,625 ms“, „114 ms je Aufruf“, „ms-Bereich“); echte Nennungen („MS“, „Diagnose: ms“) bleiben geschwärzt, längere
      Kürzel in jeder Schreibweise („copd“, „Aids“) wie auf allen Bezugsständen.
@@ -139,8 +140,15 @@ def test_va_sachwort_oder_marke_abseits_der_klammer(text, code):
 
 
 VA_GEGENPROBEN = [
-    # registrierte GU-07-Tausche: Baureihe, Gerät, Raum, Tarif – auch mit Person, deren Name eine Marke ist
+    # registrierte GU-07-Tausche: Baureihe, Gerät, Raum, Tarif – ohne Person im Dokument
     ("Fahrzeug: BMW 320d Touring (G21), Erstzulassung 03/2021", "G21"),
+    ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
+    ("Der Geschirrspüler meldet den Fehlercode (E24), ein Techniker kommt.", "E24"),
+]
+
+VA_MIT_PERSON = [
+    # Nachbesserung 11, Runde 4 (V-TW4-03): dieselben Sachcodes mit Person im Dokument (auch deren Name eine Marke ist)
+    # bleiben geschwärzt wie auf dad88a5 (G1)
     ("Sehr geehrter Herr Vogelsang,\nIhr BMW 320d Touring (G21) ist ab 01.01.2027 in Typklasse 18 eingestuft.", "G21"),
     ("Herr Max Huber, Fahrzeug BMW X5 xDrive30d (G05), Erstzulassung 06/2023", "G05"),
     ("Herr Max Huber, Schlepper Fendt 724 Vario (S45), Baujahr 2019", "S45"),
@@ -153,8 +161,6 @@ VA_GEGENPROBEN = [
     ("Versicherungsnehmer: Ottmar Schwaighofer\nBetroffen: Kühlschrank Liebherr (K22) und Waschmaschine Bosch (W46).",
      "K22"),
     ("Mitarbeiter Deniz Kaya – Büro im Zimmer (B12) des Erdgeschosses", "B12"),
-    ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
-    ("Der Geschirrspüler meldet den Fehlercode (E24), ein Techniker kommt.", "E24"),
 ]
 
 
@@ -163,6 +169,13 @@ def test_va_gegenprobe_modellcode_bleibt_angeboten(text, code):
     """Nicht geheim (Baureihe, Gerät, Raum, Tarif): in „Hoch“ angeboten, in „Maximal“ geschwärzt."""
     funde = _funde(text)
     assert _zustand_in(funde, code) == "angeboten", _uebersicht(funde)
+    assert _zustand_in(_funde(text, "maximal"), code) == "geschwaerzt"
+
+
+@pytest.mark.parametrize("text, code", VA_MIT_PERSON)
+def test_va_modellcode_bei_person_geschwaerzt(text, code):
+    """Mit Person im Dokument (Brief, Antrag, Schadenmeldung): in „Hoch“ und „Maximal“ geschwärzt."""
+    assert _zustand_in(_funde(text), code) == "geschwaerzt", _uebersicht(_funde(text))
     assert _zustand_in(_funde(text, "maximal"), code) == "geschwaerzt"
 
 

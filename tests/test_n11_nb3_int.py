@@ -188,10 +188,13 @@ def test_g1_zaehlt_ki_angebot_als_personenbeleg(lms, monkeypatch, satz, begriff)
 ANREDEN = ["Sehr geehrte Frau Wimbauer,", "Hallo Herr Çelik,", "Liebe Frau Şahin,"]
 
 
+# Nachbesserung 11, Runde 4 (V-T8-05): „Regen“ an einer Sachstelle („bei starkem Regen“) statt „bei Regen“ – ohne
+# Artikel und ohne Beiwort ist „bei Regen“ keine Sachstelle und bleibt geschwärzt (Test darunter; Schutz steigt)
 @pytest.mark.parametrize("anrede", ANREDEN)
-@pytest.mark.parametrize("ki_wert, wort", [("der Wasserkocher", "Wasserkocher"), ("Regen", "Regen")])
-def test_ki_angebot_ueb1_bleibt_bei_genannter_person(lms, anrede, ki_wert, wort):
-    text = f"{anrede}\nbei {ki_wert} ist der Schaden gemeldet. Ihr Tarif erstattet Ergotherapie zu 80 %."
+@pytest.mark.parametrize("stelle, ki_wert, wort", [("der Wasserkocher", "der Wasserkocher", "Wasserkocher"),
+                                                   ("starkem Regen", "Regen", "Regen")])
+def test_ki_angebot_ueb1_bleibt_bei_genannter_person(lms, anrede, stelle, ki_wert, wort):
+    text = f"{anrede}\nbei {stelle} ist der Schaden gemeldet. Ihr Tarif erstattet Ergotherapie zu 80 %."
     erg = _mit_ki(lms, text, [(ki_wert, "gesundheit")])
     name = anrede.split()[-1].rstrip(",")
     assert _zustand(erg, text, name) == "geschwaerzt", _uebersicht(erg)
@@ -199,9 +202,25 @@ def test_ki_angebot_ueb1_bleibt_bei_genannter_person(lms, anrede, ki_wert, wort)
     assert _zustand(erg, text, "Ergotherapie") == "geschwaerzt", _uebersicht(erg)   # G1 mit Person
 
 
+# Nachbesserung 11, Runde 4 (V-T8-05, P1): „bei Regen“ (Präposition ohne Artikel und Beiwort) ist keine Sachstelle –
+# „Regen“ bleibt geschwärzt wie auf dad88a5 (vorher Fall von test_ki_angebot_ueb1_bleibt_bei_genannter_person,
+# angeboten; Schutz steigt, Rücknahme UEB-1 1075)
+@pytest.mark.parametrize("anrede", ANREDEN)
+@pytest.mark.parametrize("stelle", ["Regen", "Hagel"])
+def test_ki_wert_ohne_sachstelle_bei_genannter_person_geschwaerzt(lms, anrede, stelle):
+    text = f"{anrede}\nbei {stelle} ist der Schaden gemeldet. Ihr Tarif erstattet Ergotherapie zu 80 %."
+    erg = _mit_ki(lms, text, [(stelle, "gesundheit")])
+    assert _zustand(erg, text, anrede.split()[-1].rstrip(",")) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, stelle) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, "Ergotherapie") == "geschwaerzt", _uebersicht(erg)   # G1 mit Person
+
+
 @pytest.mark.parametrize("zweiter_satz, ki_funde, wert, wert_zustand", [
     ("Die Akte 4471 wurde weitergeleitet.", [("Die Akte 4471 wurde weitergeleitet.", "kennung")], "4471", "geschwaerzt"),
-    ("Bei Regen bleibt die Praxis geöffnet.", [("Regen", "gesundheit")], "Regen", "angeboten"),
+    # Nachbesserung 11, Runde 4 (V-T8-05, P1): „Bei Regen“ ist keine Sachstelle -> geschwärzt wie auf dad88a5 (vorher
+    # angeboten; Schutz steigt); „Bei starkem Regen“ ist eine und bleibt angeboten
+    ("Bei Regen bleibt die Praxis geöffnet.", [("Regen", "gesundheit")], "Regen", "geschwaerzt"),
+    ("Bei starkem Regen bleibt die Praxis geöffnet.", [("Regen", "gesundheit")], "Regen", "angeboten"),
     # K1: ohne positiven Beleg (in keiner geschlossenen Liste) bleibt das KI-Wort geschwärzt (Rücknahme #N11-ki 1081)
     ("Die Glasvitrine ist mitversichert.", [("Glasvitrine", "gesundheit")], "Glasvitrine", "geschwaerzt"),
 ])
@@ -247,12 +266,18 @@ _LEISTUNGSSATZ = "Nach dem Unfall im Mai bekam sie zwölfmal Physiotherapie und 
 @pytest.mark.parametrize("anrede", ANREDEN)
 def test_ki_ganzer_gesundheitssatz_angeboten_g1_stuft_nicht_hoch(lms, monkeypatch, anrede):
     """V-T8-03 × G1: das KI-Angebot (ganzer Satz) bleibt bei genannter Person angeboten, nie frei; der Tarifbegriff im
-    selben Dokument ist nach G1 geschwärzt. Ohne KI findet keine Regel die Wörter des Satzes (Vorgabe: KI aus)."""
+    selben Dokument ist nach G1 geschwärzt. Ohne KI findet keine Regel die Wörter des Satzes (Vorgabe: KI aus).
+    Nachbesserung 11, Runde 4 (V-T8-05): „Schmerzen“ hinter „sie starke“ steht an keiner Sachstelle und bleibt
+    geschwärzt wie auf dad88a5 (vorher angeboten; Schutz steigt). Runde 4 (V-TW4-01/02): das klein geschriebene
+    „humpelt“ steht in keiner geschlossenen Liste und nicht im Wortschatz (_kleinwort_belegt) und bleibt geschwärzt
+    (vorher angeboten; Schutz steigt)."""
     text = f"{anrede}\n{_LANGSATZ} Ihr Tarif erstattet Ergotherapie bis 600 Euro im Jahr."
     erg = _mit_ki(lms, text, [(_LANGSATZ, "gesundheit")])
     assert _zustand(erg, text, anrede.split()[-1].rstrip(",")) == "geschwaerzt", _uebersicht(erg)
-    for wert in ("Unfall", "Schmerzen", "Knie", "humpelt"):
+    for wert in ("Unfall", "Knie"):
         assert _zustand(erg, text, wert) == "angeboten", (wert, _uebersicht(erg))
+    for wert in ("Schmerzen", "humpelt"):
+        assert _zustand(erg, text, wert) == "geschwaerzt", (wert, _uebersicht(erg))
     assert _zustand(erg, text, "Ergotherapie") == "geschwaerzt", _uebersicht(erg)
     ohne = _ohne_ki(monkeypatch, text)
     assert _zustand(ohne, text, "Ergotherapie") == "geschwaerzt", _uebersicht(ohne)
@@ -261,12 +286,14 @@ def test_ki_ganzer_gesundheitssatz_angeboten_g1_stuft_nicht_hoch(lms, monkeypatc
 @pytest.mark.parametrize("anrede", ANREDEN)
 def test_ki_ganzer_satz_mit_wissensbegriffen_bei_person(lms, anrede):
     """Im angebotenen KI-Satz bleiben die Begriffe der Wissensbasis bei genannter Person geschwärzt (G1), der Rest des
-    Satzes ist angeboten."""
+    Satzes ist angeboten. Nachbesserung 11, Runde 4 (V-TW4-01): ein klein geschriebenes Wort in keiner geschlossenen
+    Liste („zwölfmal“) belegt nichts und bleibt geschwärzt (vorher angeboten; Schutz steigt)."""
     text = f"{anrede}\n{_LEISTUNGSSATZ}"
     erg = _mit_ki(lms, text, [(_LEISTUNGSSATZ, "gesundheit")])
-    for wert in ("Physiotherapie", "Massagen"):
+    for wert in ("Physiotherapie", "Massagen", "zwölfmal"):
         assert _zustand(erg, text, wert) == "geschwaerzt", (wert, _uebersicht(erg))
-    assert _zustand(erg, text, "zwölfmal") == "angeboten", _uebersicht(erg)
+    for wert in ("Unfall", "bekam"):
+        assert _zustand(erg, text, wert) == "angeboten", (wert, _uebersicht(erg))
 
 
 # ----------------------------------------------------------------------

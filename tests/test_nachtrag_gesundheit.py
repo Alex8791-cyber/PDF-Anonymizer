@@ -101,6 +101,10 @@ CODES_OHNE_KONTEXT = [
     ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
     ("Objektbeschreibung Betriebsgebäude Gewerbepark Süd\nHalle (H12) mit Sprinkleranlage, Büro (B07) im "
      "Obergeschoss\nAußenlager (A30) unbewacht, Zaunhöhe 2,20 m", "H12"),
+]
+
+CODES_OHNE_KONTEXT_MIT_PERSON = [
+    # Nachbesserung 11, Runde 4 (V-TW4-03): dieselben Sachcodes mit Person im Dokument – geschwärzt wie auf dad88a5 (G1)
     ("Kfz-Versicherung – Fahrzeugwechsel zum 01.01.2027\nVersicherungsnehmerin: Rosalie Hinterstoisser, Kirchplatz 3, "
      "83607 Holzkirchen\nNeues Fahrzeug: BMW X5 xDrive30d (G05), Erstzulassung 06/2023", "G05"),
     ("Schadenmeldung Hausrat – Überspannung nach Blitzschlag\nVersicherungsnehmer: Ottmar Schwaighofer\n"
@@ -112,6 +116,11 @@ CODES_OHNE_KONTEXT = [
 @pytest.mark.parametrize("text, code", CODES_OHNE_KONTEXT)
 def test_gu07_code_ohne_gesundheitskontext_angeboten(text, code):
     _angeboten_mit_grund(text, [code])
+
+
+@pytest.mark.parametrize("text, code", CODES_OHNE_KONTEXT_MIT_PERSON)
+def test_gu07_code_ohne_gesundheitskontext_bei_person_geschwaerzt(text, code):
+    _geschwaerzt(text, [code])
 
 
 @pytest.mark.parametrize("text, code", [

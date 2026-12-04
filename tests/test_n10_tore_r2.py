@@ -307,24 +307,54 @@ def _ki_stellen(server, funde, text, profil="hoch"):
 STEUER = "Unfallbericht\nAm Steuer saß die Morgen."
 REGEN = "Unfallbericht\nDen Gartenzaun rammte der Regen."
 VERWALTER = "Lebenslauf\nEr war hauptberuflich Verwalter der Erbengemeinschaft."
+# Nachbesserung 11, Runde 4 (V-T8-05): dieselben Alltagswörter an einer Sachstelle („Am Morgen“, „Bei starkem Regen“,
+# „ein Verwalter“) – Gegenproben, nicht geheim
+MORGEN_SACHE = "Unfallbericht\nAm Morgen saß die Kundin am Steuer."
+REGEN_SACHE = "Unfallbericht\nBei starkem Regen rammte ein Ast den Gartenzaun."
+VERWALTER_SACHE = "Lebenslauf\nEr war hauptberuflich ein Verwalter der Erbengemeinschaft."
 
 
 @braucht_modell
 @pytest.mark.parametrize("text, funde, wort", [
-    (STEUER, [{"text": "Morgen.", "art": "telefon"}], "Morgen"),               # Torbefund a7 (gegnerisches Modell)
+    # Name-Modus (Hauptwort hinter Artikel, wie auf allen Bezügen höchstens angeboten)
     (STEUER, [{"text": "Morgen.", "art": "anschrift"}], "Morgen"),
     (STEUER, [{"text": "Morgen", "art": "name"}], "Morgen"),                   # als Name ohne Anrede
-    (STEUER, [{"text": "die Morgen", "art": "iban"}], "Morgen"),               # mit Artikel, falsche Art
     (REGEN, [{"text": "Regen.", "art": "anschrift"}], "Regen"),                # Torbefund a7 scan300
-    (REGEN, [{"text": "Regen", "art": "kennung"}], "Regen"),
-    (VERWALTER, [{"text": "Verwalter", "art": "telefon"}], "Verwalter"),       # Torbefund a6b (Rollenwort)
-    (VERWALTER, [{"text": "Verwalter der", "art": "anschrift"}], "Verwalter"),
+    # an einer Sachstelle (Nachbesserung 11, Runde 4)
+    (MORGEN_SACHE, [{"text": "Morgen", "art": "telefon"}], "Morgen"),
+    (MORGEN_SACHE, [{"text": "am Steuer", "art": "iban"}], "Steuer"),
+    (REGEN_SACHE, [{"text": "Regen", "art": "kennung"}], "Regen"),
+    (VERWALTER_SACHE, [{"text": "Verwalter", "art": "telefon"}], "Verwalter"),
+    (VERWALTER_SACHE, [{"text": "Verwalter der", "art": "anschrift"}], "Verwalter"),
 ])
 def test_v_t8_04_alltagswort_als_ki_wert_wird_angeboten(ki_funde, text, funde, wort):
     stellen = [s for s in _ki_stellen(ki_funde, funde, text) if s[0] == wort]
     assert stellen and all(not an and kz.QUELLE_ANGEBOT in q for _t, _k, an, q in stellen), stellen
     maximal = [s for s in _ki_stellen(ki_funde, funde, text, profil="maximal") if s[0] == wort]
     assert maximal and all(an for _t, _k, an, _q in maximal), maximal                     # „Maximal“ schwärzt
+
+
+# Nachbesserung 11, Runde 4 (V-T8-05, P1): außerhalb einer Sachstelle – hinter bestimmtem Artikel ohne Präposition,
+# hinter einem Umstandswort ohne Begleiter – belegt das Alltagswort nichts; der Wert bleibt geschwärzt wie auf dad88a5
+# (vorher Fälle von test_v_t8_04_alltagswort_als_ki_wert_wird_angeboten; Schutz steigt, Rücknahme V-T8-04 in
+# tausch_n11.txt, Abschnitt N11/4)
+@braucht_modell
+@pytest.mark.parametrize("text, funde, wort", [
+    (STEUER, [{"text": "Morgen.", "art": "telefon"}], "Morgen"),               # Torbefund a7 (gegnerisches Modell)
+    (STEUER, [{"text": "die Morgen", "art": "iban"}], "Morgen"),               # mit Artikel, falsche Art
+    (REGEN, [{"text": "Regen", "art": "kennung"}], "Regen"),
+    (VERWALTER, [{"text": "Verwalter", "art": "telefon"}], "Verwalter"),       # Torbefund a6b (Rollenwort)
+    (VERWALTER, [{"text": "Verwalter der", "art": "anschrift"}], "Verwalter"),
+    # Abwandlungen: andere Wörter, andere Arten
+    ("Schadenmeldung\nGemeldet hat den Schaden der Winter.", [{"text": "Winter.", "art": "telefon"}], "Winter"),
+    ("Aktenvermerk\nAngerufen hat heute Verwalter wegen der Heizung.", [{"text": "Verwalter", "art": "kennung"}],
+     "Verwalter"),
+])
+def test_v_t8_04_alltagswort_ausserhalb_sachstelle_geschwaerzt(ki_funde, text, funde, wort):
+    for profil in ("hoch", "maximal"):
+        # jede Stelle mit dem Wort – auch der ganze Wert des Modells („die Morgen“)
+        stellen = [s for s in _ki_stellen(ki_funde, funde, text, profil=profil) if wort in s[0]]
+        assert stellen and all(an for _t, _k, an, _q in stellen), (profil, stellen)
 
 
 # Nachbesserung 11, Runde 3 (K1, P1): „Montag“ ist auch ein Familienname der Wissensbasis (Namenslesart) und hier eine
@@ -407,16 +437,17 @@ def test_v_t8_04_nie_frei_anbieten_nur_was_zerlegen_verwirft():
 
 @braucht_modell
 def test_v_t8_04_pruefgrund_in_der_ausgabe(ki_funde, tmp_path):
-    """Ende zu Ende: „Morgen“ bleibt in „Hoch“ lesbar, die Ausgabe ist _PRUEFEN mit dem Grund der KI-Angebote."""
+    """Ende zu Ende: „Morgen“ bleibt in „Hoch“ lesbar, die Ausgabe ist _PRUEFEN mit dem Grund der KI-Angebote.
+    Nachbesserung 11, Runde 4: an einer Sachstelle („Am Morgen“); „die Morgen.“ bleibt geschwärzt (oben)."""
     from anonymisierer import schwaerzung
     pdf = tmp_path / "unfall.pdf"
     doc = fitz.open()
     s = doc.new_page()
-    for i, z in enumerate(STEUER.split("\n")):
+    for i, z in enumerate(MORGEN_SACHE.split("\n")):
         s.insert_text((60, 80 + 18 * i), z, fontsize=11, fontname="helv")
     doc.save(pdf)
     doc.close()
-    ki_funde.funde = [{"text": "Morgen.", "art": "telefon", "sicher": True}]
+    ki_funde.funde = [{"text": "Morgen", "art": "telefon", "sicher": True}]
     ki.zuruecksetzen()
     erg = analysiere_pdf(pdf, AKT, [], [], profil="hoch")
     auftrag, _ = A.standard_auftrag(dict(erg, funde=list(erg["funde"])), schwaerzung.schwaerze_pdf)
@@ -443,10 +474,11 @@ def _text_pdf(pfad, zeilen):
 def test_v_t8_04_weitergabe_eines_geschwaerzten_namens_ueberstimmt_ein_ki_angebot(ki_funde, tmp_path):
     """Dokumentübergreifend: in A schwärzen die Regeln „Frau Regen“, in B bietet die KI „Regen“ nur an. Die
     Weitergabe aus A schwärzt „Regen“ auch in B – wie ohne KI-Zweitprüfung (das Angebot ist keine Entscheidung der
-    Nutzerin und sperrt die Weitergabe nicht)."""
+    Nutzerin und sperrt die Weitergabe nicht). Nachbesserung 11, Runde 4: in B an einer Sachstelle („Bei starkem
+    Regen“); „die Regen.“ außerhalb einer Sachstelle bleibt schon ohne Weitergabe geschwärzt."""
     pdf_a = _text_pdf(tmp_path / "a.pdf", ["Telefonnotiz", "Frau Regen hat wegen des Wasserschadens angerufen."])
-    pdf_b = _text_pdf(tmp_path / "b.pdf", ["Unfallbericht", "Am Steuer saß die Regen."])
-    ki_funde.funde = [{"text": "Regen.", "art": "telefon", "sicher": True}]
+    pdf_b = _text_pdf(tmp_path / "b.pdf", ["Unfallbericht", "Bei starkem Regen lief Wasser in die Garage."])
+    ki_funde.funde = [{"text": "Regen", "art": "telefon", "sicher": True}]
     ergebnisse = []
     for pdf in (pdf_a, pdf_b):
         ki.zuruecksetzen()

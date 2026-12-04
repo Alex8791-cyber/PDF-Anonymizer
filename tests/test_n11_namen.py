@@ -482,6 +482,30 @@ def test_lz01_lange_zeile_waechst_linear(baustein):
     assert wachstum < 2.0, f"{baustein!r}: Wachstum {wachstum:.2f} ({zeit:.2f} s bei 64k)"
 
 
+@pytest.mark.parametrize("baustein", ["Vorstand ( ):Huber, ",
+                                      "Geschäftsführer: Max Bauer, Lindenallee 3, 80331 München, ",
+                                      "Beruf: Polier, Tarif / Komfort: Basis, Marke: Opel, "])
+def test_lz01_lange_zeile_waechst_linear_sachetikett(baustein):
+    """Nachbesserung 11, Runde 4 (V-T5-02): die Prüfung auf ein Sachetikett vor einem Namen (namen._sachetikett_davor)
+    allein, ohne Sprachmodell – je groß geschriebenem Wort einer langen Zeile ein Aufruf, 8k gegen 64k Zeichen. Liest
+    jeder Aufruf wieder die ganze Zeile (wie vor A10-LZ-01, nachgebaut als Eingriff LZ01_sachetikett_ganze_zeile),
+    wächst das quadratisch; über die ganze Analyse (Test oben) lag das Wachstum damit nur bei 1,97 bis 2,10."""
+    def zeile(n):
+        text = _zeile(baustein, n)
+        return text, [m.start() for m in re.finditer(r"(?<![\wäöüß])[A-ZÄÖÜ]", text)]
+
+    klein, gross = zeile(8000), zeile(64000)
+
+    def lauf(text_anfaenge):
+        text, anfaenge = text_anfaenge
+        return [namen._sachetikett_davor(text, 0, s) for s in anfaenge]
+
+    text, anfaenge = klein
+    assert lauf(klein) == [namen._SACHETIKETT_RE.search(text[:s]) is not None for s in anfaenge]
+    wachstum, _, zeit = _wachstum(lambda: lauf(klein), lambda: lauf(gross), 8, 2.0)
+    assert wachstum < 2.0, f"{baustein!r}: Wachstum {wachstum:.2f} ({zeit:.4f} s bei 64k)"
+
+
 def test_lz01_privat_davor_gleich_wie_bisher():
     r = random.Random(1102)
     teile = ["wohnhaft", "privat", "Privatanschrift", "unbewohnt", "wohnt", "Wohnsitz", "x", "Firma", " ", " ", "·",

@@ -203,19 +203,27 @@ def test_p02_code_bei_person_oder_abwesenheit_bleibt_geschwaerzt(text, werte):
 
 
 @pytest.mark.parametrize("text, code", [
-    # registrierte GU-07-Tausche (Baureihe, Gerät, Raum, Tarif) – auch mit Person in der Zeile direkt hinter Marke
-    # oder Sachwort
+    # registrierte GU-07-Tausche (Baureihe, Gerät, Raum, Tarif) – nur ohne Person im Dokument (Runde 4, V-TW4-03)
     ("Fahrzeug: BMW 320d Touring (G21), Erstzulassung 03/2021", "G21"),
-    ("Sehr geehrter Herr Vogelsang,\nIhr BMW 320d Touring (G21) ist ab 01.01.2027 in Typklasse 18 eingestuft.", "G21"),
     ("Lagerhalle (H03) und Werkstatt (H04) sind gegen Sturm und Hagel versichert.", "H03"),
     ("Der Geschirrspüler meldet den Fehlercode (E24), ein Techniker kommt.", "E24"),
     ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
-    ("Herr Max Huber, Fahrzeug BMW X5 xDrive30d (G05), Erstzulassung 06/2023", "G05"),
-    ("Mitarbeiter Deniz Kaya – Büro im Zimmer (B12) des Erdgeschosses", "B12"),
 ])
 def test_p02_gegenprobe_sachcode_bleibt_angeboten(text, code):
     funde = _funde(text)
     assert _zustand_in(funde, code) in ("angeboten", "frei"), _gesund(funde)
+
+
+@pytest.mark.parametrize("text, code", [
+    # Nachbesserung 11, Runde 4 (V-TW4-03): mit Person im Dokument bleibt der Code geschwärzt wie auf dad88a5 (G1),
+    # auch direkt hinter Marke oder Sachwort
+    ("Sehr geehrter Herr Vogelsang,\nIhr BMW 320d Touring (G21) ist ab 01.01.2027 in Typklasse 18 eingestuft.", "G21"),
+    ("Herr Max Huber, Fahrzeug BMW X5 xDrive30d (G05), Erstzulassung 06/2023", "G05"),
+    ("Mitarbeiter Deniz Kaya – Büro im Zimmer (B12) des Erdgeschosses", "B12"),
+])
+def test_p02_sachcode_bei_person_geschwaerzt(text, code):
+    funde = _funde(text)
+    assert _zustand_in(funde, code) == "geschwaerzt", _gesund(funde)
 
 
 # ----------------------------------------------------------------------

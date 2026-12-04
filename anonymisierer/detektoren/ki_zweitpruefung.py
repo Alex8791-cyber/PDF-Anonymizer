@@ -497,8 +497,9 @@ def _anrede_belegt(wort: str) -> bool:
     return w.endswith(".") and not namenslesart(kern) and not wissen.ist_partikel(kern)
 
 
-def _harmloses_wort(k: str, punkt: bool, vor: str, nach: str, zahlen: bool) -> bool:
-    """harmlos_belegt für ein Wort aus Buchstaben (k ohne Satzzeichen; punkt: mit Punkt dahinter)."""
+def _harmloses_wort(k: str, punkt: bool, vor: str, nach: str, zahlen: bool, sachfremd: bool = False) -> bool:
+    """harmlos_belegt für ein Wort aus Buchstaben (k ohne Satzzeichen; punkt: mit Punkt dahinter). sachfremd: das
+    Wort steht im Dokument auch außerhalb einer Sachstelle (sachfremde_woerter)."""
     if len(k) < 2:
         return False                                  # Einzelbuchstabe/Initiale
     if k.islower() and (k in kennungsformen.FUNKTIONSWOERTER or k in kennungsformen.KEIN_NAMENSWERT):
@@ -516,14 +517,28 @@ def _harmloses_wort(k: str, punkt: bool, vor: str, nach: str, zahlen: bool) -> b
     if k[0].isupper() and len(k) <= 3:
         return False                                  # „Do“, „An“, „Um“, „Oh“, „Na“, „Im“, „Mo“, „Di“, „Du“, „Die“
     if _in_liste(k):
-        return True
+        # Runde 4 (V-T8-05): ein groß geschriebenes Wort einer offenen Wortklasse nur an einer Sachstelle
+        return not (sachfremd and _offenes_listenwort(k))
     return bool(_KALENDER_RE.match(k)) and _in_datumsform(vor, nach)
 
 
-def harmlos_belegt(wort: str, vor: str = "", nach: str = "", zahlen: bool = False) -> bool:
-    """Ist das Wort positiv als harmlos belegt (P1)? vor/nach: Nachbarwörter (Kalenderwort in Datumsform); zahlen=True:
-    auch Zahl-, Datums- und Betragsformen („1.250“, „00“, „4711“, „12.“) und die Währung („EUR“) – nur im Anschrift-Zweig
-    von UEB-1. Satzzeichen allein sind harmlos."""
+def _offenes_listenwort(k: str) -> bool:
+    """Ist das groß geschriebene Wort nur über eine offene Wortklasse belegt – Alltags-, Berufs-, Sach-, Etikett- oder
+    Gerätewort, das zugleich ein Familienname sein kann („Halter“, „Garten“, „Feld“)? Nein bei einem Funktionswort
+    („Bitte“, „Die“) und einem Wort, das nie ein Namenswert ist („Unbekannt“, „Entfällt“)."""
+    kl = k.casefold()
+    return k[:1].isupper() and kl not in kennungsformen.FUNKTIONSWOERTER and kl not in kennungsformen.KEIN_NAMENSWERT
+
+
+def harmlos_belegt(wort: str, vor: str = "", nach: str = "", zahlen: bool = False,
+                   gesperrt: frozenset = frozenset(), sachfremd: frozenset = frozenset()) -> bool:
+    """Ist das Wort positiv als harmlos belegt (P1)? vor/nach: Nachbarwörter (Kalenderwort in Datumsform, Namensstelle);
+    zahlen=True: auch Zahl-, Datums- und Betragsformen („1.250“, „00“, „4711“, „12.“) und die Währung („EUR“) – nur im
+    Anschrift-Zweig von UEB-1. gesperrt: Wörter an Namensstellen des Dokuments (namensstellen, casefold). Satzzeichen
+    allein sind harmlos. Nie belegt ist ein groß geschriebenes Wort an einer Namensstelle („Kunde Halter“, „Frau Regen“;
+    Runde 4, V-T8-05). sachfremd: Wörter, die im Dokument auch außerhalb einer Sachstelle stehen (sachfremde_woerter,
+    casefold) – ein groß geschriebenes Wort einer offenen Wortklasse („Halter“, „Regen“, „Garten“) ist dann nicht
+    belegt (Runde 4, V-T8-05 ohne Etikett: „Halter wurde befragt.“, „die Morgen“)."""
     w = str(wort or "").strip().lstrip(_RAND_LINKS).rstrip(_RAND_RECHTS)
     if not any(ch.isalnum() for ch in w):
         return True
@@ -532,38 +547,49 @@ def harmlos_belegt(wort: str, vor: str = "", nach: str = "", zahlen: bool = Fals
         return zahlen and bool(_ZAHLFORM_RE.fullmatch(w) or _ZAHLFORM_RE.fullmatch(kern))
     if not _WORTGESTALT_RE.fullmatch(kern):
         return False                                  # Apostroph („d'Alessandro“, „O'Neill“), Zeichen im Wort
+    if _an_namensstelle(wort, vor, gesperrt):
+        return False                                  # „Kunde Halter“, „Versicherungsnehmer: Regen“ (V-T8-05)
     if any(ch.isupper() and not ch.isascii() and ch not in "ÄÖÜ" for ch in kern):
         return False                                  # „Çelik“, „Łukasz“, „Øster“
     punkt = kern != w
+    fremd = kern.casefold() in sachfremd
     if "-" in kern:
-        if _harmloses_wort(kern, punkt, vor, nach, zahlen):
+        if _harmloses_wort(kern, punkt, vor, nach, zahlen, fremd):
             return True
-        return all(_harmloses_wort(t, False, "", "", zahlen) for t in kern.split("-"))
-    return _harmloses_wort(kern, punkt, vor, nach, zahlen)
+        return all(_harmloses_wort(t, False, "", "", zahlen, fremd) for t in kern.split("-"))
+    return _harmloses_wort(kern, punkt, vor, nach, zahlen, fremd)
 
 
-def alle_harmlos(text: str, zahlen: bool = False) -> bool:
+def alle_harmlos(text: str, zahlen: bool = False, gesperrt: frozenset = frozenset(),
+                 sachfremd: frozenset = frozenset()) -> bool:
     """Ist jedes Wort des Texts positiv als harmlos belegt (harmlos_belegt)? Ein leerer Text nicht. Eine Namenspartikel
-    vor einem groß geschriebenen Wort („von Regen“, „de Garage“) ist es nicht: sie kündigt einen Namen an."""
+    vor einem groß geschriebenen Wort („von Regen“, „de Garage“) ist es nicht: sie kündigt einen Namen an. gesperrt:
+    Wörter an Namensstellen des Dokuments (namensstellen); sachfremd: Wörter außerhalb einer Sachstelle
+    (sachfremde_woerter)."""
     woerter = " ".join(str(text or "").split()).split()
     for i, w in enumerate(woerter):
         vor = woerter[i - 1] if i else ""
         nach = woerter[i + 1] if i + 1 < len(woerter) else ""
-        if not harmlos_belegt(w, vor, nach, zahlen):
+        if not harmlos_belegt(w, vor, nach, zahlen, gesperrt, sachfremd):
             return False
         if _ohne_rand(w) == w and w in _NAMENSPARTIKEL and _ohne_rand(nach)[:1].isupper():
             return False
     return bool(woerter)
 
 
-def _nie_geheim_wort(wort: str, art: str) -> bool:
+def _nie_geheim_wort(wort: str, art: str, vor: str = "", gesperrt: frozenset = frozenset(),
+                     sachfremd: frozenset = frozenset()) -> bool:
     """Kann dieses Wort kein Teil eines geheimen Werts sein? Nachbesserung 11, Runde 3 (P1, Beweislast umkehren): nur
     ein positiv belegtes Wort (harmlos_belegt: geschlossene Listen der Wissensbasis, keine Namenslesart in irgendeiner
     Schreibweise) sowie Anrede/Titel, Rechtsform, Währung, Kalenderwort und Organisation der Erlaubnisliste – jeweils
     ohne Namenslesart. Nie: ein Wort mit Ziffer (auch „17“, ein Betrag oder Datum: jede Ziffer kann Teil eines Werts
     sein), ein kurzes groß geschriebenes Wort („Mo“, „Um“), eine Initiale oder Abkürzung außerhalb der Listen („K.“,
     „Pfau.“), Versalien, Apostroph, Namenspartikel. Gesundheitsangaben (Art. 9: „Brille“, „Husten“): ohne Alltags-,
-    Berufs- und Sachwörter."""
+    Berufs- und Sachwörter. Runde 4 (V-T8-05): nie ein Wort an einer Namensstelle – direkt hinter Anrede, Titel oder
+    Personen-Etikett (vor: das Wort davor) oder an einer Namensstelle des Dokuments (gesperrt: namensstellen) –, auch
+    wenn es zugleich Alltags-, Rollen- oder Kalenderwort ist („Kunde Halter“ … „Halter wurde“); nie ein groß
+    geschriebenes Wort einer offenen Wortklasse, das im Dokument auch außerhalb einer Sachstelle steht (sachfremd:
+    „Halter wurde befragt.“, „Der Halter …“, „die Morgen“)."""
     w = wort.strip(",;()[]„“\"'!?")
     if not w or not any(ch.isalnum() for ch in w):
         return True
@@ -578,21 +604,28 @@ def _nie_geheim_wort(wort: str, art: str) -> bool:
         return True                                       # „GmbH“, „e.V.“, „EUR“, „Kundennr.“
     if not _WORTGESTALT_RE.fullmatch(kern) or len(kern) < 2:
         return False                                      # Apostroph, Zeichen im Wort, Einzelbuchstabe/Initiale
-    if _KALENDER_RE.match(kern) or _anrede_belegt(w) or wissen.ist_allowlist(kern):
-        return True                                       # „Dienstag“, „Herr“, „Dr.“, „Landgericht“ – nicht „Di“, „Fr“
+    if _anrede_belegt(w):
+        return True                                       # „Herr“, „Dr.“ – nicht „Di“, „Fr“
+    if _an_namensstelle(wort, vor, gesperrt):
+        return False                                      # „Kunde Halter“, „Frau Montag“ (Runde 4, V-T8-05)
+    if _KALENDER_RE.match(kern) or wissen.ist_allowlist(kern):
+        return True                                       # „Dienstag“, „Landgericht“
     if art == "gesundheit":
         k = kern.casefold()
         if w.endswith(".") and len(kern) <= 5 and _abkuerzung_belegt(kern):
             return True                                   # „Nr.“, „geb.“, „bzw.“
         return (kern.islower() and (k in kennungsformen.FUNKTIONSWOERTER or k in kennungsformen.KEIN_NAMENSWERT)) \
-            or wissen.normalisieren(kern) in wissen.menge("etiketten_person")
-    return harmlos_belegt(w.rstrip(":"))
+            or (wissen.normalisieren(kern) in wissen.menge("etiketten_person") and k not in sachfremd)
+    return harmlos_belegt(w.rstrip(":"), vor, "", False, gesperrt, sachfremd)
 
 
-def _nie_geheim(text: str, art: str) -> bool:
-    """Kann der Text kein geheimer Wert sein (jedes Wort nach _nie_geheim_wort; Beträge „4180 Euro“ zählen wie in
-    daa58e4 nicht)?"""
-    return all(_nie_geheim_wort(w, art) for w in _BETRAG_IM_TEXT_RE.sub(" ", text).split())
+def _nie_geheim(text: str, art: str, gesperrt: frozenset = frozenset(), sachfremd: frozenset = frozenset()) -> bool:
+    """Kann der Text kein geheimer Wert sein (jedes Wort nach _nie_geheim_wort, mit dem Wort davor; Beträge „4180 Euro“
+    zählen wie in daa58e4 nicht)? gesperrt: Wörter an Namensstellen des Dokuments (namensstellen); sachfremd: Wörter
+    außerhalb einer Sachstelle (sachfremde_woerter)."""
+    woerter = _BETRAG_IM_TEXT_RE.sub(" ", text).split()
+    return all(_nie_geheim_wort(w, art, woerter[i - 1] if i else "", gesperrt, sachfremd)
+               for i, w in enumerate(woerter))
 
 
 def _zahl_nie_kennung(wort: str) -> bool:
@@ -610,10 +643,13 @@ def _zahl_nie_kennung(wort: str) -> bool:
     return bool(jahr and len(jahr) == 4 and int(jahr) > datetime.date.today().year)
 
 
-def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
+def zerlegen(art: str, wert: str, umfeld: str = "", namen: frozenset = frozenset(),
+             sachfremd: frozenset = frozenset()) -> list:
     """[(kategorie, wert, suchtext)] eines Funds des Modells: Namen ohne Anrede, Anschriften je Teil (Straße |
     PLZ Ort), Daten nach ihrer Gestalt (Kategorie nach den Mustern der Regeln), Gesundheitsangaben als Medikament oder
-    Diagnose. Geschwärzt wird wert an jeder Stelle, an der suchtext steht. umfeld: Text vor dem Wert (Etikett).
+    Diagnose. Geschwärzt wird wert an jeder Stelle, an der suchtext steht. umfeld: Text vor dem Wert (Etikett). namen:
+    Wörter an Namensstellen des Dokuments (namensstellen); mit denen in umfeld und Wert nie geheim (Runde 4, V-T8-05).
+    sachfremd: Wörter, die im Dokument auch außerhalb einer Sachstelle stehen (sachfremde_woerter, Runde 4).
 
     Schutzregel (Grundsatz „nur verschärfen“): Was die bisherige Zerlegung (vor der Gestaltprüfung) schwärzte, bleibt,
     es sei denn, der Rest nach Abzug der neuen Teile kann kein geheimer Wert sein (_nie_geheim: „Dienstag“, „Nr.“,
@@ -622,6 +658,7 @@ def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
     wert = " ".join(str(wert or "").split())
     if len(wert) < 2:
         return []
+    gesperrt = frozenset(namen) | namensstellen(f"{umfeld} {wert}")
     if art == "name":
         neu = _name(wert)
     elif art == "anschrift":
@@ -637,7 +674,7 @@ def zerlegen(art: str, wert: str, umfeld: str = "") -> list:
         rest = such
         for _, _, such_neu in neu:
             rest = rest.replace(such_neu, " ")
-        if not _nie_geheim(rest, art):
+        if not _nie_geheim(rest, art, gesperrt, sachfremd):
             if (kategorie, alt_wert, such) not in aus:
                 aus.append((kategorie, alt_wert, such))
         elif (rest.strip() == such == alt_wert and _EIN_WORT_RE.fullmatch(alt_wert) and alt_wert[:1].isupper()
@@ -746,20 +783,25 @@ def _verworfene_woerter(wert: str, teile: list) -> list:
     return aus
 
 
-def _verwerfen_belegt(roh: str, davor: str, danach: str) -> bool:
+def _verwerfen_belegt(roh: str, davor: str, danach: str, gesperrt: frozenset = frozenset(),
+                      sachfremd: frozenset = frozenset()) -> bool:
     """Darf ein Wort, das zerlegen() verwirft, ohne Schwärzung bleiben (P1, Beweislast umkehren)? Nur mit positivem
     Beleg: harmlos_belegt (geschlossene Listen, keine Namenslesart), ein Wort ohne Buchstaben (Zahlen behandelt die
     Schutzregel wie daa58e4), Währung, Rechtsform, Etikettwort („Kundennr.“), Organisation der Erlaubnisliste, Anrede
     bzw. Titel allein (_anrede_belegt), Abkürzung der Listen („Tel.“, „Nr.“), Kalenderwort ohne Namenslesart. Nie: ein
-    Wort hinter einer Namenspartikel („von Regen“)."""
+    Wort hinter einer Namenspartikel („von Regen“) und (Runde 4, V-T8-05) ein Wort an einer Namensstelle („Kunde
+    Halter“; gesperrt: Namensstellen des Dokuments) bzw. ein groß geschriebenes Wort einer offenen Wortklasse, das im
+    Dokument auch außerhalb einer Sachstelle steht („Halter wurde befragt.“, „die Morgen“; sachfremd)."""
     k = _ohne_rand(roh)
     kern = k.rstrip(".")
     if not re.search(r"[^\W\d_]", kern):
         return True
+    if _an_namensstelle(roh, davor, gesperrt):
+        return False                                      # „Kunde Halter“, „Halter wurde“ (Namensstelle im Dokument)
     vor = _ohne_rand(davor)
     if vor in _NAMENSPARTIKEL and vor == davor and vor != "zu" and kern[:1].isupper() and not _KALENDER_RE.match(kern):
         return False                                      # „von Regen“, „de Garage“ – nicht „zu Hause“, „von Montag“
-    if harmlos_belegt(roh, davor, danach):
+    if harmlos_belegt(roh, davor, danach, False, gesperrt, sachfremd):
         return True
     if any(ch.isdigit() for ch in kern):
         return False
@@ -769,7 +811,8 @@ def _verwerfen_belegt(roh: str, davor: str, danach: str) -> bool:
                 or (_KALENDER_RE.match(kern) and not namenslesart(kern)))
 
 
-def nie_frei_anbieten(wert: str, teile: list) -> list:
+def nie_frei_anbieten(wert: str, teile: list, gesperrt: frozenset = frozenset(),
+                      sachfremd: frozenset = frozenset()) -> list:
     """[("namen", wort, wort)]: die groß geschriebenen Wörter eines KI-Funds, die zerlegen() verwirft und die zugleich
     ein Familienname sein können (_name_moeglich) – nur anbieten statt verwerfen (V-T8-04). Nachbesserung 11, Runde 3
     (K1, P1): nur ein Wort mit positivem Beleg (_verwerfen_belegt: „Morgen“, „Regen“, „Verwalter“, „Dienstag“); jedes
@@ -779,7 +822,7 @@ def nie_frei_anbieten(wert: str, teile: list) -> list:
     for roh, w, vor, nach in _verworfene_woerter(wert, teile):
         if roh.rstrip(_ANGEBOT_RAND.replace(".", "")).endswith(".") and len(w) <= 4:
             continue                                      # Abkürzung „Tel.“, „Nr.“, „Str.“
-        if _name_moeglich(w) and _verwerfen_belegt(roh, vor, nach) and ("namen", w, w) not in aus:
+        if _name_moeglich(w) and _verwerfen_belegt(roh, vor, nach, gesperrt, sachfremd) and ("namen", w, w) not in aus:
             aus.append(("namen", w, w))
     return aus
 
@@ -791,13 +834,15 @@ def nie_frei_anbieten(wert: str, teile: list) -> list:
 # mit Namenslesart auch mehrdeutig („Keller“, „Mai“), kurz und groß („Di“, „Fr“), Initiale, klein außerhalb der Listen
 # („huber“), mit Ziffer, Apostroph, hinter einer Namenspartikel, Versalien, Großbuchstabe außerhalb des deutschen
 # Alphabets, Bindestrich-Wort mit einem solchen Teil („Wimbauer-Li“, „Kaiser-Friedrich-Promenade“).
-def verworfen_geschwaerzt(wert: str, teile: list) -> list:
+def verworfen_geschwaerzt(wert: str, teile: list, gesperrt: frozenset = frozenset(),
+                          sachfremd: frozenset = frozenset()) -> list:
     """[("namen", wort, wort)]: die Wörter eines KI-Funds, die zerlegen() verwirft und die nicht positiv als harmlos
-    belegt sind (_verwerfen_belegt) – sie bleiben im ganzen Dokument geschwärzt (Ausnahme wie bisher nur hinter einem
-    unbestimmten Artikel: hauptwort_an_der_stelle, V-T8-03)."""
+    belegt sind (_verwerfen_belegt; gesperrt: Namensstellen, sachfremd: Wörter außerhalb einer Sachstelle des
+    Dokuments) – sie bleiben im ganzen Dokument geschwärzt
+    (Ausnahme wie bisher nur hinter einem unbestimmten Artikel: hauptwort_an_der_stelle, V-T8-03)."""
     aus = []
     for roh, w, vor, nach in _verworfene_woerter(wert, teile):
-        if _verwerfen_belegt(roh, vor, nach):
+        if _verwerfen_belegt(roh, vor, nach, gesperrt, sachfremd):
             continue
         such = _ohne_rand(roh)
         such = such if len(such.rstrip(".")) == 1 else such.rstrip(".")      # Initiale „K.“ mit Punkt
@@ -1004,6 +1049,116 @@ def _anrede_davor(vor: str) -> bool:
     return bool(w) and _anrede(w) and w.rstrip(".").casefold() not in kennungsformen.FUNKTIONSWOERTER
 
 
+# Nachbesserung 11, Runde 4 (Torverletzung V-T8-05, „Telefonnotiz⏎Kunde Halter wurde befragt.“): ein Wort, das zugleich
+# Alltags-, Rollen- oder Kalenderwort ist („Halter“, „Morgen“, „Regen“), galt als positiv harmlos belegt, auch wo es als
+# Name steht – direkt hinter einem Personen-Etikett („Kunde Halter“, „Versicherungsnehmer: Morgen“) oder einer Anrede.
+# Die Stelle selbst ist der Gegenbeleg: ein groß geschriebenes Wort an einer Namensstelle ist nie harmlos belegt, und
+# zwar im ganzen Dokument (namensstellen: „Halter wurde“ an anderer Stelle). Keine Namensstelle: hinter Komma oder
+# Satzende („Kunde, Halter“, „der Kunde. Morgen“); kein Name: Anrede/Titel, Abkürzung der Listen mit Punkt („Kunde
+# Nr. 4711“), Wort mit Ziffer, Etikett mit Doppelpunkt („Name: Vorname:“) bzw. Etikettwort ohne Namenslesart
+# („Kunde Vertragsnummer …“).
+_TITEL_ZUSATZ = frozenset({"med.", "rer.", "nat.", "jur.", "phil.", "dent.", "vet.", "pol.", "oec.", "habil.", "h.c.",
+                           "dipl.", "ing.", "dipl.-ing.", "univ.", "mag."})
+
+
+def _namensstelle(vor: str) -> bool:
+    """Steht hinter dem Wort vor ein Name: Anrede oder Titel („Frau“, „Herrn“, „Dr.“, „med.“) oder Personen-Etikett der
+    Wissensbasis, auch mit Doppelpunkt („Kunde“, „Halter“, „Versicherungsnehmer:“, „Patientin“, „Fa.“)? Ein anderes
+    Satzzeichen hinter dem Wort trennt („Kunde, Halter“; Punkt nur bei einem Kürzel bis drei Buchstaben: „Fa.“, nicht
+    „der Kunde. Morgen“). Im Zweifel (Wissensbasis beschädigt) ja."""
+    if _anrede_davor(vor):
+        return True
+    v = str(vor or "").lstrip(_RAND_LINKS)
+    if v.endswith(":"):
+        v = v[:-1]
+    if not v or v[-1] in _RAND_RECHTS:
+        return False
+    if v.casefold() in _TITEL_ZUSATZ:
+        return True
+    kern = v.rstrip(".")
+    if kern != v and len(kern) > 3:
+        return False                                  # Satzende: „der Kunde. Morgen“
+    if not _WORTGESTALT_RE.fullmatch(kern):
+        return False
+    try:
+        return wissen.normalisieren(kern) in wissen.menge("etiketten_person")
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: im Zweifel eine Namensstelle
+        return True
+
+
+def _namenskandidat(roh: str) -> str:
+    """Der Kern eines Worts, das an einer Namensstelle ein Name sein kann: groß geschrieben, aus Buchstaben (auch mit
+    Bindestrich oder Apostroph), ohne Ziffer – leer bei sicherer Anrede bzw. Titel („Herr“, „Dr.“, „med.“), Abkürzung
+    der Listen mit Punkt („Nr.“, „Tel.“), Etikett mit Doppelpunkt („Vorname:“) und Etikettwort ohne Namenslesart
+    („Vertragsnummer“, „Kundennr.“, „Geburtsdatum“, „Anschrift“; nicht ein Personen-Etikett wie „Halter“, das auch
+    Familienname ist)."""
+    w = str(roh or "").lstrip(_RAND_LINKS)
+    if w.rstrip("“”‚‘\"'«»)]}").endswith(":"):
+        return ""                                     # Etikett: „Vorname:“, „Halter:“
+    w = w.rstrip(_RAND_RECHTS)
+    kern = w.rstrip(".")
+    if not kern or not kern[:1].isupper() or any(ch.isdigit() for ch in kern) or not re.search(r"[^\W\d_]", kern):
+        return ""
+    if w.casefold() in _TITEL_ZUSATZ or _anrede_belegt(w):
+        return ""
+    if kern != w and len(kern) <= 5 and _abkuerzung_belegt(kern):
+        return ""                                     # „Kunde Nr. 4711“, „Kunde Tel. …“
+    if (_ETIKETT_WORT_RE.match(w) or _sach_etikett(kern)) and not namenslesart(kern):
+        return ""                                     # „Kunde Vertragsnummer 12“, „Name Geburtsdatum“
+    return kern
+
+
+def _sach_etikett(kern: str) -> bool:
+    """Steht das Wort in einer Etikettliste der Wissensbasis außer der Personen-Etiketten („Geburtsdatum“, „Anschrift“,
+    „Telefon“, „Kennzeichen“)? Im Zweifel (Wissensbasis beschädigt) nein."""
+    try:
+        n = wissen.normalisieren(kern)
+        return any(n in wissen.menge(liste) for liste in _etikett_listen() if liste != "etiketten_person")
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+        return False
+
+
+def _an_namensstelle(wort: str, vor: str = "", gesperrt: frozenset = frozenset()) -> bool:
+    """Steht das Wort an einer Namensstelle: an einer Namensstelle des Dokuments (gesperrt: namensstellen, casefold –
+    dann auch klein geschrieben) oder groß geschrieben direkt hinter Anrede, Titel oder Personen-Etikett (vor: das Wort
+    davor, _namensstelle)? Runde 4, V-T8-05: ein solches Wort ist nie harmlos belegt."""
+    kern = _namenskandidat(wort)
+    if not kern:
+        k = _ohne_rand(wort).rstrip(".")
+        return bool(k) and bool(gesperrt) and k.casefold() in gesperrt
+    return kern.casefold() in gesperrt or _namensstelle(vor)
+
+
+def namensstellen(text: str) -> frozenset:
+    """Die Wörter (casefold) an Namensstellen des Texts: ein Namenskandidat (_namenskandidat) direkt hinter Anrede,
+    Titel oder Personen-Etikett (_namensstelle: „Kunde Halter“, „Frau Dr. med. Regen“, „Versicherungsnehmer: Morgen“)
+    und die Wörter dahinter, solange das vorige ein Vorname ohne Satzzeichen ist („Kunde Max Halter“); bei Bindestrich-
+    und Apostroph-Namen auch die Teile („Halter-Morgen“). Linear in der Länge des Texts."""
+    woerter = str(text or "").split()
+    aus = set()
+    bis = 1
+    for i in range(1, len(woerter)):
+        if i < bis or not _namensstelle(woerter[i - 1]):
+            continue
+        j = i
+        while j < len(woerter):
+            roh = woerter[j]
+            kern = _namenskandidat(roh)
+            if not kern:
+                break
+            aus.add(kern.casefold())
+            aus.update(t.casefold() for t in re.split(r"[-'’]", kern) if len(t) >= 2)
+            j += 1
+            try:
+                weiter = roh.lstrip(_RAND_LINKS) == kern and wissen.ist_vorname(kern)
+            except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: die Kette endet
+                weiter = False
+            if not weiter:
+                break
+        bis = max(j, i + 1)
+    return frozenset(aus)
+
+
 def _namenswort(k: str) -> bool:
     """Hat ein groß geschriebenes Wort (ohne Satzzeichen) eine Namenslesart oder die Gestalt eines Namens und steht in
     keiner geschlossenen Liste harmloser Wörter („Keller“, „Mo“, „HUBER“, „Pfnürl“, „Brandstetter“)? Unbekannte Wörter
@@ -1087,13 +1242,14 @@ def _partikel_vor_namen(roh: str, nach: str) -> bool:
     return _namenswort(n) or (kl != "zu" and not harmlos_belegt(nach))
 
 
-def satz_sperrwoerter(satz: str) -> list:
+def satz_sperrwoerter(satz: str, gesperrt: frozenset = frozenset(), sachfremd: frozenset = frozenset()) -> list:
     """[(index, art)] der Wörter eines Satzes (satz.split()), die an den Stellen des Satzes geschwärzt bleiben (K2): jedes
     Wort, das nicht positiv als harmlos belegt ist (harmlos_belegt; ein groß geschriebenes Funktionswort am Satzanfang
     mit Beleg wie „Die Akte“ zählt als harmlos), jedes Wort hinter Anrede/Titel, eine Namenspartikel vor ihrem Namen
     („von Lohmken“) und ein Kalenderwort in einem Datum mit Ziffern („12. Mai 2027“). art: "kennung" (Wort mit Ziffer),
     "namen" (Wort hinter Anrede, groß mit Namenslesart oder Namensgestalt, klein mit Namenslesart, Partikel) oder None
-    (Kategorie des Satzes; auch der Monatsname eines Datums)."""
+    (Kategorie des Satzes; auch der Monatsname eines Datums). gesperrt: Wörter an Namensstellen des Dokuments
+    (namensstellen) – nie harmlos (Runde 4, V-T8-05); sachfremd: Wörter außerhalb einer Sachstelle (sachfremde_woerter)."""
     woerter = " ".join(str(satz or "").split()).split()
     aus = []
     for i, roh in enumerate(woerter):
@@ -1110,8 +1266,9 @@ def satz_sperrwoerter(satz: str) -> list:
             aus.append((i, "namen"))                  # „von“ in „der von Lohmken“
             continue
         hinter_anrede = _anrede_davor(vor) and k[:1].isupper() and not _anrede(k)
-        if not hinter_anrede and (harmlos_belegt(roh, vor, nach)
-                                  or (k[:1].isupper() and _kurzwort_belegt(k, nach, vor))):
+        if not hinter_anrede and (harmlos_belegt(roh, vor, nach, False, gesperrt, sachfremd)
+                                  or (k[:1].isupper() and not _an_namensstelle(roh, vor, gesperrt)
+                                      and _kurzwort_belegt(k, nach, vor))):
             continue
         if any(ch.isdigit() for ch in k):
             aus.append((i, "kennung"))
@@ -1177,8 +1334,14 @@ def _begleiter_davor(woerter: list, i: int, zahl: bool = True) -> bool:
 # „Seit dem Unfall hat unsere Lohmken Schmerzen im Knie.“ ganz als Angebot; dad88a5 schwärzte den Satz). Klein
 # geschrieben: Funktions- und Grammatikwort der Listen lesbar; ein unbekanntes Wort am Satzanfang, als Hauptwort hinter
 # Begleiter oder Präposition („die lohmken hat“, „bei lohmken wurde“) oder in einem ganz klein geschriebenen Text
-# geschwärzt. Ein klein geschriebenes unbekanntes Wort mitten im normal geschriebenen Satz (Verb, Beiwort: „zog“,
-# „eingedrückt“) bleibt Angebot (q11b, V-T8-03).
+# geschwärzt (als Name). Nachbesserung 11, Runde 4 (V-TW4-01/02: „und lohmken“, „dass lohmken“, „leidet gstettner“,
+# „unsere kreilbauer Schmerzen“): auch mitten im normal geschriebenen Satz bleibt ein klein geschriebenes Wort nur mit
+# positivem Beleg lesbar – Form im Wortschatz des Sprachmodells („zog“, „bestätigte“, „mitteilte“) oder Partizip bzw.
+# zu-Infinitiv eines Partikelverbs mit Rest im Wortschatz („eingedrückt“, „krankgeschrieben“; _kleinwort_belegt) –,
+# sonst bleibt es an seiner Stelle geschwärzt (Kategorie des Satzes, keine Weitergabe als Name). Seltene Wörter
+# außerhalb des Wortschatzes („verstaucht“, „geprellt“) werden so mitgeschwärzt; dad88a5 schwärzte den ganzen Satz. Ohne
+# Sprachmodell gilt kein klein geschriebenes Wort außerhalb der Listen als belegt. Ein Wort an einer Namensstelle
+# („Patientin Regen“, „Kunde Halter“; Runde 4, V-T8-05) bleibt geschwärzt.
 _GESUNDHEIT_ALLTAG = frozenset("""
     tablette tabletten kapsel kapseln tropfen salbe salben spritze spritzen pflaster verband verbände medikament
     medikamente schmerzmittel antibiotikum antibiotika einheiten
@@ -1193,6 +1356,14 @@ _PRAEPOSITION = frozenset({"bei", "mit", "von", "vom", "für", "an", "nach", "se
 _FUGEN = ("", "s", "es", "n", "en", "e", "er")
 _TAG_MONAT_RE = re.compile(r"\d{1,2}\.\d{1,2}\.")                    # „seit dem 28.02. täglich“: keine Satzgrenze
 _BEUGUNG = ("en", "n", "es", "s")
+# Verbpartikeln trennbarer Verben (geschlossene Liste, längste zuerst): „ein|gedrückt“, „hin|gefallen“, „krank|
+# geschrieben“, „ab|zu|klären“
+_VERBPARTIKEL = tuple(sorted(set("""
+    zurück zusammen entgegen herunter hinunter voraus vorbei voran weiter wieder nieder empor heraus herein herauf
+    heran herab herum hervor hinaus hinein hinauf hinab durch über unter fort heim fest los weg auf aus bei ein mit
+    nach vor zu ab an um her hin dar krank frei kaputt tot gut schlecht hoch kurz wach warm kalt klar voll leer glatt
+    offen statt teil wahr fern bereit
+""".split()), key=lambda p: (-len(p), p)))
 
 
 def _gesundheit_alltag(k: str) -> bool:
@@ -1206,6 +1377,206 @@ def _gesundheit_alltag(k: str) -> bool:
         return kl in personenkontext.HOF_EREIGNIS_WETTER
     except Exception:  # noqa: BLE001 - Liste nicht verfügbar: kein Beleg
         return False
+
+
+def _kleinwort_belegt(k: str) -> bool:
+    """Ist ein klein geschriebenes Wort (ohne Namenslesart, außerhalb der Listen) positiv als gebräuchliches Wort
+    belegt: Form im Wortschatz des Sprachmodells in genau dieser Schreibung (wissen_kontext._wortschatz_rang: „zog“,
+    „leidet“, „bestätigte“) oder Partizip bzw. zu-Infinitiv eines Partikelverbs (_VERBPARTIKEL), dessen Rest im
+    Wortschatz steht („eingedrückt“ = ein + gedrückt, „hingefallen“, „krankgeschrieben“, „abzuklären“ = ab + zu +
+    klären)? Mit Bindestrich: jeder Teil. Ohne Sprachmodell nie (Runde 4, V-TW4-01/02: „lohmken“, „gstettner“,
+    „feuchtl“ nicht)."""
+    try:
+        from . import wissen_kontext
+        teile = k.split("-")
+        if len(teile) > 1:
+            return all(len(t) >= 2 and _kleinwort_belegt(t) for t in teile)
+        if wissen_kontext._wortschatz_rang(k) is not None:
+            return True
+        for p in _VERBPARTIKEL:
+            if len(k) <= len(p) + 4 or not k.startswith(p):
+                continue
+            rest = k[len(p):]
+            if rest.startswith("ge") and wissen_kontext._wortschatz_rang(rest) is not None:
+                return True                           # „eingedrückt“, „hingefallen“
+            if rest.startswith("zu") and len(rest) >= 6 and wissen_kontext._wortschatz_rang(rest[2:]) is not None:
+                return True                           # „abzuklären“, „einzureichen“
+        return False
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return False
+
+
+# Nachbesserung 11, Runde 4 (V-T8-05, Generator nb4 ohne Etikett: „Halter wurde befragt.“, „Der Halter wurde …“, „Heute
+# rief der Halter an.“): ein groß geschriebenes Alltags-, Rollen- oder Sachwort der Wissensbasis („Halter“, „Regen“,
+# „Feld“) kann zugleich ein Familienname sein, den die Wissensbasis nicht kennt (P3). Die Liste allein ist deshalb kein
+# Beleg mehr; belegt ist das Wort nur, wo der Satz es positiv als Sache ausweist (Sachstelle): hinter „im/am/ins/ans“,
+# einem unbestimmten oder verneinenden Artikel („ein“, „kein“) oder einem Zahlwort („im Garten“, „ein Ofen“, „keine
+# Rückfragen“, „zwei Fenster“, „3 Ziegel“) – auch über höchstens zwei klein geschriebene gebeugte Beiwörter des
+# Wortschatzes hinweg („ein alter Schrank“) –, hinter einer Präposition mit bestimmtem Artikel oder mit solchem Beiwort
+# („über den Ort“, „von der Leiter“, „bei starkem Regen“) und vor einem Zahlwort als Nummer („Seite eins der Akte“,
+# „Seite zwei:“; nicht „Halter zwei Wochen …“). Ein Begleiter, der auch Pronomen sein kann („einer“, „keiner“, „viele“,
+# „einige“, „welche“ …: „weil einer Halter sah“, „die Kundin, welche Halter anrief“), belegt nur hinter einer Präposition
+# („bei einer Firma“, „mit vielen Ziegeln“) oder mit Beiwort („viele kaputte Ziegel“). Kein Beleg:
+# bestimmter Artikel ohne Präposition, Pronomen, Possessiv („Der Halter …“, „rief der Halter an“, „seinen Halter“ –
+# süddeutsch auch vor Familiennamen), „beim/vom/zum/zur“ (Hausnamen), Präposition ohne Artikel und Beiwort („mit
+# Halter“, „laut Halter“), Satz- und Zeilenanfang, Stellung hinter einem Verb oder Satzzeichen. Für einen Wert des
+# Modells zählt jedes Vorkommen im Dokument (sachfremde_woerter): ein Wort, das irgendwo außerhalb einer Sachstelle
+# steht, ist nirgends belegt; im ganzen Gesundheitssatz des Modells zählt die Stelle im Satz (gesundheit_sperrwoerter).
+# Für den Wert des Modells belegt ist auch ein Personen-Etikett direkt vor dem Namen, den es ankündigt (Etikettstelle,
+# _etikettstelle: „Fahrerin Halter rief …“, „Zeugin: Hafen …“) – dieselbe Lesart, die das Wort dahinter zum Namen macht
+# (namensstellen); nicht hinter einer Namensstelle („Herr Kunde Halter“) und nicht vor einem Wort, das kein Name sein
+# kann („Kunde Vertragsnummer 12“) – und das Grundwort eines Organisationsnamens direkt hinter einer Organisation der
+# Erlaubnisliste (Organisationsstelle, _organisationsstelle: „Allianz Versicherung“; nicht „Allianz Halter“).
+_ZAHLWORT_NUMMER = frozenset({"eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf",
+                              "zwölf"})
+_SACHSTELLE_BEGLEITER = frozenset({"im", "am", "ins", "ans", "ein", "eine", "einen", "einem", "eines", "kein", "keine",
+                                   "keinen", "keinem", "keines"}) | (_MENGENWORT & _ZAHLWORT_NUMMER)
+_SACHSTELLE_BEGLEITER_PRONOMEN = frozenset({"einer", "keiner"}) | (_MENGENWORT - _ZAHLWORT_NUMMER)
+_SACHSTELLE_PRAEPOSITION = _PRAEPOSITION - {"vom", "zum", "zur", "beim"}
+
+
+def _sachstelle(woerter: list, i: int) -> bool:
+    """Weist der Satz das groß geschriebene Wort an Stelle i positiv als Sache aus (siehe oben): „im Garten“, „ein
+    Ofen“, „zwei Fenster“, „3 Ziegel“, „ein alter Schrank“, „bei starkem Regen“, „über den Ort“, „Seite eins der
+    Akte“? Ein Satzzeichen zwischen den Wörtern beendet die Suche („Rückfrage: Halter“)."""
+    if _zahlwort_dahinter(woerter, i):
+        return True
+    beiwoerter = 0
+    j = i - 1
+    while j >= 0:
+        roh = woerter[j]
+        w = _ohne_rand(roh)
+        if not w or roh.rstrip(_RAND_RECHTS) != roh or w.endswith("."):
+            return False
+        kl = w.casefold()
+        if re.fullmatch(r"\d+(?:[.,:/]\d+)*", w) or kl in _SACHSTELLE_BEGLEITER:
+            return True                               # „3 Ziegel“, „10:30 Uhr“, „zwei Fenster“, „im Garten“
+        if kl in _SACHSTELLE_BEGLEITER_PRONOMEN:      # auch Pronomen: nur mit Beiwort oder hinter einer Präposition
+            return beiwoerter > 0 or _praeposition_davor(woerter, j)
+        if (w.islower() and beiwoerter < 2 and _BEIWORT_ENDUNG_RE.search(kl) and kl not in kennungsformen.FUNKTIONSWOERTER
+                and kl not in _GRAMMATIKWOERTER and _kleinwort_belegt(w)):
+            beiwoerter += 1                           # „ein alter Schrank“, „bei starkem Regen“
+            j -= 1
+            continue
+        if w.islower() and kl in _BESTIMMTER_ARTIKEL:
+            return _praeposition_davor(woerter, j)    # „über den Ort“, „von der Leiter“
+        return beiwoerter > 0 and kl in _SACHSTELLE_PRAEPOSITION
+    return False
+
+
+def _praeposition_davor(woerter: list, j: int) -> bool:
+    """Steht direkt vor dem Wort an Stelle j (ohne Satzzeichen dazwischen) eine Präposition der Sachstelle (nicht
+    „beim/vom/zum/zur“)?"""
+    if j <= 0:
+        return False
+    vor_roh = woerter[j - 1]
+    vor = _ohne_rand(vor_roh)
+    return vor_roh.rstrip(_RAND_RECHTS) == vor_roh and vor.casefold() in _SACHSTELLE_PRAEPOSITION
+
+
+def _zahlwort_dahinter(woerter: list, i: int) -> bool:
+    """Folgt dem Wort an Stelle i (ohne Satzzeichen dazwischen) ein Zahlwort als Nummer – mit Satzzeichen oder vor einem
+    klein geschriebenen Wort bzw. am Ende („Seite eins der Akte“, „Seite zwei: Bericht“), nicht als Begleiter eines
+    Hauptworts („Halter zwei Wochen …“)?"""
+    roh = woerter[i]
+    if i + 1 >= len(woerter) or roh.rstrip(_RAND_RECHTS) != roh or _ohne_rand(roh).endswith("."):
+        return False
+    nach_roh = woerter[i + 1]
+    nach = _ohne_rand(nach_roh)
+    if nach.rstrip(".").casefold() not in _ZAHLWORT_NUMMER or not nach.islower():
+        return False
+    if nach_roh != nach or i + 2 >= len(woerter):
+        return True                                   # „Seite zwei:“, „Seite drei“ am Ende
+    return not _ohne_rand(woerter[i + 2])[:1].isupper()
+
+
+def _etikettstelle(woerter: list, i: int) -> bool:
+    """Steht das Wort an Stelle i als Personen-Etikett direkt vor einem Namenskandidaten („Fahrerin Halter rief …“,
+    „Zeugin: Hafen …“) – nicht als Anrede, nicht selbst an einer Namensstelle („Herr Kunde Halter“) und nicht vor einem
+    Wort, das kein Name sein kann („Kunde Vertragsnummer 12“, „Kunde, Halter“)?"""
+    if i + 1 >= len(woerter) or _anrede_davor(woerter[i]) or not _namensstelle(woerter[i]):
+        return False
+    if i and _namensstelle(woerter[i - 1]):
+        return False
+    return bool(_namenskandidat(woerter[i + 1]))
+
+
+# Grundwörter von Organisationsnamen: letzte Wörter der mehrteiligen Einträge der Erlaubnisliste mit der Endung eines
+# Organisationsworts („Adam Riese Versicherung“, „Deutsche Bank“, „Techniker Krankenkasse“) – nicht „Morgen“, „Hof“
+_ORG_GRUNDWORT_ENDUNG = ("versicherung", "versicherungen", "kasse", "kassen", "bank", "banken", "gruppe", "konzern",
+                         "holding", "verband", "verein")
+_ORG_GRUNDWOERTER: list = []
+
+
+def _org_grundwort(wort: str) -> bool:
+    """Ist das Wort (normalisiert) Grundwort eines mehrteiligen Organisationsnamens der Erlaubnisliste mit der Endung
+    eines Organisationsworts („Versicherung“, „Krankenkasse“, „Bank“; nicht „Halter“, „Morgen“)?"""
+    if not _ORG_GRUNDWOERTER:
+        try:
+            _ORG_GRUNDWOERTER.append(frozenset(
+                e.split()[-1] for e in wissen.menge("versicherer_und_organisationen")
+                if " " in e and e.split()[-1].endswith(_ORG_GRUNDWORT_ENDUNG)))
+        except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+            return False
+    try:
+        return wissen.normalisieren(wort) in _ORG_GRUNDWOERTER[0]
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+        return False
+
+
+def _organisationsstelle(woerter: list, i: int) -> bool:
+    """Steht das Wort an Stelle i als Grundwort eines Organisationsnamens (_org_grundwort) direkt hinter einer
+    Organisation der Erlaubnisliste ohne Namenslesart („Allianz Versicherung“, „Barmer Ersatzkasse“; T8 q11c)? Nicht
+    hinter Satzzeichen, nicht hinter einem Wort, das auch Name ist („Nürnberger“), und nicht für ein anderes Wort
+    („Allianz Halter“)."""
+    if i == 0 or not _org_grundwort(_ohne_rand(woerter[i]).rstrip(".")):
+        return False
+    vor_roh = woerter[i - 1]
+    vor = _ohne_rand(vor_roh)
+    if not vor or vor_roh.rstrip(_RAND_RECHTS) != vor_roh or vor.endswith(".") or not vor[:1].isupper():
+        return False
+    try:
+        return wissen.ist_allowlist(vor) and not namenslesart(vor)
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+        return False
+
+
+def _belegte_stelle(woerter: list, i: int) -> bool:
+    """Ist das groß geschriebene Wort an Stelle i durch seine Stelle positiv belegt: Sachstelle, Etikettstelle oder
+    Organisationsstelle (siehe oben)?"""
+    return _sachstelle(woerter, i) or _etikettstelle(woerter, i) or _organisationsstelle(woerter, i)
+
+
+def sachfremde_woerter(text: str) -> frozenset:
+    """Die groß geschriebenen Wörter (casefold, ohne Satzzeichen am Rand), die im Text mindestens einmal außerhalb einer
+    Sachstelle (_sachstelle), Etikettstelle (_etikettstelle) bzw. Organisationsstelle (_organisationsstelle) stehen –
+    für sie ist ein Alltags-, Rollen- oder Sachwort der Wissensbasis kein Beleg (harmlos_belegt). Linear in der Länge
+    des Texts."""
+    woerter = str(text or "").split()
+    aus = set()
+    for i, roh in enumerate(woerter):
+        k = _ohne_rand(roh).rstrip(".")
+        if len(k) >= 2 and k[:1].isupper() and not k.isupper() and k.casefold() not in aus \
+                and not _belegte_stelle(woerter, i):
+            aus.add(k.casefold())
+    return frozenset(aus)
+
+
+def unbelegte_woerter(wert: str, teile: list, gesperrt: frozenset = frozenset()) -> list:
+    """[("namen", wort, wort)]: die Wörter eines KI-Funds an einer Namensstelle des Dokuments (gesperrt: „Kunde
+    Halter“), die zerlegen() nur als Teil eines längeren Suchtexts behält („Kunde Halter“, „Halter wurde“) – sie bleiben
+    auch an jeder anderen Stelle des Dokuments geschwärzt („Rückfrage: Halter …“; Runde 4, V-T8-05: 5099ea1 bot das
+    Wort dort an, weil zerlegen() es verwarf), außer an einer Sachstelle („Herr Wald … im Wald“; der Detektor prüft die
+    Stelle mit _an_sachstelle)."""
+    if not gesperrt:
+        return []
+    schon = {s for _k, _w, s in teile}
+    aus = []
+    for roh in " ".join(str(wert or "").split()).split():
+        kern = _namenskandidat(roh)
+        if kern and kern.casefold() in gesperrt and kern not in schon and ("namen", kern, kern) not in aus:
+            aus.append(("namen", kern, kern))
+    return aus
 
 
 def _medizinisch_belegt(k: str) -> bool:
@@ -1257,7 +1628,7 @@ def _kompositum_belegt(k: str) -> bool:
     return False
 
 
-def _hauptwort_hinter_artikel(woerter: list, i: int, k: str) -> bool:
+def _hauptwort_hinter_artikel(woerter: list, i: int, k: str, gesperrt: frozenset = frozenset()) -> bool:
     """Steht das groß geschriebene Wort k (Stelle i) direkt hinter einem unbestimmten Artikel oder „im/am/ins/ans“ (ohne
     Satzzeichen dazwischen) und besteht es die Sperren von hauptwort_an_der_stelle (_hauptwort_gestalt) – die Regel von
     daa58e4 (V-T8-03: „ein Hagelschauer“, „im Knie“)? Hinter einem bestimmten Artikel oder Pronomen („der Lohmken“,
@@ -1266,7 +1637,7 @@ def _hauptwort_hinter_artikel(woerter: list, i: int, k: str) -> bool:
         return False
     roh = woerter[i - 1]
     w = _ohne_rand(roh)
-    return w == roh and w.casefold() in _UNBESTIMMT_DAVOR and _hauptwort_gestalt(k)
+    return w == roh and w.casefold() in _UNBESTIMMT_DAVOR and _hauptwort_gestalt(k, gesperrt)
 
 
 def _klein_als_hauptwort(woerter: list, i: int) -> bool:
@@ -1286,11 +1657,14 @@ def _klein_als_hauptwort(woerter: list, i: int) -> bool:
     return not _ohne_rand(woerter[i + 1])[:1].isupper() or not _BEIWORT_ENDUNG_RE.search(_ohne_rand(roh).casefold())
 
 
-def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
+def gesundheit_sperrwoerter(text: str, satz: bool = False, gesperrt: frozenset = frozenset()) -> list:
     """[(index, art)] der Wörter eines Gesundheitssatzes bzw. -texts (text.split()), die an seinen Stellen geschwärzt
     bleiben: art "namen" oder None (Zahl, Datum, Versalien, unbekanntes Wort ohne Beleg: Kategorie des Satzes). satz:
     der Text ist ein einzelner Satz (ein_satz) – seit der Wiederaufnahme von Runde 3 gilt für einen Text aus mehreren
-    Sätzen dieselbe Regel."""
+    Sätzen dieselbe Regel. gesperrt: Wörter an Namensstellen des Dokuments (namensstellen; Runde 4). Ein groß
+    geschriebenes Alltags-, Rollen- oder Sachwort der Wissensbasis bleibt nur an einer belegten Stelle lesbar
+    (_belegte_stelle: „im Garten“, „bei starkem Regen“, „Kundin Halter klagt“ für „Kundin“; nicht „Halter klagt …“,
+    „Der Halter klagt …“, „Die Kundin klagt …“; Runde 4, V-T8-05)."""
     woerter = " ".join(str(text or "").split()).split()
     klein = not any(ch.isupper() for w in woerter for ch in w)     # ganz klein geschrieben: kein Hauptwort erkennbar
     aus = {}
@@ -1316,6 +1690,9 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
                                      or kl in _GRAMMATIKWOERTER) and not namenslesart(k)):
             aus[i] = "namen"                          # hinter Anrede/Titel („Frau Regen“, „Frau lohmken“)
             continue
+        if _an_namensstelle(roh, vor, gesperrt):
+            aus[i] = "namen" if _namenswort(k) else None  # „Patientin Regen“, „Kunde Halter“ (Runde 4, V-T8-05)
+            continue
         if _datumsteil(k, vor, nach):
             aus[i] = None                             # „Mai“ in „am 3. Mai“, „Juni“ in „1. Juni 2026“
             continue
@@ -1337,6 +1714,8 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
             elif klein or (_satzanfang(vor) and not _TAG_MONAT_RE.fullmatch(_ohne_rand(vor))) \
                     or _klein_als_hauptwort(woerter, i):
                 aus[i] = "namen"                      # „die lohmken hat“, „bei lohmken wurde“; ganz klein geschrieben
+            elif not _kleinwort_belegt(k):
+                aus[i] = None                         # „und lohmken“, „leidet gstettner“ (Runde 4, V-TW4-01/02)
             continue
         # groß geschrieben
         if kl in kennungsformen.FUNKTIONSWOERTER:
@@ -1349,35 +1728,44 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False) -> list:
         if _KALENDER_RE.match(k) and _in_datumsform(vor, nach):
             continue                                  # „am Dienstag“, „bis Donnerstag“
         if len(k) <= 3:
-            if not (_in_liste(k) or _gesundheit_alltag(k)):
-                aus[i] = "namen"                      # „Mo“, „Um“ – nicht „Ort“, „Tag“, „Uhr“, „Arm“
+            if not (_in_liste(k) or _gesundheit_alltag(k)) or (
+                    not _gesundheit_alltag(k) and _offenes_listenwort(k) and not _belegte_stelle(woerter, i)):
+                aus[i] = "namen"                      # „Mo“, „Um“, „Der Hof klagt“ – nicht „am Tag“, „10 Uhr“, „Arm“
             continue
-        if _in_liste(k) or _anrede(k) or _gesundheit_alltag(k):
+        if _anrede(k) or _gesundheit_alltag(k):
+            continue
+        if _in_liste(k):
+            if _offenes_listenwort(k) and not _medizinisch_belegt(k) and not _belegte_stelle(woerter, i):
+                aus[i] = "namen"                      # „Halter klagt …“, „Der Halter klagt …“ (Runde 4, V-T8-05)
             continue
         if _namenswort(k):
             aus[i] = "namen"                          # „Pfnürl“, „Brandstetter“
             continue
         if _medizinisch_belegt(k) or _gebeugt_belegt(k) or (_satzanfang(vor) and kl in _GRAMMATIKWOERTER) \
-                or _kompositum_belegt(k) or _hauptwort_hinter_artikel(woerter, i, k):
+                or _kompositum_belegt(k) or _hauptwort_hinter_artikel(woerter, i, k, gesperrt):
             continue                                  # „Migräne“, „Orthopäden“, „Carportdach“, „ein Hagelschauer“
         aus[i] = None                                 # ohne Beleg: „unsere Lohmken“, „der Lohmken“, „Lohmken nimmt“
     return sorted(aus.items())
 
 
-def gestalt_unpassend(art: str, kategorie: str, such: str) -> bool:
+def gestalt_unpassend(art: str, kategorie: str, such: str, gesperrt: frozenset = frozenset(),
+                      sachfremd: frozenset = frozenset()) -> bool:
     """Passt die Gestalt eines kurzen Werts nicht zur genannten Art (UEB-1)? Dann nur anbieten – Nachbesserung 11,
     Runde 3 (P1): nur, wenn JEDES Wort positiv als harmlos belegt ist (alle_harmlos). Gesundheit: kein medizinisches Wort
-    und jedes Wort belegt harmlos ohne Zahlen („Regen“, „Garage“, „Bitte Rückruf bis Donnerstag.“; nicht „Keller“, „Do
-    musste“, „K. musste“, „huber musste“, „Schadenmeldung vom 12. Mai 2026“). Anschrift: eine „Straße“ ohne Straßengestalt,
-    jedes Wort belegt harmlos samt Zahl-, Betrags- und Datumsformen („Betrag 1.250“, „Angebot Nr. 77 vom Dachdecker“; nicht
-    mit einem Wort mit Namenslesart). Sonst geschwärzt wie in daa58e4."""
+    und jedes Wort belegt harmlos ohne Zahlen („Regen“, „Garage“, „Bitte um einen Rückruf am Donnerstag.“; nicht
+    „Keller“, „Do musste“, „K. musste“, „huber musste“, „Schadenmeldung vom 12. Mai 2026“). Anschrift: eine „Straße“ ohne
+    Straßengestalt, jedes Wort belegt harmlos samt Zahl-, Betrags- und Datumsformen („Betrag 1.250“ in „über einen
+    Betrag 1.250 EUR“; nicht mit einem Wort mit Namenslesart). Nie mit einem Wort an einer Namensstelle („Kunde
+    Halter“; gesperrt: Namensstellen des Dokuments; Runde 4, V-T8-05) und nie mit einem groß geschriebenen Wort einer
+    offenen Wortklasse, das im Dokument auch außerhalb einer Sachstelle steht („Halter wurde befragt.“; sachfremd).
+    Sonst geschwärzt wie in daa58e4."""
     such = " ".join(str(such or "").split())
     if not such:
         return False
     if art == "gesundheit" and kategorie in ("diagnose", "medikament"):
-        return not _medizinisch(such) and alle_harmlos(such)
+        return not _medizinisch(such) and alle_harmlos(such, gesperrt=gesperrt, sachfremd=sachfremd)
     if art == "anschrift" and kategorie == "strasse":
-        return not _strassen_gestalt(such) and alle_harmlos(such, zahlen=True)
+        return not _strassen_gestalt(such) and alle_harmlos(such, zahlen=True, gesperrt=gesperrt, sachfremd=sachfremd)
     return False
 
 
@@ -1395,29 +1783,31 @@ _BESTIMMTER_ARTIKEL = frozenset({"der", "die", "das", "den", "dem", "des"})
 _MUNDART_L_RE = re.compile(r"(?:[bcdfgkmnprstwxzß]|ch)l$")
 
 
-def hauptwort_an_der_stelle(text: str, start: int, wert: str) -> bool:
+def hauptwort_an_der_stelle(text: str, start: int, wert: str, gesperrt: frozenset = frozenset()) -> bool:
     """Steht der Einzelwort-Name wert bei start als Hauptwort im Satz (_HAUPTWORT_DAVOR_RE)? Immer nur ein Wort aus
     Buchstaben mit mindestens vier Zeichen, groß geschrieben (nicht in Versalien, kein Großbuchstabe außerhalb des
     deutschen Alphabets), ohne Namenslesart in irgendeiner Schreibweise, ohne Anrede und ohne Gestalt eines
     Familiennamens (wie daa58e4: Endung, mundartlich „-l“); hinter einem bestimmten Artikel außerdem nur ein positiv
-    belegt harmloses Wort (harmlos_belegt: „das Gartenhaus“, „der Wasserkocher“; nicht „die Glasvitrine“)."""
+    belegt harmloses Wort (harmlos_belegt: „das Gartenhaus“, „der Wasserkocher“; nicht „die Glasvitrine“). Nie ein Wort
+    an einer Namensstelle des Dokuments (gesperrt: „Kunde Halter“ … „der Halter“; Runde 4, V-T8-05)."""
     w = (wert or "").strip()
     if not w or " " in w:
         return False
     m = _HAUPTWORT_DAVOR_RE.search(text, max(0, start - 12), start)
-    if not m or not _hauptwort_gestalt(w):
+    if not m or not _hauptwort_gestalt(w, gesperrt):
         return False
-    return m.group(1).casefold() not in _BESTIMMTER_ARTIKEL or harmlos_belegt(w)
+    return m.group(1).casefold() not in _BESTIMMTER_ARTIKEL or harmlos_belegt(w, gesperrt=gesperrt)
 
 
-def _hauptwort_gestalt(w: str) -> bool:
+def _hauptwort_gestalt(w: str, gesperrt: frozenset = frozenset()) -> bool:
     """Die Sperren von P1 für ein Hauptwort an der Stelle (hauptwort_an_der_stelle, _hauptwort_hinter_artikel): ein Wort
     aus Buchstaben mit mindestens vier Zeichen, groß geschrieben (nicht in Versalien, kein Großbuchstabe außerhalb des
-    deutschen Alphabets), ohne Namenslesart in irgendeiner Schreibweise, ohne Anrede, ohne mundartliches „-l“ und ohne
-    Gestalt eines Familiennamens; mit Bindestrich nur positiv belegt harmlos."""
+    deutschen Alphabets), ohne Namenslesart in irgendeiner Schreibweise, ohne Anrede, ohne mundartliches „-l“, ohne
+    Gestalt eines Familiennamens und nicht an einer Namensstelle des Dokuments (gesperrt, Runde 4); mit Bindestrich nur
+    positiv belegt harmlos."""
     if not _WORTGESTALT_RE.fullmatch(w) or len(w) <= 3 or not w[:1].isupper() or w.isupper() \
             or any(ch.isupper() and not ch.isascii() and ch not in "ÄÖÜ" for ch in w) \
-            or namenslesart(w) or _anrede(w) or _MUNDART_L_RE.search(w):
+            or namenslesart(w) or _anrede(w) or _MUNDART_L_RE.search(w) or w.casefold() in gesperrt:
         return False
     if "-" in w and not harmlos_belegt(w):
         return False                                  # „ein Kreil-Abenthum“ (Runde 3: daa58e4 schwärzte die Teile)
@@ -1440,6 +1830,12 @@ def _angehakt(kategorie: str, art: str, wert: str, aktive) -> str | None:
     if kategorie == "vertrag" and "ausweis" in aktive and _AUSWEIS_GESTALT_RE.fullmatch(str(wert).strip()):
         return "ausweis"                              # KI-17: Gestalt einer amtlichen Ausweisnummer
     return None
+
+
+def _an_sachstelle(text: str, s: int, e: int) -> bool:
+    """Steht das Wort text[s:e] an einer Sachstelle (_sachstelle: „im Wald“, „ein Ofen“, „bei starkem Regen“)?"""
+    woerter = text[max(0, s - 80):e].split()
+    return bool(woerter) and _sachstelle(woerter, len(woerter) - 1)
 
 
 def _innen_treffer(text: str, s: int, e: int, plan, aktive) -> list:
@@ -1487,6 +1883,9 @@ def ki_zweitpruefung(dok, kontext):
         return []
     gesucht: dict = {}                     # modus -> {suchtext: (kategorie, wert, angebot)}
     plaene: dict = {}                      # (modus, suchtext) -> (art, kategorie, gesperrte Wörter, Wortzahl)
+    nur_namensstelle: dict = {}            # (modus, suchtext) -> nur aus unbelegte_woerter (nicht an Sachstellen)
+    namen_dok = None                       # Wörter an Namensstellen des Dokuments (Runde 4, V-T8-05), je Dokument
+    sach_dok = frozenset()                 # Wörter außerhalb einer Sachstelle des Dokuments (Runde 4), je Dokument
     for teil in ki.teile(dok):
         try:
             funde = d.personendaten(teil, dokument=schluessel, nur_zwischenspeicher=nur_speicher,
@@ -1500,7 +1899,11 @@ def ki_zweitpruefung(dok, kontext):
             if not f.get("sicher"):
                 continue
             art, roh = f.get("art", ""), f.get("text", "")
-            teile = zerlegen(art, roh, _umfeld(dok.text, " ".join(str(roh).split())))
+            if namen_dok is None:
+                namen_dok = namensstellen(dok.text)
+                sach_dok = sachfremde_woerter(dok.text)
+            umfeld = _umfeld(dok.text, " ".join(str(roh).split()))
+            teile = zerlegen(art, roh, umfeld, namen_dok, sach_dok)
             # ein unpassender Wert (ganzer Satz bzw. ganze Seite, V-T8-03): auch seine Teile nur anbieten – eine
             # unpassende Antwort schwärzt nichts, was die Regeln nicht schwärzen (q11b ganze_seite_kennung)
             unpassend = any(nur_anbieten(art, k, s, roh) for k, _w, s in teile)
@@ -1509,12 +1912,24 @@ def ki_zweitpruefung(dok, kontext):
             ganz = " ".join(str(roh).split())
             # K2 (Runde 3): im Satz als Kennung jedes nicht belegt harmlose Wort, im Gesundheitssatz bzw. -text jeder
             # Name und jede Zahl – an den Stellen des Satzes selbst
-            sperren = satz_sperrwoerter(ganz) if satz else \
-                gesundheit_sperrwoerter(ganz, ein_satz(roh)) if unpassend and art == "gesundheit" else []
+            sperren = satz_sperrwoerter(ganz, namen_dok, sach_dok) if satz else \
+                gesundheit_sperrwoerter(ganz, ein_satz(roh), namen_dok) if unpassend and art == "gesundheit" else []
             # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04) – nur
             # mit positivem Beleg; jedes andere verworfene Wort bleibt geschwärzt (Runde 3, K1)
-            angebote = nie_frei_anbieten(roh, teile)
-            gesperrt = verworfen_geschwaerzt(roh, teile)
+            angebote = nie_frei_anbieten(roh, teile, namen_dok, sach_dok)
+            gesperrt = verworfen_geschwaerzt(roh, teile, namen_dok, sach_dok)
+            # ein Wort an einer Namensstelle des Dokuments, das nur Teil eines behaltenen längeren Werts ist („Kunde
+            # Halter“): auch an jeder anderen Stelle geschwärzt (Runde 4, V-T8-05) – nicht im ganzen Satz bzw. Text
+            namensstelle = [t for t in unbelegte_woerter(roh, teile, namen_dok) if t not in gesperrt] \
+                if not unpassend else []
+            # behält die Schutzregel den Wert nur wegen der Namens- bzw. Sachstellen des Dokuments („den Wasser“ als
+            # Geburtsdatum, „Wasser“ steht auch in „Das Wasser lief …“), bleiben die Wörter, die sie ohne diese Stellen
+            # verworfen und angeboten hätte (wie daa58e4, V-T8-04), an jeder anderen Stelle mindestens angeboten (P3:
+            # nie frei) – nur Wörter, die hier nicht schon Teil, Angebot oder geschwärzt sind (Runde 4, Weitergabe)
+            if namen_dok or sach_dok:
+                schon_hier = {s for _k, _w, s in teile + angebote + gesperrt + namensstelle}
+                angebote += [t for t in nie_frei_anbieten(roh, zerlegen(art, roh, umfeld))
+                             if t[2] not in schon_hier and t not in angebote]
             # im einzelnen Satz auch die kurzen Kennungen („4471“, „K-12“; V-TW2-08/09) – als eigene Teile im ganzen
             # Dokument, wo die Zerlegung sie nicht schon nennt (_kennung braucht vier Buchstaben oder Ziffern)
             kurz = kennungen_im_satz(ganz) if satz else []
@@ -1523,16 +1938,19 @@ def ki_zweitpruefung(dok, kontext):
             # Herkunft: "teil" (zerlegen, Zusatz), "angebot" (nie_frei_anbieten), "gesperrt" (verworfen_geschwaerzt) –
             # Runde 3: ein Teil, den nie_frei_anbieten mit gleichem Text nennt („Kreil-Abenthum“), bleibt geschwärzt
             eintraege = [(t, "teil") for t in teile + zusatz] + [(t, "angebot") for t in angebote] \
-                + [(t, "gesperrt") for t in gesperrt]
+                + [(t, "gesperrt") for t in gesperrt] + [(t, "namensstelle") for t in namensstelle]
             for (kategorie, wert, such), herkunft in eintraege:
                 teil_im_satz = satz and such != ganz and herkunft != "angebot" and (kennungsteil(such) or such in kurz)
                 angebot = herkunft == "angebot" or (herkunft == "teil" and (
                     (unpassend and not teil_im_satz) or nur_anbieten(art, kategorie, such, roh)
-                    or gestalt_unpassend(art, kategorie, such)))
+                    or gestalt_unpassend(art, kategorie, such, namen_dok, sach_dok)))
                 kategorie = _angehakt(kategorie, art, wert, kontext.aktive)
                 if kategorie:
                     modus = modus_fuer(kategorie)
                     je_such = gesucht.setdefault(modus, {})
+                    # ein Wort nur von einer Namensstelle: an einer Sachstelle des Dokuments („im Wald“) nicht
+                    nur_namensstelle[(modus, such)] = nur_namensstelle.get((modus, such), True) \
+                        and herkunft == "namensstelle"
                     if such not in je_such or (je_such[such][2] and not angebot):
                         je_such[such] = (kategorie, wert, angebot)     # ein passender Fund desselben Texts gewinnt
                     if sperren and angebot and such == ganz and wert == ganz:
@@ -1548,8 +1966,12 @@ def ki_zweitpruefung(dok, kontext):
                     if i < 0:
                         continue
                     s, e = s + i, s + i + len(wert)
-                hier = angebot or (kategorie == "namen" and hauptwort_an_der_stelle(dok.text, s, wert))
+                if nur_namensstelle.get((modus, such)) and _an_sachstelle(dok.text, s, e):
+                    continue                    # „Herr Wald … im Wald“: die Sache bleibt (Sachstelle, Runde 4)
+                hier = angebot or (kategorie == "namen"
+                                   and hauptwort_an_der_stelle(dok.text, s, wert, namen_dok or frozenset()))
                 treffer.append(Treffer(s, e, kategorie, QUELLE_ANGEBOT if hier else QUELLE, SICHERHEIT))
                 if plan:
                     treffer += _innen_treffer(dok.text, s, e, plan, kontext.aktive)
-    return treffer
+    # dieselbe Stelle aus zwei Suchtexten („Herr Wald“ und „Wald“ von einer Namensstelle): einmal
+    return list(dict.fromkeys(treffer))

@@ -472,11 +472,22 @@ def test_gu06_gegenprobe_titel_wie_bedingungen_mit_namen(name):
     ("Die Wärmepumpe zeigte die Störung (E45), der Kundendienst kommt am Montag.", "E45"),
     ("Wasserschaden im Besprechungsraum (B12) des Erdgeschosses, Trocknung beauftragt.", "B12"),
     ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
-    ("Sehr geehrter Herr Vogelsang,\nIhr BMW 320d Touring (G21) ist ab 01.01.2027 in Typklasse 18 eingestuft.",
-     "G21"),
 ])
 def test_gu07_code_in_klammern_ohne_gesundheitsbezug_angeboten(text, wert):
     assert _zustand(text, wert) == "angeboten", _funde(text)
+    assert _zustand(text, wert, "maximal") == "geschwaerzt"
+
+
+# Nachbesserung 11, Runde 4 (V-TW4-03): nur ohne Person im Dokument angeboten; im Brief an eine genannte Person bleibt
+# ein solcher Code geschwärzt wie auf dad88a5 (Grundsatz G1, registrierte Zeilen 1097–1100 der Tauschliste)
+@pytest.mark.parametrize("text, wert", [
+    ("Sehr geehrter Herr Vogelsang,\nIhr BMW 320d Touring (G21) ist ab 01.01.2027 in Typklasse 18 eingestuft.",
+     "G21"),
+    ("Sehr geehrte Frau Pfisterer,\nIhr Mercedes-Benz GLC (X25) ist ab dem 01.01.2027 versichert.", "X25"),
+    ("Hallo Frau Brandl,\ndas Hörgerät (E10) ist ersetzt.", "E10"),
+])
+def test_gu07_code_in_klammern_bei_person_geschwaerzt(text, wert):
+    assert _zustand(text, wert) == "geschwaerzt", _funde(text)
     assert _zustand(text, wert, "maximal") == "geschwaerzt"
 
 
