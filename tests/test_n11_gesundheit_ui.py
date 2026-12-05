@@ -205,13 +205,22 @@ def test_p02_code_bei_person_oder_abwesenheit_bleibt_geschwaerzt(text, werte):
 @pytest.mark.parametrize("text, code", [
     # registrierte GU-07-Tausche (Baureihe, Gerät, Raum, Tarif) – nur ohne Person im Dokument (Runde 4, V-TW4-03)
     ("Fahrzeug: BMW 320d Touring (G21), Erstzulassung 03/2021", "G21"),
-    ("Lagerhalle (H03) und Werkstatt (H04) sind gegen Sturm und Hagel versichert.", "H03"),
+    ("Lagerhalle (H03) und Werkstatt (H04) sind gegen Leitungswasser und Einbruchdiebstahl versichert.", "H03"),
     ("Der Geschirrspüler meldet den Fehlercode (E24), ein Techniker kommt.", "E24"),
     ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
 ])
 def test_p02_gegenprobe_sachcode_bleibt_angeboten(text, code):
     funde = _funde(text)
     assert _zustand_in(funde, code) in ("angeboten", "frei"), _gesund(funde)
+
+
+def test_p02_sachcode_neben_moeglichem_namen_geschwaerzt():
+    """Nachbesserung 11, Runde 5 (V-TW5-03): „Sturm“ und „Hagel“ sind auch Familiennamen der Wissensbasis und stehen
+    nicht an einer Sachstelle – das Dokument kann eine Person nennen, der Code wird geschwärzt (vorher angeboten; Schutz
+    steigt, wie dad88a5). Mit „Leitungswasser und Einbruchdiebstahl“ bleibt er angeboten (oben)."""
+    text = "Lagerhalle (H03) und Werkstatt (H04) sind gegen Sturm und Hagel versichert."
+    funde = _funde(text)
+    assert _zustand_in(funde, "H03") == "geschwaerzt", _gesund(funde)
 
 
 @pytest.mark.parametrize("text, code", [

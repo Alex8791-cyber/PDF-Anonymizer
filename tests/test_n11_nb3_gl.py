@@ -269,9 +269,16 @@ def test_g1_gu07_code_bei_person_geschwaerzt(kopf, satz, code):
     _pruefen(kopf + "\n" + satz, code, "geschwaerzt")
 
 
-@pytest.mark.parametrize("satz, code", _GU07_SAETZE)
+@pytest.mark.parametrize("satz, code", _GU07_SAETZE[1:] + [("Ihr Wohnmobil (X25) ist ab 01.01.2027 versichert.", "X25")])
 def test_g1_gu07_code_ohne_person_bleibt_angebot(satz, code):
     _pruefen("Schadenübersicht Gebäude\n" + satz, code, "angeboten")
+
+
+def test_g1_gu07_code_neben_vorname_geschwaerzt():
+    """Nachbesserung 11, Runde 5 (V-TW5-03): „Mercedes“ ist ein Vorname der Wissensbasis; „Ihr“ davor ist keine
+    Sachstelle (Besitzwort auch vor Namen) – das Dokument kann eine Person nennen, der Code wird geschwärzt (vorher
+    angeboten; Schutz steigt, wie dad88a5). „Ihr Wohnmobil (X25)“ bleibt angeboten (oben)."""
+    _pruefen("Schadenübersicht Gebäude\n" + _GU07_SAETZE[0][0], "X25", "geschwaerzt")
 
 
 # ----------------------------------------------------------------------

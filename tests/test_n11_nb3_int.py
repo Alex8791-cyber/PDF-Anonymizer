@@ -161,12 +161,14 @@ def test_g1_zaehlt_ki_personenfund(lms, monkeypatch, satz, begriff, name, rahmen
     erg = _mit_ki(lms, text, [(name, "name")])
     assert _zustand(erg, text, name) == "geschwaerzt", _uebersicht(erg)
     assert _zustand(erg, text, begriff) == "geschwaerzt", _uebersicht(erg)      # G1: Person belegt -> nie allgemein
-    # Gegenprobe ohne KI (Vorgabe): G1 allein – geschwärzt genau dann, wenn eine Erkennung den Namen selbst findet
+    # Gegenprobe ohne KI: G1 allein. Nachbesserung 11, Runde 5 (V-TW5-03): das Namenswort selbst zählt – unbekannt
+    # („Pfnürl“) oder ein Name der Wissensbasis („Xu“), nicht positiv kein Name –, auch wenn keine Erkennung es findet;
+    # der Begriff wird immer geschwärzt (vorher angeboten, wenn keine Erkennung den Namen fand; Schutz steigt, wie
+    # dad88a5). Ohne ein solches Wort bleibt er angeboten (test_g1_ohne_namenswort_bleibt_angebot).
     ohne = _ohne_ki(monkeypatch, text)
     name_ohne = _zustand(ohne, text, name)
     assert name_ohne in ("geschwaerzt", "frei"), _uebersicht(ohne)
-    assert _zustand(ohne, text, begriff) == ("geschwaerzt" if name_ohne == "geschwaerzt" else "angeboten"), \
-        _uebersicht(ohne)
+    assert _zustand(ohne, text, begriff) == "geschwaerzt", _uebersicht(ohne)
 
 
 @pytest.mark.parametrize("satz, begriff", SAETZE, ids=[b for _s, b in SAETZE])
@@ -180,6 +182,20 @@ def test_g1_zaehlt_ki_angebot_als_personenbeleg(lms, monkeypatch, satz, begriff)
     ohne = _ohne_ki(monkeypatch, text)
     assert _zustand(ohne, text, begriff) == "angeboten", _uebersicht(ohne)
     assert _zustand(ohne, text, "Garage") == "frei", _uebersicht(ohne)
+
+
+RAHMEN_OHNE_NAMEN = ["Rückfrage beim Kundenservice.", "Kopie an die Fachabteilung.",
+                     "Der Kundenservice ruft morgen zurück.", "Bitte rufen Sie uns morgen zurück."]
+
+
+@pytest.mark.parametrize("satz, begriff, rahmen", [(s, b, r) for s, b in SAETZE for r in RAHMEN_OHNE_NAMEN])
+def test_g1_ohne_namenswort_bleibt_angebot(monkeypatch, satz, begriff, rahmen):
+    """Gegenprobe zu V-TW5-03 (Nachbesserung 11, Runde 5): dieselben Rahmen ohne ein Wort, das ein Name sein kann –
+    jedes großgeschriebene Wort ist positiv kein Name (Hauptwort, Zusammensetzung, Satzbau) –, lassen den allgemeinen
+    Leistungsbegriff ohne KI angeboten (Ausnahme Nr. 2)."""
+    text = satz + " " + rahmen
+    ohne = _ohne_ki(monkeypatch, text)
+    assert _zustand(ohne, text, begriff) == "angeboten", _uebersicht(ohne)
 
 
 # ----------------------------------------------------------------------
@@ -315,3 +331,99 @@ def test_namenswort_im_ki_gesundheitsfund_nie_frei(lms, satz, begriff, notiz, ki
     erg = _mit_ki(lms, text, [(ki_wert, "gesundheit")])
     assert _zustand(erg, text, name) == "geschwaerzt", _uebersicht(erg)        # K1/K2: Namenslesart bleibt geschwärzt
     assert _zustand(erg, text, begriff) in ("angeboten", "geschwaerzt"), _uebersicht(erg)   # nie frei
+
+
+# ----------------------------------------------------------------------
+# Nachbesserung 11, Runde 5: Torverletzungen V-TW5-01 und V-TW5-02 Ende zu Ende mit dem KI-Nachbau
+# (Regeln, Abwandlungen und Gegenproben ohne KI: tests/test_n11_nb5.py)
+# ----------------------------------------------------------------------
+_TW5_RAHMEN = [   # (Satz mit {n} an der Namensstelle, lesbares Sachwort desselben Satzes)
+    ("Laut Notiz vom Montag hat {n} seit dem Sturz auf der Treppe starke Schmerzen im linken Knie.", "Treppe"),
+    ("Die Hausärztin teilte mit, {n} leidet nach dem Unfall an Schwindel und starken Kopfschmerzen.", "Unfall"),
+    ("Seit dem Sturz klagt {n} über Schmerzen im Rücken und kann nachts kaum schlafen.", "Sturz"),
+    ("Gestern rief {n} wegen der Migräne bei uns an.", "Migräne"),
+]
+
+
+@pytest.mark.parametrize("rahmen, sachwort", _TW5_RAHMEN, ids=["notiz", "hausaerztin", "klagt", "rief"])
+@pytest.mark.parametrize("wort", ["lustig", "heiter", "ledig", "wichtig"])
+def test_tw5_01_kleinwort_im_ki_gesundheitssatz_geschwaerzt(lms, rahmen, sachwort, wort):
+    """V-TW5-01 (T5K-B, E2E t07_lustig/t18_heiter): ein klein geschriebenes Wort des Wortschatzes an der Namensstelle
+    des KI-Gesundheitssatzes bleibt geschwärzt (512dcdf: nur angeboten; dad88a5: weg) – das Sachwort des Satzes bleibt
+    angeboten, das Wort außerhalb des Satzes frei."""
+    satz = rahmen.format(n=wort)
+    text = f"Aktennotiz Leistungsfall\n{satz}\nWeitere Unterlagen folgen."
+    erg = _mit_ki(lms, text, [(satz, "gesundheit")])
+    assert _zustand(erg, text, wort) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, sachwort) == "angeboten", _uebersicht(erg)
+    assert _zustand(erg, text, "Unterlagen") == "frei", _uebersicht(erg)
+
+
+def test_tw5_01_gegenprobe_q11b_satz_bleibt_angeboten(lms):
+    """Gegenprobe (T8 q11b): ein Gesundheitssatz der KI ohne Namen bleibt Wort für Wort angeboten – auch das Verb an
+    der Verbstelle („zog“) und das Partizip („eingedrückt“)."""
+    satz = "Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt."
+    text = f"Schadenmeldung Wohngebäude\n{satz}"
+    erg = _mit_ki(lms, text, [(satz, "gesundheit")])
+    for wert in ("Dienstag", "zog", "Hagelschauer", "Ort", "Carportdach", "eingedrückt"):
+        assert _zustand(erg, text, wert) == "angeboten", (wert, _uebersicht(erg))
+
+
+_TW5_STOPP = [("Kollegin", "Halter"), ("Kollege", "Fahrer"), ("Nachbarin", "Zeuge"), ("Kollegin", "Mieter"),
+              ("Kollege", "Kunde")]
+_TW5_ZWEIT = ["Rückruf: {n} bittet um Bestätigung per Post.", "{n} hat die Unterlagen am Freitag abgeholt.",
+              "Laut {n} war die Haustür nicht verschlossen."]
+
+
+@pytest.mark.parametrize("rolle, name", _TW5_STOPP, ids=[n for _r, n in _TW5_STOPP])
+@pytest.mark.parametrize("zweit", _TW5_ZWEIT, ids=["rueckruf", "satzanfang", "laut"])
+def test_tw5_02_stoppwort_nachname_weitergegeben(lms, rolle, name, zweit):
+    """V-TW5-02 (T5K-A1-01, E2E t01_kollegin): meldet die KI „Kollegin Halter“, ist „Halter“ in diesem Dokument ein
+    Familienname – auch das zweite Vorkommen ohne Rollenwort wird geschwärzt (512dcdf: frei/STILL; 4925503: gemeldet)."""
+    text = (f"Gesprächsnotiz vom 14.05.\n{rolle} {name} hat die Unterlagen am Empfang abgegeben.\n"
+            + zweit.format(n=name))
+    erg = _mit_ki(lms, text, [(f"{rolle} {name}", "name")])
+    assert _zustand(erg, text, name) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, "Empfang") == "frei", _uebersicht(erg)
+
+
+@pytest.mark.parametrize("name", [n for _r, n in _TW5_STOPP])
+def test_tw5_02_gegenprobe_stoppwort_ohne_namensfund_lesbar(lms, name):
+    """Gegenprobe: ohne Namensfund bleibt das Rollenwort („Der Halter des Fahrzeugs“) lesbar."""
+    text = f"Schadenmeldung Kfz\nDer {name} des Fahrzeugs hat den Schaden am Montag gemeldet."
+    erg = _mit_ki(lms, text, [])
+    assert _zustand(erg, text, name) == "frei", _uebersicht(erg)
+
+
+# Generator-Klasse ST (Nachbesserung 11, Runde 5, zu V-TW5-02): nennt die KI einen Namen aus Rollenwort (Beruf bzw.
+# Personen-Etikett) und Listenwort (Organisation der Erlaubnisliste, Titel), steht der Name an der Nachnamensstelle –
+# 512dcdf: Rollenwort geschwärzt, Name frei (die Selbstkontrolle der Bezüge meldete ihn hinter dem lesbaren Rollenwort)
+_TW5_ST_ROLLEN = ["Monteurin", "Elektriker", "Hausmeister", "Nachbar", "Mieterin"]
+_TW5_ST_WOERTER = ["Finanzamt", "Kindergeld", "Notar", "Landgericht", "Jobcenter", "Steuerberater"]
+_TW5_ST_ZWEIT = ["Bitte {n} bis Freitag zurückrufen.", "Nachtrag: {n} reicht die Belege nach.",
+                 "Die Unterschrift von {n} fehlt noch.", "Laut {n} ist das Fenster seit gestern undicht."]
+_TW5_ST_FAELLE = [(r, w, _TW5_ST_ZWEIT[(i + j) % len(_TW5_ST_ZWEIT)])
+                  for i, r in enumerate(_TW5_ST_ROLLEN) for j, w in enumerate(_TW5_ST_WOERTER)]
+
+
+@pytest.mark.parametrize("rolle, wort, zweit", _TW5_ST_FAELLE, ids=[f"{r}-{w}" for r, w, _z in _TW5_ST_FAELLE])
+def test_tw5_st_listenwort_an_nachnamensstelle_geschwaerzt(lms, rolle, wort, zweit):
+    """Die KI meldet „Monteurin Finanzamt“: das Wort an der Nachnamensstelle bleibt an jeder Stelle geschwärzt, auch
+    ohne Rollenwort davor; ein Sachwort des Dokuments bleibt lesbar."""
+    text = (f"Telefonnotiz vom 2. Juni\n{rolle} {wort} hat wegen der Heizung angerufen.\n"
+            + zweit.format(n=wort))
+    erg = _mit_ki(lms, text, [(f"{rolle} {wort}", "name")])
+    assert _zustand(erg, text, wort) == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, "Heizung") == "frei", _uebersicht(erg)
+
+
+@pytest.mark.parametrize("artikel, wort", [("das", "Finanzamt"), ("das", "Landgericht"), ("das", "Jobcenter"),
+                                           ("den", "Notar")])
+def test_tw5_st_gegenprobe_listenwort_ohne_namensstelle_lesbar(lms, artikel, wort):
+    """Gegenprobe: dasselbe Listenwort an einer Sachstelle bleibt lesbar, wenn die KI einen anderen Namen hinter dem
+    Rollenwort meldet („Monteurin Brettschneider“) oder das Listenwort allein (keine Nachnamensstelle)."""
+    text = (f"Telefonnotiz vom 2. Juni\nMonteurin Brettschneider hat wegen der Heizung angerufen.\n"
+            f"Das Schreiben an {artikel} {wort} geht morgen raus.")
+    erg = _mit_ki(lms, text, [("Monteurin Brettschneider", "name"), (wort, "name")])
+    assert _zustand(erg, text, "Brettschneider") == "geschwaerzt", _uebersicht(erg)
+    assert _zustand(erg, text, wort) == "frei", _uebersicht(erg)

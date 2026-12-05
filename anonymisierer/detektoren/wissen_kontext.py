@@ -2744,6 +2744,303 @@ def person_im_text(text: str) -> bool:
     return False
 
 
+# ----------------------------------------------------------------------
+# Nachbesserung 11, Runde 5 (V-TW5-03): ein Name ohne Auslöser
+# ----------------------------------------------------------------------
+# Ein Name braucht keinen Auslöser: „Betreff: Schadenmeldung Feuchtl, Vertrag 4711“, „Unterlagen von Feuchtl
+# erhalten“, „Vorgang Feuchtl“, ein Name allein auf einer Zeile. Beweislast umgekehrt (P1): das Rückfallnetz der Analyse
+# zählt jedes großgeschriebene Wort außerhalb der Organzonen als möglichen Namen, das nicht POSITIV kein Name ist
+# (namenswort_im_text, _g1_namenswort). Positiv kein Name ist
+#  (a) jedes Wort, auch ein Vor- oder Familienname der Wissensbasis, an einer Stelle, an der kein Name stehen kann:
+#      Sachstelle (unten: „am Freitag“, „ein Fischer“, „mit dem Hagel“), Datum („3. Mai“, „Mai 2027“), Satzbau eines
+#      Funktionsworts („Das Ersatzteil …“: Artikel vor belegtem Hauptwort; „An die …“: Präposition vor Artikel), Name
+#      eines Tarifs („Tarif DentaKomfort“, „Krankheitskostentarif ComfortMed“), Aufzählung von Gesundheitswörtern („wie
+#      Krebs, Herzinfarkt und Schlaganfall“: das Nachbarwort ist ein Gesundheitswort und kein Name), Zeitstelle
+#      („Ende Juni“, „Anfang nächsten Jahres“), Rubrik einer Aufstellung (_g1_rubrik: allein am Zeilenanfang vor
+#      Doppelpunkt und einer belegten Zusammensetzung mit dem Wort als Bestimmungswort, im Rest der Zeile kein klein
+#      geschriebenes Wort außerhalb der geschlossenen Klassen: „Zahn: Zahnbehandlung 100 %, Zahnersatz 75 %“ – nicht
+#      „Zahn: Behandlung 100 %“, „Zahn: Zahnarzttermin verschoben“);
+#  (b) ein Wort, das KEIN Name der Wissensbasis ist (P3: ein solcher Name wird nur nach (a) entlastet), wenn es belegt
+#      ist (_g1_wort_belegt): Wort der geschlossenen Listen und der Wissensbasis (_g1_harmlos), Hauptwort des
+#      Wortschatzes (_g1_hauptwort: großgeschrieben bekannt und mindestens dreimal so häufig wie kleingeschrieben – ein
+#      Adjektiv, Adverb oder Verb wie „Lustig“, „Kalt“, „Sucht“ belegt nichts), Zusammensetzung aus belegten Wörtern
+#      („Tarif|blatt“, „Praxisinventar|versicherung“; 7 bis 40 Buchstaben, nicht in der Gestalt eines Familiennamens:
+#      personenkontext.namensgestalt, Grundwort „-bauer“, „-huber“ …) oder deren Genitiv bzw. Mehrzahl („Kreislaufs“);
+#      Bindestrich-Wort aus belegten Teilen („Kfz-Schaden-Hotline“); bis zu drei Wörter vor einer Rechtsform
+#      („Lindenhof GmbH“, „Isarwinkel Krankenversicherung VaG“); ein bekanntes Wort mit Beiwort- oder Infinitivendung
+#      hinter einem Begleiter oder vor einem belegten Hauptwort („Ihr Schreiben“, „Allgemeine Versicherungsbedingungen“);
+#      am Satz- oder Zeilenanfang ein Wort einer geschlossenen Klasse („Bitte“, „Jetzt“), ein Wort vor „Sie“
+#      (Aufforderung), ein bekanntes Wort in einer Entscheidungsfrage („Fehlen Zähne …?“) oder ein Partizip vor einem
+#      Hilfsverb („Gestohlen wurde …“); ein bekanntes Wort vor „Grüße“ („Viele Grüße“);
+#  (c) eine Abkürzung in Versalien bis drei Buchstaben („GLC“, „AVB“) und eine Rechtsform („GmbH“).
+# Alles andere – ein unbekanntes Wort („Feuchtl“, „FEUCHTL“), ein mitten im Satz großgeschriebenes Adjektiv oder Verb,
+# ein Name der Wissensbasis außerhalb von (a) („Kratzer an der Heckklappe“, „Ihr Mercedes-Benz“, „gegen Sturm und
+# Hagel“) – kann eine Person nennen: dann gibt es kein „allgemein“ (Ausnahme Nr. 2), die Begriffe werden geschwärzt (wie
+# auf dad88a5). Ziffernhaltige Wörter („J45“) und Einzelbuchstaben zählen nicht.
+# Sachstelle wie im Gesundheitssatz der KI-Zweitprüfung (ki_zweitpruefung, V-T8-05): hinter „im/am/ins/ans“, einem
+# unbestimmten oder verneinenden Artikel (nicht „einer“/„keiner“: auch Pronomen), einem Zahlwort oder einer Präposition
+# mit bestimmtem Artikel – auch über höchstens zwei klein geschriebene gebeugte Beiwörter hinweg; nicht hinter
+# bestimmtem Artikel allein, Besitzwort oder „beim/vom/zum/zur“ (süddeutsch auch vor Familiennamen)
+_G1_BEIWOERTER = r"(?:[a-zäöüß][\wäöüß\-]*(?:e|en|em|er|es)[ \t]+){0,2}"
+_G1_SACHSTELLE_DAVOR_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:im|am|ins|ans|ein|eine|einen|einem|eines|kein|keine|keinen|keinem|keines|"
+    r"zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|\d+|"
+    r"(?:mit|von|bei|nach|aus|zu|seit|für|über|unter|an|auf|in|um|durch|gegen|ohne|vor|hinter|neben|zwischen|wegen|"
+    r"trotz|laut|gemäß)[ \t]+(?:der|die|das|den|dem|des))[ \t]+" + _G1_BEIWOERTER + r"$")
+# irgendein Begleiter (auch bestimmter Artikel, Besitz-, Mengen- und Zeigewort): belegt nur ein BEKANNTES Wort mit
+# Hauptwort-Endung als Hauptwort („Ihr Schreiben“, „die Allgemeinen …“) – nie ein unbekanntes Wort oder einen Namen
+_G1_BEGLEITER_DAVOR_RE = re.compile(
+    r"(?i)(?<![\wäöüß])(?:der|die|das|den|dem|des|ein|eine|einen|einem|eines|einer|kein|keine|keinen|keinem|keines|"
+    r"keiner|(?:ihr|unser|euer|eur|dein|sein|mein|dies|jen|jed|solch|welch|manch)(?:e|er|em|en|es)?|alle|viele|"
+    r"einige|mehrere|beide|im|am|ins|ans|beim|vom|zum|zur)[ \t]+" + _G1_BEIWOERTER + r"$")
+_G1_DATUM_DAVOR_RE = re.compile(r"\d{1,2}\.[ \t]*$")
+_G1_DATUM_DANACH_RE = re.compile(r"[ \t]+(?:\d{4}|\d{2})(?![\d.,])")
+# Rechtsform direkt dahinter oder hinter höchstens drei weiteren großgeschriebenen Wörtern des Firmennamens
+# („Lindenhof GmbH“, „Isarwinkel Krankenversicherung VaG“)
+_G1_RECHTSFORM_DANACH_RE = re.compile(r"(?:[ \t]+[A-ZÄÖÜ][\wäöüß&\-]*){0,3}[ \t]+"
+                                      r"(?:GmbH|gGmbH|AG|SE|KGaA|mbH|UG|e\.[ \t]?V\.|eG|VVaG|VaG|a\.[ \t]?G\.)"
+                                      r"(?![\wäöüß])")
+# Name eines Tarifs: direkt (ein Leerzeichen) hinter „Tarif“ oder einer Zusammensetzung auf „-tarif“ („Tarif
+# DentaKomfort“, „Krankheitskostentarif ComfortMed“) – der Name einer Sache, nicht einer Person
+_G1_TARIF_DAVOR_RE = re.compile(r"(?:(?<![\wäöüß])Tarif|[a-zäöüß]tarif)s? $")
+# Aufzählung: Komma, „und“, „oder“, „sowie“ zwischen zwei großgeschriebenen Wörtern
+_G1_AUFZAEHLUNG = r"(?:[ \t]*,[ \t]*|[ \t]+(?:und|oder|sowie)[ \t]+)"
+_G1_AUFZAEHLUNG_DANACH_RE = re.compile(_G1_AUFZAEHLUNG + r"(?P<w>[A-ZÄÖÜ][\wäöüß\-]*)")
+_G1_AUFZAEHLUNG_DAVOR_RE = re.compile(r"(?<![\wäöüß\-])(?P<w>[A-ZÄÖÜ][\wäöüß\-]*)" + _G1_AUFZAEHLUNG + r"$")
+# Zeitangabe: „Anfang“, „Mitte“, „Ende“ vor einem Monat oder einem Genitiv bzw. Zeitwort („Ende Juni“, „zum Ende des
+# Versicherungsjahres“, „Anfang nächsten Jahres“) – geschlossene Klasse, auch wenn das Wort zugleich Familienname ist
+_G1_ZEITSTELLE = frozenset({"anfang", "mitte", "ende"})
+_G1_ZEITSTELLE_DANACH_RE = re.compile(
+    r"[ \t]+(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|des|der|dieses|"
+    r"diesen|nächsten|kommenden|letzten|vergangenen)(?![\wäöüß])")
+# Rubrik einer Aufstellung: das Wort allein am Zeilenanfang (höchstens ein Aufzählungszeichen davor) vor Doppelpunkt
+# und einer belegten Zusammensetzung mit ihm als Bestimmungswort („Zahn: Zahnbehandlung 100 %“), siehe _g1_rubrik
+_G1_RUBRIK_DAVOR_RE = re.compile(r"(?:^|[\n\f])[ \t]*(?:[-–•·*][ \t]+)?$")
+_G1_RUBRIK_DANACH_RE = re.compile(r":[ \t]+(?P<w>[^\W\d_]\w*)(?![\w\-])")
+_G1_KLEINWORT_RE = re.compile(r"(?<![\w\-])[^\W\d_A-ZÄÖÜ]\w*")
+_G1_FOLGEZEILE_RE = re.compile(r"\n[ \t]*(?=[^\W\d_A-ZÄÖÜ])")      # Folgezeile, die klein beginnt (Zeilenumbruch im Satz)
+# finites Hilfsverb direkt dahinter (Vorfeld-Partizip: „Gestohlen wurde …“)
+_G1_HILFSVERB_DANACH_RE = re.compile(r"[ \t]+(?:wurde|wurden|wird|werden|ist|sind|war|waren|hat|haben|hatte|hatten)"
+                                     r"(?![\wäöüß])")
+_G1_RECHTSFORMEN = frozenset({"GmbH", "gGmbH", "mbH", "KGaA", "VVaG", "AöR", "KdöR", "PartG", "PartGmbB", "eG"})
+_G1_SATZANFANG_RE = re.compile(r"(?:^|[\n\f.!?:;•·–—|]|\t)[ \t\"„“»«(]*$")
+_G1_SIE_DANACH_RE = re.compile(r"[ \t]+Sie(?![\wäöüß])")
+
+
+def _g1_hauptwort(form: str) -> bool:
+    """Hauptwort des Wortschatzes: die großgeschriebene Form ist bekannt und mindestens dreimal so häufig (Rang) wie
+    die kleingeschriebene – sonst ein Adjektiv, Adverb oder Verb, das nur am Satzanfang groß steht."""
+    gross = _wortschatz_rang(form)
+    if gross is None:
+        return False
+    klein = _wortschatz_rang(form.lower())
+    return klein is None or klein > 3 * gross
+
+
+def _g1_wort_belegt(form: str, cache: dict) -> bool:
+    """Ist die großgeschriebene Form positiv ein gewöhnliches Wort – kein Name der Wissensbasis, aber ein Wort der
+    geschlossenen Listen oder der Wissensbasis (_g1_harmlos), ein Hauptwort des Wortschatzes (_g1_hauptwort) oder eine
+    Zusammensetzung aus zwei solchen Wörtern (Fugenlaut erlaubt), nicht in der Gestalt eines Familiennamens?"""
+    r = cache.get(("w", form))
+    if r is not None:
+        return r
+    r = False
+    if not _g1_name_der_wissensbasis(form, cache):
+        if _g1_harmlos(form, cache) or _g1_hauptwort(form):
+            r = True
+        elif _G1_ZUSAMMEN_MIN <= len(form) <= _G1_ZUSAMMEN_MAX and not personenkontext.namensgestalt(form) \
+                and not _G1_NAME_GRUNDWORT_RE.search(form):
+            for i in range(3, len(form) - 2):
+                kopf = form[i:].capitalize()
+                if not (_g1_harmlos(kopf, cache) or _g1_hauptwort(kopf)) or _g1_name_der_wissensbasis(kopf, cache):
+                    continue
+                vorn = form[:i]
+                if any(vorn.endswith(f) and len(vorn) - len(f) >= 3
+                       and _g1_stamm_belegt(vorn[:len(vorn) - len(f)], cache) for f in _FUGEN):
+                    r = True
+                    break
+            # gebeugt: Genitiv oder Mehrzahl eines so belegten Worts („Kreislaufs“, „Entziehungskuren“)
+            r = r or any(form.endswith(f) and len(form) - len(f) >= 4 and _g1_wort_belegt(form[:len(form) - len(f)], cache)
+                         for f in _G1_BEUGUNG)
+    cache[("w", form)] = r
+    return r
+
+
+_G1_ZUSAMMEN_MIN, _G1_ZUSAMMEN_MAX = 7, 40       # Zusammensetzungen: ab sieben Buchstaben, längere Wörter belegen nichts
+_G1_BEUGUNG = ("s", "es", "n", "en")
+
+
+_G1_NAME_GRUNDWORT_RE = re.compile(r"(?i)(?:auer|bauer|huber|hofer|mayer|maier|meier|mayr|moser|mann|inger|berger|"
+                                   r"burger|eder|bichler|reiter|leitner|lechner|staller|thaler|egger|ecker|perger|"
+                                   r"pointner|wieser)$")
+
+
+def _g1_stamm_belegt(stamm: str, cache: dict) -> bool:
+    """Bestimmungswort einer Zusammensetzung: groß oder klein ein Wort des Wortschatzes oder der Wissensbasis – oder
+    selbst eine belegte Zusammensetzung („Praxisinventar|versicherung“)?"""
+    gross = stamm[:1].upper() + stamm[1:]
+    try:
+        if wissen.ist_allerweltswort(gross) or _ist_gesundheitswort(gross):
+            return True
+    except Exception:  # Wissensbasis nicht lesbar: nicht belegt
+        return False
+    return _wortschatz_rang(gross) is not None or _wortschatz_rang(stamm.lower()) is not None \
+        or (len(gross) >= _G1_ZUSAMMEN_MIN and _g1_wort_belegt(gross, cache))
+
+
+_G1_GRUSS_DANACH_RE = re.compile(r"[ \t]+Gr(?:üße|üßen|uß|üsse|üssen|uesse|uessen)(?![\wäöüß])")
+_G1_HAUPTWORT_ENDUNG = ("e", "en", "em", "es")          # gebeugtes Beiwort oder Infinitiv als Hauptwort (nicht -er:
+#                                                          „munter“, „bitter“, „mager“ enden so schon ungebeugt)
+_G1_NAECHSTES_RE = re.compile(r"[ \t]+")
+_G1_SATZENDE_RE = re.compile(r"[.!?\n\f]")
+# Geschlossene Klassen für den Satzbaubeweis eines Funktionsworts, das auch ein Name der Wissensbasis ist („Das“, „An“):
+# Artikel vor einem belegten Hauptwort („Das Ersatzteil“), Präposition vor einem klein geschriebenen Artikel („An die“)
+_G1_ARTIKEL = frozenset({"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines"})
+_G1_PRAEPOSITIONEN = frozenset({"an", "auf", "aus", "bei", "in", "mit", "nach", "von", "vor", "zu", "für", "über", "um",
+                                "unter", "durch", "gegen", "ohne", "seit", "hinter", "neben", "zwischen"})
+_G1_ARTIKEL_DANACH_RE = re.compile(r"[ \t]+(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines)(?![\wäöüß])")
+
+
+def _g1_belegt_danach(text: str, e: int, cache: dict) -> bool:
+    """Folgt hinter e (nach Leerraum) ein großgeschriebenes Wort ohne Ziffern, das belegt kein Name ist
+    (_g1_wort_belegt)?"""
+    z = _G1_NAECHSTES_RE.match(text, e)
+    n = _G1_WORT_RE.match(text, z.end()) if z else None
+    return n is not None and n.group()[:1].isupper() and not any(c.isdigit() for c in n.group()) \
+        and _g1_wort_belegt(n.group(), cache)
+
+
+def _g1_gesundheit_aufzaehlung(text: str, e: int, davor: str, form: str, cache: dict) -> bool:
+    """Ist das Wort ein Gesundheitswort der Wissensbasis in einer Aufzählung von Gesundheitswörtern – direkt (Komma,
+    „und“, „oder“, „sowie“) neben einem Gesundheitswort, das kein Name der Wissensbasis ist („wie Krebs, Herzinfarkt und
+    Schlaganfall“)? Eine Aufzählung reiht Gleichartiges: dort ist auch ein Wort, das zugleich Familienname ist, die
+    Krankheit."""
+    try:
+        if not _ist_gesundheitswort(form):
+            return False
+        for m in (_G1_AUFZAEHLUNG_DANACH_RE.match(text, e), _G1_AUFZAEHLUNG_DAVOR_RE.search(davor)):
+            if m is not None and _ist_gesundheitswort(m.group("w")) \
+                    and not _g1_name_der_wissensbasis(m.group("w"), cache):
+                return True
+    except Exception:  # Wissensbasis nicht lesbar: kein Beleg
+        return False
+    return False
+
+
+def _g1_rubrik(text: str, s: int, e: int, form: str, cache: dict) -> bool:
+    """Steht das Wort (s..e) als Rubrik einer Aufstellung: allein am Zeilenanfang (höchstens ein Aufzählungszeichen
+    davor), direkt dahinter Doppelpunkt und eine belegte Zusammensetzung (_g1_wort_belegt) mit ihm als Bestimmungswort,
+    und im Rest der Zeile kein klein geschriebenes Wort außerhalb der geschlossenen Klassen (_g1_klein_geschlossen: eine
+    Aufstellung, kein Satz mit Verb)? „Zahn: Zahnbehandlung 100 %, Zahnersatz 75 % (Tarif A) bzw. 60 % (Tarif B).“ –
+    nicht „Zahn: Behandlung 100 %“, „Zahn: Zahnarzttermin verschoben“, „Rückfrage Zahn: Zahnersatz 75 %“."""
+    if not _G1_RUBRIK_DAVOR_RE.search(text, max(0, s - 64), s):
+        return False
+    m = _G1_RUBRIK_DANACH_RE.match(text, e)
+    if m is None:
+        return False
+    w = m.group("w")
+    if not (w[:1].isupper() and len(w) >= len(form) + 3 and w.casefold().startswith(form.casefold())
+            and _g1_wort_belegt(w, cache)):
+        return False
+    ende = m.end()
+    while True:                                       # Folgezeilen mit kleinem Anfang gehören zum Satz der Zeile
+        n = text.find("\n", ende)
+        ende = len(text) if n < 0 else n
+        folge = _G1_FOLGEZEILE_RE.match(text, ende)
+        if folge is None:
+            break
+        ende = folge.end()
+    return all(_g1_klein_geschlossen(k.group()) for k in _G1_KLEINWORT_RE.finditer(text, m.end(), ende))
+
+
+def _g1_partizip(klein: str) -> bool:
+    """Klein geschrieben ein Partizip des Wortschatzes („gestohlen“, „gemeldet“, „repariert“): ge-…-t/-en oder -iert
+    und als Wort bekannt (nicht „be-“, „ver-“ …: „bergen“ ist auch Familienname)?"""
+    return _wortschatz_rang(klein) is not None and (
+        (klein.startswith("ge") and klein.endswith(("t", "en")) and len(klein) >= 6) or klein.endswith("iert"))
+
+
+def _g1_klein_geschlossen(klein: str) -> bool:
+    """Klein geschrieben ein Wort einer geschlossenen Klasse – Funktionswort, Gruß-, Hilfsverb- oder Grußadjektiv-Liste
+    oder geschlossene Wortklasse der KI-Zweitprüfung (Artikel, Pronomen, Präposition, Bindewort, Mengenwort, Adverb des
+    Vorfelds: „Jetzt“, „Leider“, „Viele“; nicht „laut“, „alt“, „neu“)?"""
+    if klein in kennungsformen.FUNKTIONSWOERTER or klein in kennungsformen.KEIN_NAMENSWERT or klein in _G1_GRUESSE \
+            or klein in _G1_GRUSS_ZWEI or klein in _G1_HILFSVERBEN or klein in _G1_ADJEKTIVE:
+        return True
+    try:
+        from .ki_zweitpruefung import _geschlossenes_kleinwort
+        return bool(_geschlossenes_kleinwort(klein))
+    except Exception:  # Modul nicht ladbar: nicht belegt
+        return False
+
+
+def _g1_frage_danach(text: str, e: int) -> bool:
+    """Endet der Satz ab e (bis zum ersten Satzzeichen oder Zeilenumbruch, höchstens 200 Zeichen) mit einem
+    Fragezeichen – Entscheidungsfrage mit dem Verb vorn („Fehlen Zähne, die … sind?“)?"""
+    n = _G1_SATZENDE_RE.search(text, e, min(len(text), e + 200))
+    return n is not None and n.group() == "?"
+
+
+def _g1_namenswort(text: str, m, cache: dict) -> bool:
+    """Kann das Wort m (großgeschrieben, außerhalb der Organzonen) ein Name sein – ist es NICHT positiv kein Name
+    (siehe oben)? Ein Name der Wissensbasis wird nur durch seine Stelle entlastet ((a): Sachstelle, Datum, Satzbau,
+    Tarif, Aufzählung von Gesundheitswörtern, Zeitstelle, Rubrik), nie durch den Wortschatz (P3)."""
+    w = m.group()
+    if len(w) < 2 or not w[:1].isupper() or any(c.isdigit() for c in w):
+        return False
+    if w in _G1_RECHTSFORMEN or (w.isupper() and len(w) <= 3):
+        return False                                       # Rechtsform, Abkürzung in Versalien („GLC“, „AVB“)
+    form = w[:1] + w[1:].lower() if w.isupper() else w
+    s, e = m.start(), m.end()
+    davor = text[max(0, s - 64):s]
+    if _G1_SACHSTELLE_DAVOR_RE.search(davor) or _G1_DATUM_DAVOR_RE.search(davor) or _G1_DATUM_DANACH_RE.match(text, e):
+        return False                                       # „am Freitag“, „ein Fischer“, „3. Mai“, „Mai 2027“
+    klein = form.casefold()
+    if (klein in _G1_ARTIKEL and _g1_belegt_danach(text, e, cache)) \
+            or (klein in _G1_PRAEPOSITIONEN and _G1_ARTIKEL_DANACH_RE.match(text, e)):
+        return False                                       # „Das Ersatzteil …“, „An die …“: Satzbau belegt
+    if _G1_TARIF_DAVOR_RE.search(davor) or _g1_gesundheit_aufzaehlung(text, e, davor, form, cache) \
+            or (klein in _G1_ZEITSTELLE and _G1_ZEITSTELLE_DANACH_RE.match(text, e)) \
+            or _g1_rubrik(text, s, e, form, cache):
+        return False                                       # „Tarif DentaKomfort“; „wie Krebs, Herzinfarkt …“; „Ende Juni“;
+        #                                                    „Zahn: Zahnbehandlung 100 %“ (Rubrik)
+    if _g1_name_der_wissensbasis(form, cache):
+        return True
+    if _g1_wort_belegt(form, cache):
+        return False
+    if "-" in form and all(t and (_g1_wort_belegt(t[:1].upper() + t[1:], cache)
+                                  or t.casefold() in kennungsformen.FUNKTIONSWOERTER) for t in form.split("-")):
+        return False                                       # „Kfz-Schaden-Hotline“: jeder Teil belegt
+    if _G1_RECHTSFORM_DANACH_RE.match(text, e):
+        return False                                       # „Lindenhof GmbH“ (juristische Person)
+    bekannt = _wortschatz_rang(klein) is not None
+    if bekannt and klein.endswith(_G1_HAUPTWORT_ENDUNG):
+        if _G1_BEGLEITER_DAVOR_RE.search(davor):
+            return False                                   # „Ihr Schreiben“, „die Allgemeinen …“: Hauptwort
+        if _g1_belegt_danach(text, e, cache):
+            return False                                   # „Allgemeine Versicherungsbedingungen“: Beiwort
+    if _G1_SATZANFANG_RE.search(text, max(0, s - 64), s):
+        if _g1_klein_geschlossen(klein) or _G1_SIE_DANACH_RE.match(text, e) or (bekannt and _g1_frage_danach(text, e)) \
+                or (_g1_partizip(klein) and _G1_HILFSVERB_DANACH_RE.match(text, e)):
+            return False                                   # „Jetzt …“, „Senden Sie …“, „Fehlen Zähne …?“, „Gestohlen wurde“
+    if bekannt and _G1_GRUSS_DANACH_RE.match(text, e):
+        return False                                       # „Viele Grüße“, „Beste Grüße“
+    return True
+
+
+def namenswort_im_text(text: str) -> bool:
+    """V-TW5-03: steht außerhalb der Organzonen eines Unternehmens ein großgeschriebenes Wort, das ein Name sein kann
+    (_g1_namenswort)? Linear: ein Durchlauf, Nachschlagen je Wortform höchstens einmal."""
+    if not text:
+        return False
+    cache: dict = {}
+    for a, b in _ohne_organzonen(text):
+        for m in _G1_WORT_RE.finditer(text, a, b):
+            if _g1_namenswort(text, m, cache):
+                return True
+    return False
+
+
 # ======================================================================
 # Beruf und Arbeitgeber
 # ======================================================================

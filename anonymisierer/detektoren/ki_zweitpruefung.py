@@ -811,6 +811,44 @@ def _verwerfen_belegt(roh: str, davor: str, danach: str, gesperrt: frozenset = f
                 or (_KALENDER_RE.match(kern) and not namenslesart(kern)))
 
 
+# Nachbesserung 11, Runde 5 (Generator-Klasse ST zu V-TW5-02): nennt das Modell einen Namen aus lauter Rollen- und
+# Listenwörtern – Beruf bzw. Personen-Etikett vor einer Organisation der Erlaubnisliste oder einem Titel („Monteurin
+# Finanzamt“, „Nachbar Notar“) –, verwarf zerlegen() den ganzen Wert: das Rollenwort blieb ohne Beleg geschwärzt, das
+# Wort an der Nachnamensstelle galt als Organisation bzw. Titel belegt und blieb frei (die Bezüge ließen das Rollenwort
+# lesbar, ihre Selbstkontrolle meldete den Namen dahinter). Wie bei „Kollegin Halter“ (analyse._bestandteile) steht der
+# Name des Modells an der Nachnamensstelle: das letzte Wort direkt hinter Anrede, Titel, Personen-Etikett oder Beruf
+# gilt für diesen Fund als Wort an einer Namensstelle (_an_namensstelle) und ist so nie positiv harmlos belegt.
+def nachnamensstelle(art: str, wert: str) -> frozenset:
+    """{Wort (casefold)} an der Nachnamensstelle eines mehrteiligen Namensfunds des Modells: das letzte Wort, direkt
+    hinter Anrede, Titel oder Personen-Etikett (_namensstelle) bzw. hinter einem Beruf der Wissensbasis ohne Satzzeichen
+    dazwischen („Monteurin Finanzamt“, „Nachbar Notar“). Leer, wenn das letzte Wort kein Name sein kann: Kürzel mit Punkt
+    („Dr.“, „Nr.“), reine Anrede bzw. reiner Titel („Herr“; nicht ein Titel, der auch Beruf oder Personen-Etikett ist:
+    „Notar“), Rechtsform, Währung, Etikettwort, Wort mit Ziffer oder Zeichen, klein geschrieben."""
+    woerter = str(wert or "").split()
+    if art != "name" or len(woerter) < 2:
+        return frozenset()
+    roh, vor = woerter[-1], woerter[-2]
+    k = _ohne_rand(roh)
+    kern = k.rstrip(".")
+    if not kern or not kern[:1].isupper() or not _WORTGESTALT_RE.fullmatch(kern):
+        return frozenset()
+    if kern != k and (len(kern) <= 3 or _abkuerzung_belegt(kern) or _anrede_belegt(k)):
+        return frozenset()                                # „Dr.“, „Nr.“, „Fr.“
+    if _RECHTSFORM_RE.match(k) or _WAEHRUNG_RE.match(kern) or _ETIKETT_WORT_RE.match(k):
+        return frozenset()                                # „GmbH“, „EUR“, „Kundennr.“
+    try:
+        n = wissen.normalisieren(kern)
+        rolle = n in wissen.menge("berufe") or n in wissen.menge("etiketten_person")
+        if wissen.ist_anrede_titel(kern) and not rolle:
+            return frozenset()                            # „Herr“, „Frau“ – nicht „Notar“
+        v = str(vor).lstrip(_RAND_LINKS)
+        davor = _namensstelle(vor) or (bool(_WORTGESTALT_RE.fullmatch(v))
+                                       and wissen.normalisieren(v) in wissen.menge("berufe"))
+    except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: im Zweifel eine Namensstelle
+        davor = True
+    return frozenset({kern.casefold()}) if davor else frozenset()
+
+
 def nie_frei_anbieten(wert: str, teile: list, gesperrt: frozenset = frozenset(),
                       sachfremd: frozenset = frozenset()) -> list:
     """[("namen", wort, wort)]: die groß geschriebenen Wörter eines KI-Funds, die zerlegen() verwirft und die zugleich
@@ -1391,8 +1429,17 @@ def _kleinwort_belegt(k: str) -> bool:
         teile = k.split("-")
         if len(teile) > 1:
             return all(len(t) >= 2 and _kleinwort_belegt(t) for t in teile)
-        if wissen_kontext._wortschatz_rang(k) is not None:
-            return True
+        return wissen_kontext._wortschatz_rang(k) is not None or _partikelverb_form(k)
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return False
+
+
+def _partikelverb_form(k: str) -> bool:
+    """Ist das Wort Partizip bzw. zu-Infinitiv eines Partikelverbs (_VERBPARTIKEL), dessen Rest im Wortschatz steht
+    („eingedrückt“ = ein + gedrückt, „hingefallen“, „krankgeschrieben“, „abzuklären“ = ab + zu + klären)? Ohne
+    Sprachmodell nie."""
+    try:
+        from . import wissen_kontext
         for p in _VERBPARTIKEL:
             if len(k) <= len(p) + 4 or not k.startswith(p):
                 continue
@@ -1404,6 +1451,490 @@ def _kleinwort_belegt(k: str) -> bool:
         return False
     except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
         return False
+
+
+# Nachbesserung 11, Runde 5 (V-TW5-01): ein klein geschriebenes Wort des Wortschatzes oder einer Liste offener
+# Wortklassen kann zugleich ein Familienname sein, den die Wissensbasis nicht kennt („lustig“, „munter“, „wichtig“,
+# „ledig“, „laut“: P3). Im Gesundheitssatz der KI belegt deshalb weder der Wortschatz noch eine solche Liste ein klein
+# geschriebenes Wort; lesbar bleibt es nur als Wort einer geschlossenen Wortklasse oder mit einem Beleg seiner Wortart
+# an seiner Stelle im Satz (_wortart_belegt: Verbform an einer Verbstelle, Partizip in der Satzklammer, gebeugtes Beiwort
+# vor seinem Hauptwort). Ein Familienname hat keine Verbstelle und keine Beiwortbeugung; ein Wort, das beides sein kann,
+# bleibt an jeder anderen Stelle geschwärzt (wie dad88a5, das den ganzen Satz schwärzte).
+_HILFSVERBEN = frozenset("""
+    ist sind war waren wird werden wurde wurden worden gewesen geworden sei seien wäre wären hat haben hatte hatten habe
+    hätte hätten kann können konnte konnten muss müssen musste mussten soll sollen sollte sollten will wollen wollte
+    wollten darf dürfen durfte durften mag möchte möchten
+""".split())
+# Einleitewörter eines Nebensatzes (Verb am Ende); „während“, „seit“, „bis“ sind auch Präpositionen („Während der Reha
+# verschlechterte sich …“) und sperren die Verbzweitstelle deshalb nicht
+_SUBJUNKTIONEN = frozenset("""
+    weil dass daß ob obwohl obgleich obschon nachdem wenn als wie da bevor ehe damit sodass falls sofern soweit sobald
+    solange seitdem indem wobei warum weshalb wieso
+""".split())
+_SUBJUNKTION_ODER_PRAEPOSITION = frozenset({"während", "seit", "bis"})
+_UNTRENNBAR = ("hinter", "wider", "unter", "über", "miss", "voll", "emp", "ent", "zer", "ver", "be", "er", "ge")
+_PRONOMINALADVERB_RE = re.compile(r"(?:da|dar|wo|wor|hier)(?:an|auf|aus|bei|durch|für|gegen|hinter|in|mit|nach|neben|"
+                                  r"über|um|unter|von|vor|zu|zwischen)")
+# Starke und unregelmäßige Verben (geschlossene Wortklasse): Präteritum Einzahl („zog“, Mehrzahl „zogen“ über die
+# Endung, mit untrennbarer Vorsilbe „bekam“, „erhielt“), Präsens mit Vokalwechsel („nimmt“) und unregelmäßige schwache
+# Formen („brachte“, „genannt“)
+_STARK_PRAETERITUM = frozenset("""
+    bat begann befahl blieb bot brach band bog empfahl erschrak aß fand fing flog floh floss fiel fror fuhr gab galt
+    gelang genas genoss geschah gewann glich glitt griff ging hielt hing hob hieß half kam klang kroch lud ließ lief litt
+    lieh las lag log mied maß nahm pfiff riet rieb riss ritt rief roch rann sah sang sank saß schied schien schob schlief
+    schlug schloss schmolz schnitt schrieb schrie schritt schwieg schwamm schwand schwang schwor schwoll sprach sprang
+    stach stand stahl stieg starb stieß strich stritt tat traf trat trank trieb trug verdarb vergaß verlor verzieh wusch
+    wich wies warb warf wog wuchs zog zwang
+""".split())
+_STARK_PRAESENS = frozenset("""
+    befiehlt bricht empfiehlt erschrickt fällt fängt fährt gibt gilt gräbt hält hilft isst lädt lässt läuft liest misst
+    nimmt rät schläft schlägt schwillt sieht spricht sticht stiehlt stirbt stößt trägt trifft tritt tut verdirbt vergisst
+    wächst wäscht weiß wirft
+""".split())
+_UNREGELMAESSIG = frozenset("""
+    brachte brachten brannte brannten dachte dachten kannte kannten nannte nannten rannte rannten sandte sandten wandte
+    wandten wusste wussten gebracht gebrannt gedacht gekannt genannt gerannt gesandt gewandt gewusst
+""".split())
+def _rang(wort: str):
+    from . import wissen_kontext
+    return wissen_kontext._wortschatz_rang(wort)
+
+
+def _stark_form(kl: str) -> bool:
+    """Starke bzw. unregelmäßige Verbform der geschlossenen Tabellen, auch mit Mehrzahlendung („zogen“, „schrien“) oder
+    untrennbarer Vorsilbe („bekam“, „erhielt“, „verstarb“)?"""
+    for w in (kl,) + tuple(kl[len(v):] for v in _UNTRENNBAR if kl.startswith(v) and len(kl) - len(v) >= 2):
+        if w in _STARK_PRAESENS or w in _UNREGELMAESSIG or w in _STARK_PRAETERITUM \
+                or (w.endswith("en") and w[:-2] in _STARK_PRAETERITUM) \
+                or (w.endswith("n") and w[:-1].endswith("e") and w[:-1] in _STARK_PRAETERITUM):
+            return True
+    return False
+
+
+def _schwach_form(kl: str) -> bool:
+    """Form eines schwachen Verbs: Endung -t/-et/-te/-ete/-ten/-eten an einem Stamm, dessen Infinitiv im Wortschatz
+    steht („leidet“, „klagt“, „bestätigte“, „verschlechterte“), oder Infinitiv bzw. Mehrzahl auf -en/-ern/-eln im
+    Wortschatz („bestehen“)? Ohne Sprachmodell nie."""
+    try:
+        for endung in ("eten", "ete", "ten", "te", "et", "t"):
+            if kl.endswith(endung) and len(kl) - len(endung) >= 2:
+                stamm = kl[:-len(endung)]
+                if _rang(stamm + "en") is not None or (stamm.endswith(("el", "er")) and _rang(stamm + "n") is not None):
+                    return True
+        return kl.endswith(("en", "ern", "eln")) and len(kl) >= 5 and _rang(kl) is not None
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return False
+
+
+def _verbform(kl: str) -> bool:
+    return _stark_form(kl) or _schwach_form(kl)
+
+
+def _infinitiv_form(kl: str) -> bool:
+    """Infinitiv im Wortschatz („arbeiten“, „dauern“) – ohne Sprachmodell nie."""
+    try:
+        return kl.endswith(("en", "ern", "eln")) and len(kl) >= 5 and _rang(kl) is not None
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return False
+
+
+def _partizip_form(kl: str) -> bool:
+    """Partizip bzw. zu-Infinitiv: Partikelweg (_partikelverb_form: „eingedrückt“, „abzuklären“), „ge-…-t“ mit Infinitiv
+    im Wortschatz („gestürzt“, „gemeldet“), untrennbare Vorsilbe („bestätigt“, „verlängert“), „-iert“ („operiert“) oder
+    starkes Partizip „ge-…-en“ bzw. mit Vorsilbe im Wortschatz („gebrochen“, „verstorben“). Ohne Sprachmodell nie."""
+    try:
+        if _partikelverb_form(kl):
+            return True
+        if kl.endswith("iert") and len(kl) >= 7:
+            return _rang(kl) is not None or _rang(kl[:-1] + "en") is not None
+        # Verbpartikel davor („aus|ge|rutscht“): Partizip, wenn das ganze Wort im Wortschatz steht
+        partikel = next((p for p in _VERBPARTIKEL if kl.startswith(p + "ge") and len(kl) > len(p) + 5), "")
+        rest = kl[len(partikel):]
+        vorsilbe = rest.startswith("ge") or any(rest.startswith(v) for v in _UNTRENNBAR)
+        if not vorsilbe or len(rest) < 6 or not rest.endswith(("t", "en")):
+            return False
+        if _rang(kl) is not None:
+            return True
+        if partikel or kl.endswith("en"):
+            return False
+        for endung in ("et", "t"):
+            if kl.endswith(endung):
+                stamm = kl[:-len(endung)]
+                if stamm.startswith("ge"):
+                    stamm = stamm[2:]
+                if len(stamm) >= 2 and (_rang(stamm + "en") is not None
+                                        or (stamm.endswith(("el", "er")) and _rang(stamm + "n") is not None)):
+                    return True
+        return False
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return False
+
+
+def _beiwort_endung(kl: str) -> str:
+    """Endung eines gebeugten Beiworts (-em/-en/-er/-es/-e), dessen Grundform und e-Form im Wortschatz stehen („starken“:
+    stark, starke; „linken“; nicht „munter“: munt, „mager“: mag ohne „mage“) – sonst "". Ohne Sprachmodell nie."""
+    try:
+        for endung in ("em", "en", "er", "es", "e"):
+            if kl.endswith(endung) and len(kl) - len(endung) >= 3:
+                grund = kl[:-len(endung)]
+                if _rang(grund) is not None and _rang(grund + "e") is not None:
+                    return endung
+        return ""
+    except Exception:  # noqa: BLE001 - Wortschatz nicht lesbar: kein Beleg
+        return ""
+
+
+# Beiwörter in der Liste der Funktionswörter: offene Wortklasse, auch ein Familienname („Laut“, „Alt“, „Neu“)
+_OFFEN_IN_LISTEN = frozenset({"alt", "alte", "neu", "neue", "neuer", "laut"})
+# Häufigkeits- und Tageszeitadverbien ohne Zahlwort: geschlossene, aus Zeiteinheiten gebildete Klasse („täglich“,
+# „vierteljährlich“, „mehrfach“, „mehrmals“, „morgens“, „tagsüber“, „sonntags“); mit Zahlwort („zwölfmal“) nicht
+_ZEITADVERB_RE = re.compile(
+    r"(?:all|halb|viertel)?(?:täg|wöchent|monat|jähr|stünd|minüt|nächt)lich|(?:mehr|viel)fach"
+    r"|(?:mehr|viel|oft|noch|erst|letzt|aber|je|nie)mals"
+    r"|(?:früh|vor|nach)?(?:morgens|mittags|abends|nachts)|tagsüber|werktags|wochentags|feiertags"
+    r"|(?:mon|diens|donners|frei|sams|sonn)tags|mittwochs")
+_GESCHLOSSEN_ZUSATZ = frozenset({"keins", "derselbe", "dieselbe", "dasselbe", "ebenso", "bisher", "dito"})
+# Wörter, die allein ein Vorfeld bilden (Adverb, Pronomen) – keine Gradpartikel: „Auch Riss berichtet …“
+_VORFELD_WORT = frozenset("""
+    gestern heute morgen vorgestern übermorgen seitdem seither dann danach davor dabei daher deshalb deswegen darum
+    dagegen daraufhin dadurch trotzdem dennoch inzwischen mittlerweile jetzt nun damals bald später zuvor vorher nachher
+    anschließend zunächst schließlich außerdem zudem leider hier dort er sie es ich wir man das dies dieses
+""".split())
+_BEIORDNUNG = frozenset({"und", "oder", "aber", "sondern", "denn", "sowie", "bzw", "bzw."})
+_HILFSKETTE = _HILFSVERBEN | frozenset({"sein", "lassen"})
+
+
+def _geschlossenes_kleinwort(k: str) -> bool:
+    """Wort einer geschlossenen Wortklasse (Artikel, Pronomen, Präposition, Bindewort, Hilfsverb, Zahlwort, Partikel,
+    Pronominaladverb) – lesbar auch ohne Stelle; ein Beiwort der Listen („laut“, „alt“, „ledig“) nicht."""
+    kl = k.casefold()
+    if kl in _OFFEN_IN_LISTEN:
+        return False
+    return (kl in kennungsformen.FUNKTIONSWOERTER or kl in _GRAMMATIKWOERTER or kl in _HILFSVERBEN
+            or kl in _SUBJUNKTIONEN or kl in _MENGENWORT or kl in _PRONOMEN or kl in _HOEFLICHKEIT
+            or kl in _BEGLEITER_KURZ or kl in _PRAEPOSITION or kl in _GESCHLOSSEN_ZUSATZ
+            or bool(_BESTIMMUNGSWORT_RE.match(k)) or bool(_PRONOMINALADVERB_RE.fullmatch(kl)))
+
+
+def _grenze_nach(roh: str) -> bool:
+    """Endet mit dem Wort ein Satzteil: Komma, Semikolon, Doppelpunkt, Frage-, Ausrufezeichen, Klammer zu, Gedankenstrich
+    oder Satzpunkt (nicht hinter Tageszahl, Abkürzung oder Initiale: „3.“, „Nr.“, „K.“)?"""
+    v = str(roh or "").rstrip("“”\"'»«")
+    if v in ("–", "-", "—") or v[-1:] in ",;:!?)]}":
+        return True
+    return v[-1:] == "." and _satzanfang(v) and not _TAG_MONAT_RE.fullmatch(_ohne_rand(v))
+
+
+def _satzteile(woerter: list) -> list:
+    """Satzteile eines Satzes als [(anfang, ende, bindewort davor)]: Grenzen an Satzzeichen (_grenze_nach), vor einer
+    Klammer auf und an beiordnenden Bindewörtern („und“, „oder“, „aber“ – das Bindewort gehört zu keinem Teil)."""
+    teile, anfang, konj = [], 0, None
+    for j, roh in enumerate(woerter):
+        kern = _ohne_rand(roh).casefold()
+        if kern in _BEIORDNUNG and _ohne_rand(roh) == roh:
+            if j > anfang:
+                teile.append((anfang, j, konj))
+            anfang, konj = j + 1, kern
+            continue
+        if roh[:1] in "([" and j > anfang:
+            teile.append((anfang, j, konj))
+            anfang, konj = j, None
+        if roh in ("–", "-", "—"):
+            if j > anfang:
+                teile.append((anfang, j, konj))
+            anfang, konj = j + 1, None
+        elif _grenze_nach(roh):
+            teile.append((anfang, j + 1, konj))
+            anfang, konj = j + 1, None
+    if anfang < len(woerter):
+        teile.append((anfang, len(woerter), konj))
+    return teile
+
+
+_PRAEP_ZUSATZ = frozenset({"gemäß", "ab", "zu", "aus", "um", "per", "pro", "außer", "binnen", "entlang", "innerhalb",
+                           "außerhalb", "seitens", "mittels", "zwecks", "bezüglich", "hinsichtlich", "statt", "anstatt",
+                           "gegenüber", "dank", "infolge", "aufgrund", "anlässlich"})
+
+
+def _kl(roh: str) -> str:
+    kern = _ohne_rand(roh)
+    return (kern.rstrip(".") or kern).casefold()
+
+
+def _wortklasse(roh: str) -> str:
+    """Grobe Klasse eines Worts für das Vorfeld: "zahl", "begleiter" (Artikel, Pronomen-, Zahlwort, „im“, „am“), "praep",
+    "gross" (Hauptwort oder Name), "beiwort" (klein mit Beiwort-Endung), sonst "sonst"."""
+    w = _ohne_rand(roh)
+    if any(ch.isdigit() for ch in w):
+        return "zahl"
+    k = w.rstrip(".") or w
+    kl = k.casefold()
+    if kl in _BEGLEITER_KURZ or kl in _MENGENWORT or _BESTIMMUNGSWORT_RE.match(k):
+        return "begleiter"
+    if kl in _PRAEPOSITION or kl in _SUBJUNKTION_ODER_PRAEPOSITION or kl in _PRAEP_ZUSATZ:
+        return "praep"
+    if k[:1].isupper():
+        return "sonst" if kl in kennungsformen.FUNKTIONSWOERTER or kl in _GRAMMATIKWOERTER else "gross"
+    if _BEIWORT_ENDUNG_RE.search(kl) and not _geschlossenes_kleinwort(k):
+        return "beiwort"
+    return "sonst"
+
+
+def _vorfeld(woerter: list, a: int, i: int) -> bool:
+    """Bilden die Wörter a..i-1 ein ganzes Vorfeld vor der Verbzweitstelle: ein Adverb bzw. Pronomen allein („Gestern“,
+    „Seitdem“, „Er“) oder eine Nominal- bzw. Präpositionalgruppe, die mit Hauptwort, Name oder Zahl endet („Am Dienstag“,
+    „Laut Notiz vom Montag“, „Die Kundin“, „Bei starkem Regen“, „Am 12.03.2026“)? Nicht mit einer Verbform am Anfang
+    (Frage, Aufforderung: „Nimmt …“) und nicht hinter einem Vornamen („Frau Anna …“: dort kann ein Familienname folgen)."""
+    n = i - a
+    if n < 1 or n > 8:
+        return False
+    if n == 1 and _kl(woerter[a]) in _VORFELD_WORT:
+        return True
+    klassen = [_wortklasse(w) for w in woerter[a:i]]
+    if "sonst" in klassen or klassen[-1] not in ("gross", "zahl") or klassen[0] == "beiwort":
+        return False
+    if any(c == "beiwort" and d not in ("beiwort", "gross") for c, d in zip(klassen, klassen[1:])):
+        return False
+    if klassen[0] == "gross" and _verbform(_kl(woerter[a])):
+        return False
+    if klassen[-1] == "gross" and not (n >= 2 and _kl(woerter[i - 2]) in ("im", "am")):   # „im Mai“, „am Montag“
+        letztes = _ohne_rand(woerter[i - 1]).rstrip(".")
+        try:
+            if wissen.ist_vorname(letztes) or wissen.ist_vorname_mehrdeutig(letztes):
+                return False
+        except Exception:  # noqa: BLE001 - Wissensbasis beschädigt: kein Beleg
+            return False
+    return True
+
+
+def _verbzweit(woerter: list, i: int, teile: list, t: int) -> bool:
+    """Steht Wort i an der Verbzweitstelle eines Hauptsatzes: hinter einem ganzen Vorfeld (_vorfeld) oder als erstes Wort
+    hinter einem Nebensatz, der mit seinem Verb und Komma endet („Wie Schrank uns mitteilte, leidet er …“)? Nicht im
+    Nebensatz; hinter „und“ nur mit eingespartem Subjekt (_beigeordnetes_verb: „… und riss kamen …“ ist ein Name)."""
+    a, e, konj = teile[t]
+    if _kl(woerter[a]) in _SUBJUNKTIONEN or _danach_verbstelle(woerter, i, e):
+        return False
+    if i > a:
+        return _vorfeld(woerter, a, i)
+    if konj:
+        return _beigeordnetes_verb(woerter, i, teile, t)
+    if e - a < 2 or t == 0:
+        return False
+    va, ve, _vk = teile[t - 1]
+    if ve != a or not woerter[ve - 1].rstrip("“”\"'»«").endswith(","):
+        return False
+    if _kl(woerter[va]) not in _SUBJUNKTIONEN | _SUBJUNKTION_ODER_PRAEPOSITION:
+        return False
+    letzt = _kl(woerter[ve - 1])
+    return letzt in _HILFSVERBEN or _verbform(letzt) or _partizip_form(letzt) or _infinitiv_form(letzt)
+
+
+def _danach_verbstelle(woerter: list, i: int, e: int) -> bool:
+    """Kann das Wort direkt hinter Wort i das finite Verb sein – dann stand i noch im Vorfeld und kann ein Name sein
+    („Die Kundin riss leidet …“, „Laut Frau riss bestehen die …“, „… riss humpelt …“)? Ebenso Komma, Doppelpunkt oder
+    Strich direkt dahinter („Die Kundin riss, geboren …“). Nicht: geschlossene Wortklasse, Zeitadverb, groß
+    geschriebenes Wort, Zahl, bekanntes Wort ohne Verbform, gebeugtes Beiwort vor seinem Hauptwort („bekam starken
+    Husten“), Präposition der geschlossenen Listen – auch „laut“, das zugleich Beiwort oder Name sein kann, aber nie
+    finites Verb ist („bestehen laut Arztbericht“); ein unbekanntes klein geschriebenes Wort kann eine Verbform sein,
+    wenn es auf -e, -n oder -t endet (finite Endungen; starke Formen stehen in der Tabelle) – nicht „klagt huber“."""
+    if woerter[i].rstrip("“”\"'»«")[-1:] in (",", ";", ":", "–", "-"):
+        return not (i + 1 < len(woerter) and _kl(woerter[i + 1]) in _OBJEKTSATZ)   # „bestätigte, dass …“
+    if i + 1 >= e:
+        return False
+    roh = woerter[i + 1]
+    w = _ohne_rand(roh)
+    if not w[:1].islower():
+        return False
+    kl = _kl(roh)
+    if kl in _PRAEPOSITION or kl in _PRAEP_GENITIV or kl in _PRAEP_ZUSATZ:
+        return False
+    if _finit_kandidat(roh):
+        return True
+    if _geschlossenes_kleinwort(kl) or _ZEITADVERB_RE.fullmatch(kl):
+        return False
+    if _rang(kl) is None:
+        return kl.endswith(_FINITE_ENDUNG)
+    if kl.endswith("en") and _schwach_form(kl):
+        nach = _ohne_rand(woerter[i + 2]) if i + 2 < len(woerter) else ""
+        return not (roh == w and nach[:1].isupper())
+    return False
+
+
+_FINITE_ENDUNG = ("e", "n", "t")                     # -e, -en/-n, -t/-st/-et/-te (schwach und Präsens)
+_BEIORDNUNG_VERB = frozenset({"und", "oder", "aber", "sondern"})
+# Einleitewörter eines Nebensatzes, der hinter Verb und Komma steht („bestätigte, dass …“) – kein Relativpronomen
+# („riss, die seit …“: Name mit Beisatz)
+_OBJEKTSATZ = frozenset({"dass", "daß", "ob", "weil", "obwohl", "nachdem", "wenn", "damit", "sodass", "falls"})
+
+
+def _finit_kandidat(roh: str) -> bool:
+    """Kann das klein geschriebene Wort eine finite Verbform sein: Hilfsverb oder – außerhalb der geschlossenen Klassen
+    („seit“, „dagegen“) – starke Form bzw. schwache Form auf -t/-et/-te/-ete/-ten/-eten (nicht bloß -en: „vorgestern“)?"""
+    if not roh[:1].islower():
+        return False
+    kl = _kl(roh)
+    if kl in _HILFSVERBEN:
+        return True
+    if _geschlossenes_kleinwort(kl) or _ZEITADVERB_RE.fullmatch(kl):
+        return False
+    return _stark_form(kl) or (_schwach_form(kl) and (not kl.endswith("en") or kl.endswith("ten")))
+
+
+def _beigeordnetes_verb(woerter: list, i: int, teile: list, t: int) -> bool:
+    """„… kam zum Orthopäden und bekam eine Spritze“: finites Verb als erstes Wort hinter „und/oder/aber/sondern“ mit
+    eingespartem Subjekt – nur wenn der Satzteil direkt davor ein finites Verb an seiner Verbzweitstelle hat (zwei
+    Hauptsätze, nicht „Frau Weber und riss …“), hinter dem Verb noch etwas folgt und im eigenen Satzteil keine weitere
+    finite Form steht („… und riss nimmt Tabletten“: dort ist es der Name)."""
+    a, e, konj = teile[t]
+    if i != a or konj not in _BEIORDNUNG_VERB or t == 0 or e - a < 2:
+        return False
+    if any(_finit_kandidat(w) for w in woerter[a + 1:e]):
+        return False
+    va, ve, _vk = teile[t - 1]
+    if ve != a - 1 or not _endet_ohne_nominalgruppe(woerter, va, ve):
+        return False
+    return any(_finit_kandidat(woerter[j]) and _verbzweit(woerter, j, teile, t - 1) for j in range(va, ve))
+
+
+def _endet_ohne_nominalgruppe(woerter: list, a: int, e: int) -> bool:
+    """Endet der Satzteil a..e-1 so, dass hinter „und“ kein Name beigeordnet sein kann: mit einem klein geschriebenen
+    Wort, das kein Pronomen ist („… ist operiert und …“), oder mit einer Präpositionalgruppe („… zum Orthopäden und …“,
+    „… an Diabetes und …“) – nicht mit einer Nominalgruppe („kamen die Tochter und riss …“, „sah sie und riss …“)."""
+    j = e - 1
+    if _ohne_rand(woerter[j])[:1].islower():
+        return _kl(woerter[j]) not in _PRONOMEN and _wortklasse(woerter[j]) not in ("begleiter", "praep")
+    while j > a and _wortklasse(woerter[j]) in ("gross", "beiwort", "zahl"):
+        j -= 1                                        # Kern der letzten Gruppe: „starken Schmerzen“, „Orthopäden“
+    if _kl(woerter[j]) in _KONTRAKTION or _wortklasse(woerter[j]) == "praep":
+        return j < e - 1                              # „zum Orthopäden“, „an Diabetes“
+    return _wortklasse(woerter[j]) == "begleiter" and j > a and _wortklasse(woerter[j - 1]) == "praep"
+
+
+_KONTRAKTION = frozenset({"zum", "zur", "im", "am", "beim", "vom", "ins", "ans", "aufs", "ums", "durchs", "fürs"})
+
+
+def _nebensatz_verb(woerter: list, i: int, teil: tuple, nichtfinit: bool) -> bool:
+    """Steht Wort i am Ende eines Nebensatzes („…, dass die Kundin … leidet“, „Ob … wieder arbeiten kann“): finit als
+    letztes Wort, nicht finit nur vor Hilfsverben; nicht direkt hinter Begleiter, Präposition oder „zu“ und nicht hinter
+    einem Hilfsverb des Satzes (Nachfeld). „wie“ und „als“ leiten auch Vergleiche ein („wie bei …“) und zählen nicht."""
+    a, e, _konj = teil
+    erstes = _kl(woerter[a])
+    if erstes not in _SUBJUNKTIONEN or erstes in ("wie", "als") or i - a < 2:
+        return False
+    if _wortklasse(woerter[i - 1]) in ("begleiter", "praep") or _kl(woerter[i - 1]) == "zu":
+        return False
+    if any(_kl(w) in _HILFSVERBEN for w in woerter[a + 1:i]):
+        return False
+    rest = [_kl(w) for w in woerter[i + 1:e]]
+    if not rest:
+        return not nichtfinit
+    return nichtfinit and all(w in _HILFSKETTE for w in rest)
+
+
+def _klammer(woerter: list, i: int, teile: list, t: int) -> bool:
+    """Schließt Wort i (Partizip, Infinitiv) die Satzklammer eines Hauptsatzes: ein Hilfsverb davor im selben Satzteil,
+    danach höchstens Hilfsverben („das Carportdach ist eingedrückt“, „kann nicht arbeiten“) – auch beigeordnet hinter
+    einem solchen Partizip („ist ausgerutscht und hingefallen“)? Nicht direkt hinter Begleiter, Präposition oder „zu“."""
+    a, e, konj = teile[t]
+    if _kl(woerter[a]) in _SUBJUNKTIONEN:
+        return False
+    if i > a and (_wortklasse(woerter[i - 1]) in ("begleiter", "praep") or _kl(woerter[i - 1]) == "zu"):
+        return False
+    if any(_kl(w) not in _HILFSKETTE for w in woerter[i + 1:e]):
+        return False
+    if any(_kl(w) in _HILFSVERBEN for w in woerter[a:i]):
+        return True
+    if konj in ("und", "oder", "sowie") and e - a == 1 and t > 0 and teile[t - 1][1] == a - 1:
+        letzt = teile[t - 1][1] - 1
+        kl = _kl(woerter[letzt])
+        return (_partizip_form(kl) or _infinitiv_form(kl)) and _klammer(woerter, letzt, teile, t - 1)
+    return False
+
+
+_EIN_WORT = frozenset({"ein", "kein", "mein", "dein", "sein", "ihr", "unser", "euer"})
+# Präpositionen mit Genitiv: ein Beiwort dahinter trägt auch -er („wegen starker Schmerzen“, „trotz heftiger Krämpfe“);
+# ein bloßer Name steht hinter ihnen nicht ohne Genitivform
+_PRAEP_GENITIV = frozenset({"wegen", "trotz", "infolge", "aufgrund", "anlässlich", "angesichts", "mangels", "mittels",
+                            "zwecks", "bezüglich", "hinsichtlich", "statt", "anstatt", "innerhalb", "außerhalb"})
+
+
+def _beiwort_stelle(woerter: list, i: int, endung: str) -> bool:
+    """Steht das gebeugte Wort i als Beiwort vor seinem Hauptwort, mit passender Endung hinter seinem Begleiter: hinter
+    Artikel bzw. Pronomenwort mit Endung oder „im/am/beim …“ schwach (-e/-en: „im linken Knie“, „die starken Schmerzen“),
+    hinter „ein/kein/sein …“ -er/-es („ein heftiger Hagelschauer“), hinter Zahl- bzw. Mengenwort -e/-en/-er („zwei starke
+    Tabletten“), hinter einer Präposition ohne Artikel nur -em/-en („bei starkem Regen“, „an starken Schmerzen“; nicht
+    hinter „seit/während/bis“, die auch einen Nebensatz einleiten), hinter einer Präposition mit Genitiv auch -er
+    („wegen starker Schmerzen“, _PRAEP_GENITIV) – auch über „sehr“ oder ein zweites solches Beiwort
+    hinweg? Ein Name steht hinter einem Begleiter nicht („die munter Tabletten“), hinter einer Präposition ohne Artikel
+    schon („mit Lauter Rücksprache halten“, „für Stille Unterlagen anfordern“): dort darum nicht die Endungen -er, -e
+    und -es, auf die viele Beiwörter auch ungebeugt enden („munter“, „heiter“)."""
+    roh = woerter[i]
+    if roh.rstrip(_RAND_RECHTS) != roh or roh.endswith(".") or i == 0 or i + 1 >= len(woerter):
+        return False
+    nach = _ohne_rand(woerter[i + 1])
+    if not nach or any(ch.isdigit() for ch in nach):
+        return False
+    if nach[:1].islower():
+        weiter = _kl(woerter[i + 1])
+        if _geschlossenes_kleinwort(weiter) or _beiwort_endung(weiter) != endung \
+                or not _kleinwort_belegt(weiter):
+            return False
+        nach2 = _ohne_rand(woerter[i + 2]) if i + 2 < len(woerter) else ""
+        if woerter[i + 1].rstrip(_RAND_RECHTS) != woerter[i + 1] or not nach2[:1].isupper():
+            return False                              # „die starken stechenden Schmerzen“
+    return _beiwort_anker(woerter, i, endung)
+
+
+def _beiwort_anker(woerter: list, i: int, endung: str, tiefe: int = 0) -> bool:
+    """Der Begleiter vor dem Beiwort i (Endung wie bei _beiwort_stelle), auch über „sehr“ oder ein Beiwort hinweg."""
+    if i == 0:
+        return False
+    vor_roh = woerter[i - 1]
+    if vor_roh.rstrip(_RAND_RECHTS) != vor_roh or vor_roh.endswith("."):
+        return False
+    vor = _ohne_rand(vor_roh)
+    vkl = vor.casefold()
+    if vkl == "sehr" and not tiefe:
+        return _beiwort_anker(woerter, i - 1, endung, 1)
+    if vkl in _BEGLEITER_KURZ:
+        return endung in ("e", "en")
+    if vkl in _EIN_WORT:
+        return endung in ("er", "es")
+    if _BESTIMMUNGSWORT_RE.match(vor):
+        return endung in ("e", "en")
+    if vkl in _MENGENWORT or vor.isdigit():
+        return endung in ("e", "en", "er")
+    if vkl in _PRAEP_GENITIV:
+        return endung in ("em", "en", "er")         # „wegen starker Schmerzen“ (Genitiv; kein Name dahinter)
+    if (vkl in _PRAEPOSITION or vkl in _PRAEP_ZUSATZ) and vkl not in _SUBJUNKTION_ODER_PRAEPOSITION:
+        return endung in ("em", "en")
+    if vor.islower() and not tiefe and not _geschlossenes_kleinwort(vor) and _beiwort_endung(vkl) == endung \
+            and _kleinwort_belegt(vor):
+        return _beiwort_anker(woerter, i - 1, endung, 1)    # zweites Beiwort: „die starken stechenden Schmerzen“
+    return False
+
+
+def _wortart_belegt(woerter: list, i: int, teile: list) -> bool:
+    """Ist das klein geschriebene Wort i (offene Wortklasse, ohne Namenslesart) an seiner Stelle positiv als Wort seiner
+    Wortart belegt (Runde 5, V-TW5-01)? Voraussetzung ist der Wortschatz (_kleinwort_belegt; ohne Sprachmodell nie);
+    belegt nur als Verbform an der Verbzweitstelle bzw. am Ende eines Nebensatzes, als Partizip oder Infinitiv in der
+    Satzklammer oder als gebeugtes Beiwort zwischen Begleiter und Hauptwort. Ein Familienname steht an keiner dieser
+    Stellen; ein Beiwort ohne Endung („lustig“, „munter“, „still“) ist nie belegt."""
+    kern = _ohne_rand(woerter[i])
+    k = kern.rstrip(".") or kern
+    kl = k.casefold()
+    if "-" in k or not _kleinwort_belegt(k):
+        return False
+    t = next((n for n, (a, e, _konj) in enumerate(teile) if a <= i < e), None)
+    if t is None:
+        return False
+    if _verbform(kl) and (_verbzweit(woerter, i, teile, t) or _nebensatz_verb(woerter, i, teile[t], False)):
+        return True
+    if (_partizip_form(kl) or _infinitiv_form(kl)) and (
+            _klammer(woerter, i, teile, t) or _nebensatz_verb(woerter, i, teile[t], True)):
+        return True
+    endung = _beiwort_endung(kl)
+    return bool(endung) and _beiwort_stelle(woerter, i, endung)
 
 
 # Nachbesserung 11, Runde 4 (V-T8-05, Generator nb4 ohne Etikett: „Halter wurde befragt.“, „Der Halter wurde …“, „Heute
@@ -1667,6 +2198,7 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False, gesperrt: frozenset =
     „Der Halter klagt …“, „Die Kundin klagt …“; Runde 4, V-T8-05)."""
     woerter = " ".join(str(text or "").split()).split()
     klein = not any(ch.isupper() for w in woerter for ch in w)     # ganz klein geschrieben: kein Hauptwort erkennbar
+    teile = None                                                    # Satzteile (_satzteile), erst bei Bedarf
     aus = {}
     for i, roh in enumerate(woerter):
         kern = _ohne_rand(roh)
@@ -1705,21 +2237,25 @@ def gesundheit_sperrwoerter(text: str, satz: bool = False, gesperrt: frozenset =
         if k[:1].islower():
             if _partikel_vor_namen(roh, nach):
                 aus[i] = aus[i + 1] = "namen"         # „von Pfnürl“, „de Vries“, „zu Guttenberg“
-            elif kl in kennungsformen.FUNKTIONSWOERTER or kl in kennungsformen.KEIN_NAMENSWERT:
-                pass                                  # „an“, „das“, „vom“, „bitte“ (wie harmlos_belegt)
+            elif _geschlossenes_kleinwort(k):
+                pass                                  # „an“, „das“, „vom“, „wurde“, „gestern“, „bitte“ (geschlossen)
             elif namenslesart(k):
                 aus[i] = "namen"                      # „huber“ – auch mehrdeutig: „starke“, „lange“, „braun“ (P1)
-            elif kl in _GRAMMATIKWOERTER or _in_liste(k) or _gesundheit_alltag(k) or _medizinisch_belegt(k):
-                pass                                  # „wurde“, „gestern“, „unfall“, „knie“, „diabetes“
-            elif klein or (_satzanfang(vor) and not _TAG_MONAT_RE.fullmatch(_ohne_rand(vor))) \
-                    or _klein_als_hauptwort(woerter, i):
+            elif _gesundheit_alltag(k) or _medizinisch_belegt(k) or _ZEITADVERB_RE.fullmatch(kl):
+                pass                                  # „unfall“, „knie“, „diabetes“; „täglich“, „mehrfach“ (geschlossen)
+            elif not (kl in kennungsformen.KEIN_NAMENSWERT or _in_liste(k) or _gesundheit_alltag(k)
+                      or _medizinisch_belegt(k)) and (
+                    klein or (_satzanfang(vor) and not _TAG_MONAT_RE.fullmatch(_ohne_rand(vor)))
+                    or _klein_als_hauptwort(woerter, i)):
                 aus[i] = "namen"                      # „die lohmken hat“, „bei lohmken wurde“; ganz klein geschrieben
-            elif not _kleinwort_belegt(k):
-                aus[i] = None                         # „und lohmken“, „leidet gstettner“ (Runde 4, V-TW4-01/02)
+            else:
+                teile = _satzteile(woerter) if teile is None else teile
+                if not _wortart_belegt(woerter, i, teile):
+                    aus[i] = None                     # „lustig leidet“, „muss munter“, „ledig“, „und lohmken“ (Runde 5)
             continue
         # groß geschrieben
         if kl in kennungsformen.FUNKTIONSWOERTER:
-            if not _kurzwort_belegt(k, nach, vor) and (len(k) <= 3 or namenslesart(k)):
+            if not _kurzwort_belegt(k, nach, vor) and (len(k) <= 3 or namenslesart(k) or kl in _OFFEN_IN_LISTEN):
                 aus[i] = "namen"                      # „Im stürzte“, „An musste“, „waren Wir“
             continue
         if namenslesart(k):
@@ -1916,8 +2452,10 @@ def ki_zweitpruefung(dok, kontext):
                 gesundheit_sperrwoerter(ganz, ein_satz(roh), namen_dok) if unpassend and art == "gesundheit" else []
             # verworfene groß geschriebene Wörter, die auch ein Familienname sein können: nur anbieten (V-T8-04) – nur
             # mit positivem Beleg; jedes andere verworfene Wort bleibt geschwärzt (Runde 3, K1)
-            angebote = nie_frei_anbieten(roh, teile, namen_dok, sach_dok)
-            gesperrt = verworfen_geschwaerzt(roh, teile, namen_dok, sach_dok)
+            # Runde 5: das Wort an der Nachnamensstelle des Funds („Monteurin Finanzamt“) gilt als Namensstelle
+            namen_fund = namen_dok | nachnamensstelle(art, ganz)
+            angebote = nie_frei_anbieten(roh, teile, namen_fund, sach_dok)
+            gesperrt = verworfen_geschwaerzt(roh, teile, namen_fund, sach_dok)
             # ein Wort an einer Namensstelle des Dokuments, das nur Teil eines behaltenen längeren Werts ist („Kunde
             # Halter“): auch an jeder anderen Stelle geschwärzt (Runde 4, V-T8-05) – nicht im ganzen Satz bzw. Text
             namensstelle = [t for t in unbelegte_woerter(roh, teile, namen_dok) if t not in gesperrt] \

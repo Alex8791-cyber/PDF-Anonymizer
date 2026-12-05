@@ -653,8 +653,17 @@ def _schluessel(wort: str) -> str:
 
 def _bestandteile(name: str) -> list:
     """Namensbestandteile: Mindestlänge 3, keine Titel/Partikel/Anreden; Doppelnamen zusätzlich in
-    ihre Teile zerlegt ("Klein-Hoffmann" -> "Klein-Hoffmann", "Klein", "Hoffmann")."""
+    ihre Teile zerlegt ("Klein-Hoffmann" -> "Klein-Hoffmann", "Klein", "Hoffmann").
+
+    Ein Wort der Namens-Stoppliste (Rollen- und Alltagswörter: „Kollegin“, „Halter“, „Fahrer“, „Kunde“) ist kein
+    Bestandteil – außer an der Nachnamensstelle eines mehrteiligen Namens (Nachbesserung 11, Runde 5, V-TW5-02:
+    „Kollegin Halter“ vom Modell, „Anna Fahrer“ von den Regeln): dort belegt der Namensfund selbst, dass das Wort in
+    diesem Dokument ein Familienname ist (P3: auch Familienname, nie frei), und es wird wie jeder Nachname an seinen
+    übrigen Stellen weitergegeben („Rückruf: Halter bittet …“). Die Ausschlüsse der Weitergabe (Bindestrich-Wort,
+    Kalenderwort, mehrdeutiges Wort am Satzanfang ohne Personenkontext) gelten unverändert."""
     aus = []
+    nachname = _name_zerlegen(name)[1]
+    nachname_schl = _schluessel(nachname) if nachname else None
     # Position je Teil vor/nach einem Komma („Pastor, Thomas“: „Pastor“ ist dort das letzte Wort seines Teils)
     woerter = [(pos, len(teil), roh) for teil in (t.split() for t in name.split(","))
                for pos, roh in enumerate(teil)]
@@ -668,7 +677,9 @@ def _bestandteile(name: str) -> list:
             als_name = teil == t and _titelwort_ist_name(roh, pos, anzahl)
             if (tl in TITEL or rl in TITEL or rl in _NAMENSSUFFIXE) and not als_name:
                 continue
-            if tl in ANREDEN or tl in PARTIKEL or tl in NAMEN_STOPPLISTE:
+            if tl in ANREDEN or tl in PARTIKEL:
+                continue
+            if tl in NAMEN_STOPPLISTE and not (teil == t and nachname_schl and _schluessel(t) == nachname_schl):
                 continue
             if any(c.isdigit() for c in teil):
                 continue
@@ -1959,10 +1970,12 @@ def _analysiere_dokument(dok, aktive, whitelist, immer_schwaerzen, profil="hoch"
 
 
 def _person_im_text(dok) -> bool:
-    """G1-Rückfallnetz: nennt der Text des Dokuments eine Person (wissen_kontext.person_im_text)? Im Fehlerfall ja."""
+    """G1-Rückfallnetz: nennt der Text des Dokuments eine Person (wissen_kontext.person_im_text) – oder steht darin ein
+    Wort, das ein Name sein kann, auch ohne Auslöser (namenswort_im_text, V-TW5-03)? Im Fehlerfall ja."""
     from .detektoren import wissen_kontext
     try:
-        return wissen_kontext.person_im_text(dok.text or "")
+        text = dok.text or ""
+        return wissen_kontext.person_im_text(text) or wissen_kontext.namenswort_im_text(text)
     except Exception:  # im Zweifel eine Person: die Begriffe bleiben geschwärzt
         return True
 
@@ -1970,9 +1983,27 @@ def _person_im_text(dok) -> bool:
 def _personenfund(f: dict, organe) -> bool:
     """G1: belegt der Fund eine Person? Jeder Fund einer Personen-Kategorie jeder Quelle, angehakt, abgewählt oder nur
     angeboten (KI-Angebot, Namensbestandteil, Titel) – außer Organnamen eines Unternehmens (Nr. 6 eng: lesbar gelassen
-    oder nur in dessen Organzonen, organe: id() aus _nur_organnamen(alle=True))."""
+    oder nur in dessen Organzonen, organe: id() aus _nur_organnamen(alle=True)).
+    Nachbesserung 11, Runde 5 (V-TW5-03): auch eine E-Mail-Adresse, die nicht POSITIV ein Funktionspostfach ist
+    („a.wimbauer@posteo.de“ nennt eine Person; „info@…“, „kundenservice.kfz@…“ nicht – _funktionspostfach)."""
+    if f.get("kategorie") == "email":
+        return not _funktionspostfach(f.get("text") or "")
     return f.get("kategorie") in _PERSONEN_KATEGORIEN and id(f) not in organe \
         and QUELLE_ORGAN not in (f.get("quellen") or ())
+
+
+_EMAIL_AT_RE = re.compile(r"[ \t]*(?:@|[(\[{][ \t]*at[ \t]*[)\]}]|[ \t]at[ \t])[ \t]*", re.IGNORECASE)
+
+
+def _funktionspostfach(adresse: str) -> bool:
+    """V-TW5-03: ist der lokale Teil der E-Mail-Adresse POSITIV ein Funktionspostfach – jeder seiner Teile (getrennt an
+    Punkt, Binde- oder Unterstrich, Plus; Ziffern zählen nicht) steht in der geschlossenen Liste der Restrisiko-Prüfung
+    (restrisiko._FUNKTIONSPOSTFAECHER: info, service, schaden, kfz …)? Sonst nennt die Adresse eine Person."""
+    from . import restrisiko
+    liste = restrisiko._FUNKTIONSPOSTFAECHER
+    kern = re.sub(r"\d+", "", _EMAIL_AT_RE.split(adresse.strip().casefold(), 1)[0]).strip("._-+")
+    teile = [t for t in re.split(r"[._\-+]+", kern) if t]
+    return kern in liste or (bool(teile) and all(t in liste for t in teile))   # „no-reply“ ganz oder je Teil
 
 
 def _gesundheit_einordnen(funde: list, vermutet_anbieten: bool, person_text: bool = False,

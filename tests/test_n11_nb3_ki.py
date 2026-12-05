@@ -692,8 +692,11 @@ def test_k3_satz_als_kennung_sperren(satz, gesperrt, offen):
     # unbekanntes Wort ohne Begleiter (einzelner Satz): ein Name kann es sein
     ("Gesprächsnotiz: Lohmken nimmt seit dem 28.02. täglich 2 Tabletten Ibuprofen gegen die Kopfschmerzen.",
      ["Lohmken", "28.02", "2"], ["nimmt", "seit", "dem", "täglich", "Tabletten", "Ibuprofen", "Kopfschmerzen"]),
+    # Nachbesserung 11, Runde 5 (V-TW5-01): „laut“ ist auch Beiwort und Familienname (offene Wortklasse); vor einem
+    # Wort an einer Namensstelle („Arztbericht“, gesperrt) ist es nicht positiv als Präposition belegt – jetzt gesperrt
+    # (vorher offen; Schutz steigt)
     ("Die Kopfschmerzen bestehen laut Arztbericht bei Lohmken seit dem letzten Winter unverändert.",
-     ["Lohmken", "Arztbericht"], ["Kopfschmerzen", "bestehen", "laut"]),
+     ["Lohmken", "Arztbericht", "laut"], ["Kopfschmerzen", "bestehen"]),
     ("Beteiligt waren Wir und die Ärztin, die Schmerzen bestehen weiter.", ["Wir", "Ärztin", "Schmerzen"], ["die"]),
     # Gegenproben: Begleiter, Satzanfang mit Grammatikwort, Hauptwort-Endung
     ("Am Dienstag zog ein Hagelschauer über den Ort; das Carportdach ist eingedrückt.", [],
@@ -774,7 +777,9 @@ def test_k3_satz_ende_zu_ende(lms, satz, art, wert, offen):
      ["Unfall", "Depression", "festgestellt"]),
     ("Die Behandlung endete am 12.03.2026. lohmken nimmt weiter Tabletten gegen die Schmerzen.",
      ["lohmken", "12.03.2026", "Behandlung"], ["Tabletten", "Schmerzen"]),
-    ("seit dem unfall hat unsere lohmken schmerzen im knie.", ["lohmken"], ["unfall", "schmerzen", "knie"]),
+    # Nachbesserung 11, Runde 5 (V-TW5-01): ein klein geschriebenes Listenwort ohne Wortartbeweis („schmerzen“ hinter
+    # „lohmken“, ganz klein: keine Satzteile belegbar) bleibt gesperrt (vorher offen; Schutz steigt, wie dad88a5)
+    ("seit dem unfall hat unsere lohmken schmerzen im knie.", ["lohmken", "schmerzen"], ["unfall", "knie"]),
     # klein hinter Begleiter vor einem Hauptwort: ohne Beiwort-Endung kein Beiwort
     ("Seit dem Unfall hat unsere wendrock Schmerzen im Knie.", ["wendrock", "Schmerzen"], ["Unfall", "Knie"]),
     ("Gestern kam die trubeck Kundin wegen der Schmerzen im Knie.", ["trubeck"], ["Gestern", "Schmerzen", "Knie"]),

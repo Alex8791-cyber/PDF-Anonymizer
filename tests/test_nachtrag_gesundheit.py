@@ -94,11 +94,20 @@ def _geschwaerzt(text, werte):
 CODES_OHNE_KONTEXT = [
     # Gegenprobe icd_klammer_pruefer, gu07_codes und E2E g07a–c: Baureihe, Gerät, Störung, Raum, Tarif, Objekt
     ("Fahrzeug: BMW 320d Touring (G21), Erstzulassung 03/2021, Kilometerstand 48.200", "G21"),
-    ("Vorschaden am BMW 118i (F40): Kratzer an der Heckklappe, Reparatur 1.240 EUR", "F40"),
+    ("Vorschaden am BMW 118i (F40): Delle an der Heckklappe, Reparatur 1.240 EUR", "F40"),
     ("Die Wärmepumpe zeigte die Störung (E45), der Kundendienst kommt am Montag.", "E45"),
     ("Gestohlen wurde ein Fernseher Samsung QE65 (Q80), Kaufpreis 1.199 EUR, Rechnung liegt bei.", "Q80"),
     ("Wasserschaden im Besprechungsraum (B12) des Erdgeschosses, Trocknung beauftragt.", "B12"),
     ("Ihr Tarif Komfort (T30) erstattet Brillen bis 300 EUR.", "T30"),
+    ("Objektbeschreibung Betriebsgebäude\nHalle (H12) mit Brandmeldeanlage, Büro (B07) im "
+     "Obergeschoss\nLagerplatz (A30) unbewacht, Zaunhöhe 2,20 m", "H12"),
+]
+
+CODES_OHNE_KONTEXT_MOEGLICHER_NAME = [
+    # Nachbesserung 11, Runde 5 (V-TW5-03): ein Wort, das nicht positiv kein Name ist – „Kratzer“ (Familienname der
+    # Wissensbasis), „Gewerbepark“, „Sprinkleranlage“, „Außenlager“ (Bestimmungswort nicht im Wortschatz) –, kann eine
+    # Person nennen: geschwärzt (vorher angeboten; Schutz steigt, wie dad88a5). Belegte Fassungen oben bleiben angeboten.
+    ("Vorschaden am BMW 118i (F40): Kratzer an der Heckklappe, Reparatur 1.240 EUR", "F40"),
     ("Objektbeschreibung Betriebsgebäude Gewerbepark Süd\nHalle (H12) mit Sprinkleranlage, Büro (B07) im "
      "Obergeschoss\nAußenlager (A30) unbewacht, Zaunhöhe 2,20 m", "H12"),
 ]
@@ -120,6 +129,11 @@ def test_gu07_code_ohne_gesundheitskontext_angeboten(text, code):
 
 @pytest.mark.parametrize("text, code", CODES_OHNE_KONTEXT_MIT_PERSON)
 def test_gu07_code_ohne_gesundheitskontext_bei_person_geschwaerzt(text, code):
+    _geschwaerzt(text, [code])
+
+
+@pytest.mark.parametrize("text, code", CODES_OHNE_KONTEXT_MOEGLICHER_NAME)
+def test_gu07_code_ohne_gesundheitskontext_bei_moeglichem_namen_geschwaerzt(text, code):
     _geschwaerzt(text, [code])
 
 

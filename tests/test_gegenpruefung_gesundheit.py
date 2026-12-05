@@ -426,13 +426,27 @@ def test_gu06_gegenprobe_organ_ist_auch_kundin():
     assert _zustand(text, "Physiotherapie") == "geschwaerzt", _funde(text)
 
 
+def _produktinformation(ausschluss):
+    return ("Produktinformationsblatt Krankentagegeldversicherung Tarif KT\nWas ist versichert?\n"
+            "Verdienstausfall bei Arbeitsunfähigkeit infolge Krankheit oder Unfall.\nWas ist nicht versichert?\n"
+            f"- Arbeitsunfähigkeit wegen {ausschluss},\n"
+            "- Kur- und Sanatoriumsbehandlung sowie Rehabilitationsmaßnahmen,\n"
+            "- Arbeitsunfähigkeit während Mutterschutz und Schwangerschaft.\n"
+            "Wartezeiten: allgemein drei Monate, für Psychotherapie, Entbindung\nund Zahnbehandlung acht Monate.")
+
+
+def test_gu06_produktinformation_mit_moeglichem_namen_geschwaerzt():
+    """Nachbesserung 11, Runde 5 (V-TW5-03): „Sucht“ mitten im Satz (klein häufiger: „sucht“) und das unbekannte
+    „Entziehungskuren“ sind nicht positiv kein Name – das Dokument kann eine Person nennen, die Begriffe werden
+    geschwärzt (vorher angeboten; Schutz steigt, wie dad88a5). Dasselbe Blatt mit belegten Wörtern bleibt angeboten
+    (test_gu06_bedingungen_und_produktinformation_angeboten)."""
+    text = _produktinformation("Sucht und Entziehungskuren")
+    for wert in ("Schwangerschaft", "Psychotherapie", "Entbindung"):
+        assert _zustand(text, wert) == "geschwaerzt", (wert, _gesundheit(_funde(text)))
+
+
 @pytest.mark.parametrize("text, werte", [
-    ("Produktinformationsblatt Krankentagegeldversicherung Tarif KT\nWas ist versichert?\n"
-     "Verdienstausfall bei Arbeitsunfähigkeit infolge Krankheit oder Unfall.\nWas ist nicht versichert?\n"
-     "- Arbeitsunfähigkeit wegen Sucht und Entziehungskuren,\n"
-     "- Kur- und Sanatoriumsbehandlung sowie Rehabilitationsmaßnahmen,\n"
-     "- Arbeitsunfähigkeit während Mutterschutz und Schwangerschaft.\n"
-     "Wartezeiten: allgemein drei Monate, für Psychotherapie, Entbindung\nund Zahnbehandlung acht Monate.",
+    (_produktinformation("Suchterkrankungen und Entzugsbehandlungen"),
      ["Schwangerschaft", "Psychotherapie", "Entbindung"]),
     ("§ 2 Leistungsvoraussetzungen\nWer sechs Monate ununterbrochen krankgeschrieben ist, etwa nach einem "
      "Bandscheibenvorfall oder einer Depression, erhält die Rente.", ["Bandscheibenvorfall", "Depression"]),
@@ -467,7 +481,7 @@ def test_gu06_gegenprobe_titel_wie_bedingungen_mit_namen(name):
 @pytest.mark.parametrize("text, wert", [
     ("Fahrzeug: BMW 320d Touring (G21), Erstzulassung 03/2021, Kilometerstand 48.200", "G21"),
     ("Fahrzeug: BMW 520d Limousine (G30), Leasingvertrag bis 2027", "G30"),
-    ("Vorschaden am BMW 118i (F40): Kratzer an der Heckklappe, Reparatur 1.240 EUR", "F40"),
+    ("Vorschaden am BMW 118i (F40): Delle an der Heckklappe, Reparatur 1.240 EUR", "F40"),
     ("Gestohlen wurde ein Fernseher Samsung QE65 (Q80), Kaufpreis 1.199 EUR.", "Q80"),
     ("Die Wärmepumpe zeigte die Störung (E45), der Kundendienst kommt am Montag.", "E45"),
     ("Wasserschaden im Besprechungsraum (B12) des Erdgeschosses, Trocknung beauftragt.", "B12"),
@@ -476,6 +490,14 @@ def test_gu06_gegenprobe_titel_wie_bedingungen_mit_namen(name):
 def test_gu07_code_in_klammern_ohne_gesundheitsbezug_angeboten(text, wert):
     assert _zustand(text, wert) == "angeboten", _funde(text)
     assert _zustand(text, wert, "maximal") == "geschwaerzt"
+
+
+def test_gu07_code_neben_moeglichem_namen_geschwaerzt():
+    """Nachbesserung 11, Runde 5 (V-TW5-03): „Kratzer“ ist auch ein Familienname der Wissensbasis und steht nicht an
+    einer Sachstelle – das Dokument kann eine Person nennen, der Code wird geschwärzt (vorher angeboten; Schutz steigt,
+    wie dad88a5). Mit „Delle“ bleibt er angeboten (oben)."""
+    text = "Vorschaden am BMW 118i (F40): Kratzer an der Heckklappe, Reparatur 1.240 EUR"
+    assert _zustand(text, "F40") == "geschwaerzt", _funde(text)
 
 
 # Nachbesserung 11, Runde 4 (V-TW4-03): nur ohne Person im Dokument angeboten; im Brief an eine genannte Person bleibt
