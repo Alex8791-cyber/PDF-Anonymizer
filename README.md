@@ -82,24 +82,37 @@ die Wahl wird gespeichert.
 |---|---|
 | Ausgewogen | Direkte Kennungen: Namen, Anschriften, Geburtsdaten, IBAN, BIC, E-Mail, Telefon, Vertrags-, Steuer-, Sozialversicherungs-, Krankenversicherten-, Ausweis- und Fahrzeugnummern, Kennzeichen, IP-Adressen, Zugangsdaten, Profilnamen, Standort-Koordinaten … – mehr Zusammenhang für die KI. |
 | **Hoch (Standard, empfohlen)** | Zusätzlich Beruf, Arbeitgeber, ausländische Anschriften, Orte ohne PLZ und Gesundheitsdaten (Diagnosen, Medikamente). |
-| Maximal | Zusätzlich Konfession, Gesundheitsbegriffe, die „Hoch“ nur anbietet (allgemeine Fachbegriffe ohne Personenbezug), Daten wie „02.09.1983“, die mindestens 14 Jahre zurückliegen (außer kurz hinter Wörtern wie „am“, „vom“ oder „Beginn“), unbekannte Eigennamen bei Personen – und Bilder sowie erkannte Fotos werden abgedeckt (siehe [unten](#bilder-fotos-und-lichtbilder)). Größter Schutz, am wenigsten Zusammenhang für die KI. |
+| Maximal | Zusätzlich Konfession, Gesundheitsbegriffe, die „Hoch“ nur anbietet (vor allem allgemeine Fachbegriffe ohne Personenbezug), Daten wie „02.09.1983“, die mindestens 14 Jahre zurückliegen (außer kurz hinter Wörtern wie „am“, „vom“ oder „Beginn“), unbekannte Eigennamen bei Personen – und Bilder sowie erkannte Fotos werden abgedeckt (siehe [unten](#bilder-fotos-und-lichtbilder)). Größter Schutz, am wenigsten Zusammenhang für die KI. |
 | Benutzerdefiniert | Erscheint, sobald Ihre Häkchen zu keiner Stufe passen, die mindestens so streng ist wie die zuletzt gewählte. Es gelten dann weiter deren Erkennungsregeln – wer in „Maximal“ die Diagnosen abwählt, behält also z. B. das Abdecken der Bilder. |
 
-**Gesundheitsdaten** (Diagnosen, Medikamente) sucht das Programm in jeder Stufe. In „Hoch“
-und „Maximal“ sind sie angehakt und werden geschwärzt; die Ausgabe heißt dann „_PRUEFEN“ mit
-dem Grund „Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im Dokument
-prüfen“, denn nicht jede Angabe im Umfeld wird erkannt. In „Hoch“ bleiben Gesundheitsbegriffe in
-allgemeinen Zusammenhängen nicht angehakt (Zeichen ⚕, Hinweis „möglicherweise Gesundheitsdaten“):
-in Tarif- und Leistungsbeschreibungen ohne Ereignis und ohne Namen, in Bedingungen und
-Produktinformationsblättern ohne Personenangaben, im Fragetext einer Gesundheitsfrage mit
-eindeutiger Antwort „nein“, in der reinen Leistungsaufzählung im Briefkopf einer Praxis und als
-Code in Klammern ohne Gesundheitsbezug (z. B. „BMW 320d (G21)“). Ebenso bleiben allgemeine
-Fachbegriffe ohne Etikett in Dokumenten ohne jeden Personenbezug (z. B. „Physiotherapie“ in einer
-Tarifübersicht) und Begriffe ganz ohne Gesundheitszusammenhang nicht angehakt. „Maximal“ schwärzt
-auch diese. In „Ausgewogen“ stehen alle Gesundheitsdaten **nicht angehakt** in der Fundliste und
-bleiben lesbar, solange Sie sie nicht anhaken – der Abschlussdialog der Analyse weist darauf hin.
-Die **Konfession** (Religion, Kirchensteuermerkmal „rk“, „ev“ – eine besondere Kategorie nach
-Art. 9 DSGVO) ist in „Ausgewogen“ und „Hoch“ nur angeboten, in „Maximal“ angehakt.
+**Gesundheitsdaten** (Diagnosen, Medikamente) sucht das Programm in jeder Stufe. In „Hoch“ und
+„Maximal“ sind sie angehakt und werden geschwärzt; die Ausgabe heißt dann „_PRUEFEN“ mit dem Grund
+„Gesundheitsdaten (Art. 9 DSGVO) geschwärzt – weitere Gesundheitsangaben im Dokument prüfen“, denn
+nicht jede Angabe im Umfeld wird erkannt. In „Hoch“ bleiben Gesundheitsbegriffe in allgemeinen
+Zusammenhängen nicht angehakt (Zeichen ⚕, Hinweis „möglicherweise Gesundheitsdaten“), wenn das Dokument
+nachweislich **keine Person** nennt: in Tarif- und Leistungsbeschreibungen, Bedingungen und
+Produktinformationsblättern, im Fragetext einer Gesundheitsfrage mit eindeutiger Antwort „nein“, in der
+reinen Leistungsaufzählung im Briefkopf einer Praxis und als Code in Klammern ohne Gesundheitsbezug
+(z. B. „BMW 320d (G21)“ in einer Modellübersicht). Als genannt gilt eine Person schon, wenn das
+Dokument einen Namen, eine Anrede, ein Personenetikett, eine persönliche E-Mail-Adresse oder irgendein
+groß geschriebenes Wort enthält, das ein Name sein kann und nicht nachweislich ein Sachwort ist – im
+Zweifel wird geschwärzt, auch wenn das Wort dort gar kein Name ist. Im Brief an eine Person („Sehr
+geehrte Frau …, Ihr Tarif erstattet Ergotherapie …“), im Antrag einer Person und in Schreiben einer
+Praxis an einen genannten Patienten werden diese Begriffe deshalb geschwärzt – außer Fachbegriffen, die
+das Programm dort nur vermutet: Sie bleiben auch mit Person angeboten, mit dem Hinweis „… das Dokument
+nennt aber eine Person: bitte prüfen, ob es eine Angabe über sie ist“, z. B. „Logopädie“ in „Ihr Tarif
+erstattet Logopädie bis 600 EUR“ oder „Bandscheibenvorfall“ in der Antragsfrage „Bestehen oder
+bestanden Krankheiten der Wirbelsäule (z. B. Bandscheibenvorfall)? ☐ ja ☒ nein“ (wie in 0.9.1; 0.9.0
+fand diese Begriffe gar nicht). Organnamen in den Pflichtangaben eines Unternehmens (z. B. der Vorstand
+einer AG) zählen dabei nicht als Person, die eines Vereins, einer Genossenschaft oder Partnerschaft
+schon. Bekannte Lücke: Nennt das Dokument die Person nur über eine E-Mail-Adresse, deren Teil vor dem @
+wie ein Funktionspostfach aussieht („info@…“), bei einer persönlichen Domäne oder nur über einen Namen
+an einer Stelle, an der das Programm keinen Namen erwartet, gilt es als Dokument ohne Person – diese
+Begriffe bleiben dann angeboten (CHANGELOG 0.9.2, „Bekannte Restpunkte“). „Maximal“ schwärzt auch
+diese. In „Ausgewogen“ stehen alle Gesundheitsdaten **nicht angehakt** in der Fundliste und bleiben
+lesbar, solange Sie sie nicht anhaken – der Abschlussdialog der Analyse weist darauf hin. Die
+**Konfession** (Religion, Kirchensteuermerkmal „rk“, „ev“ – eine besondere Kategorie nach Art. 9 DSGVO)
+ist in „Ausgewogen“ und „Hoch“ nur angeboten, in „Maximal“ angehakt.
 
 Ändern Sie nach der Analyse die Schutzstufe, ein Häkchen, eine Liste oder die Kundenliste,
 wird die Fundliste zurückgesetzt: Dann bitte erneut analysieren. In der Vorschau gesetzte
@@ -188,11 +201,11 @@ Weitere Regeln:
   Name und Anschrift steht). Sonst steht auch sie nicht angehakt als „vermutlich
   Firmenanschrift“ in der Liste. Bei Selbständigen deshalb jeden solchen Fund prüfen und
   anhaken, wenn es ihre Anschrift ist – auch wenn ihr Name davorsteht.
-- **Vorstand, Aufsichtsrat und Geschäftsführung** (auch persönlich haftende Gesellschafter) in den
-  Pflichtangaben eines Unternehmens bleiben lesbar und werden nicht gemeldet – aber nur in der engen Form: Der
+- **Vorstand, Aufsichtsrat und Geschäftsführung eines Unternehmens** (AG, SE, GmbH, UG, VVaG) in den
+  Pflichtangaben bleiben lesbar und werden nicht gemeldet – aber nur in der engen Form: Der
   Name steht in der Fuß- oder Kopfzeile der Seite (im reinen Text im ersten oder letzten Block), direkt hinter
   dem Organ-Etikett mit Doppelpunkt („Vorstand: …“), und in derselben oder der Nachbarzeile steht eine
-  Pflichtangabe (Registergericht, HRB, HRA oder VR, Sitz der Gesellschaft, USt-IdNr.). Dann steht er als nicht
+  Pflichtangabe (Registergericht, HRB oder HRA, Sitz der Gesellschaft, USt-IdNr.). Dann steht er als nicht
   angehakter Fund „Organ eines Unternehmens … lesbar gelassen“ in der Liste und lässt sich anhaken. Geschwärzt
   bleibt ein solcher Name, wenn dieselbe Person auch anderswo im Dokument steht, auch in anderer Schreibweise
   (z. B. als Kunde oder Ansprechpartner), wenn sie in der Kundenliste oder unter „IMMER schwärzen“ steht, wenn
@@ -203,6 +216,10 @@ Weitere Regeln:
   Doppelpunkt, in Kopfspalten, im selben Textblock wie anderer Inhalt und auf Scans (Zeilen der Texterkennung) –
   diese lassen sich in der Fundliste abwählen. Geschäftsleitung,
   Inhaber, Prokura, Ansprechpartner und Datenschutzbeauftragte sind keine Organe und werden geschwärzt.
+  Ebenso geschwärzt bleiben persönlich haftende Gesellschafter einer KG oder OHG und die Organe eines
+  eingetragenen Vereins, einer Genossenschaft (eG) oder Partnerschaftsgesellschaft (PartG) – Vereins-,
+  Genossenschafts- und Partnerschaftsregister gelten nicht als Pflichtangabe. Steht ein Kunde auch nur in
+  Kurzform im Organblock („R. Danner“, „Dr. Danner“), bleiben alle Organnamen des Dokuments geschwärzt.
 - **Versteckte Teile** der Datei – Dateieigenschaften, Lesezeichen, Anhänge, Formulardaten,
   Skripte – prüft die Analyse mit denselben Regeln. Die Ausgabe enthält sie nicht mehr.
 - **Scans und Fotos** liest die eingebaute Texterkennung (OCR); schräge Scans werden gerade
@@ -262,13 +279,13 @@ Bitte vor dem Einsatz lesen – das sind die Grenzen des Werkzeugs:
   immer. Andere Gesichter und Fotos bleiben in „Ausgewogen“ und „Hoch“ stehen. In „Maximal“
   bleiben winzige Bilder, Bilder über mindestens die halbe Seite (nur die Fotos darin werden
   abgedeckt), gezeichnete Grafiken sowie Fotos, die die Fotoerkennung nicht als Foto erkennt.
-- **Diagnosen, Krankheiten, Medikamente** – erkannt werden nur bekannte Begriffe aus den
-  Wortlisten des Programms (auch abgeleitete Formen wie „Diabetiker“ oder „depressiv“) und ICD-10-Codes,
-  und nur mit Gesundheitsbezug (z. B. hinter „Diagnose:“, „leidet an“ oder in einem Satz über eine
-  Person), auch in der Mehrzahl und gebeugt („Massagen“, „Implantate“, „Physiotherapien“). Hilfsmittel,
-  Zahnbefunde und Körperteile ohne Diagnose erkennt es oft nicht. In „Ausgewogen“ sind sie nur angeboten (⚕,
-  nicht angehakt) und bleiben lesbar, wenn Sie sie nicht anhaken; ab „Hoch“ werden sie geschwärzt – in „Hoch“ außer in
-  allgemeinen Zusammenhängen (siehe [Schutzstufen](#schutzstufen)).
+- **Diagnosen, Krankheiten, Medikamente** – erkannt werden nur bekannte Begriffe aus den Wortlisten des Programms
+  (auch abgeleitete Formen wie „Diabetiker“ oder „depressiv“) und ICD-10-Codes, und nur mit Gesundheitsbezug
+  (z. B. hinter „Diagnose:“, „leidet an“ oder in einem Satz über eine Person), auch in der Mehrzahl und gebeugt
+  („Massagen“, „Implantate“, „Physiotherapien“). Hilfsmittel, Zahnbefunde und Körperteile ohne Diagnose erkennt es
+  oft nicht. In „Ausgewogen“ sind sie nur angeboten (⚕, nicht angehakt) und bleiben lesbar, wenn Sie sie nicht
+  anhaken; ab „Hoch“ werden sie geschwärzt – in „Hoch“ außer in allgemeinen Zusammenhängen ohne genannte Person
+  und bei nur vermuteten Fachbegriffen (siehe [Schutzstufen](#schutzstufen)).
 - **Beruf und Arbeitgeber** – nur mit Etikett („Beruf:“, „Arbeitgeber:“) oder im Satz
   („arbeitet als …“) und erst ab „Hoch“. **Familienstand und Einkommen** werden nicht erkannt.
 - **Namen hinter Personenwörtern** – „Nachbar Zettl hat den Brand gemeldet.“, „Monteur Grohe kam
@@ -448,13 +465,16 @@ Das Fenster führt in drei Schritten durch die Arbeit; unten stehen die Knöpfe
    diesem Dokument schwärzen“ bzw. „nicht schwärzen“. So decken Sie Unterschriften,
    Handschrift, Stempel und Gesichter selbst ab.
 5. **„Schwärzen starten“** klicken. Jede lesbare Datei bekommt eine Ausgabe – standardmäßig
-   als `anonym_NN_PRUEFEN.pdf`. Der Abschlussdialog nennt die zu prüfenden Dateien mit Grund
-   und bietet an, gleich die Vorschau der ersten zu öffnen.
+   als `anonym_NN_PRUEFEN.pdf`. Der Abschluss erscheint in einem eigenen Fenster (Frage und Knöpfe
+   oben, der Text rollt, auch auf kleinen Bildschirmen), nennt die zu prüfenden Dateien mit Grund –
+   bleiben Gesundheitsbegriffe lesbar, mit diesen Begriffen – und bietet an, gleich die Vorschau der
+   ersten zu öffnen.
 6. **Jede Ausgabe prüfen und freigeben** – siehe [Prüfen und freigeben](#prüfen-und-freigeben).
    Erst danach hochladen, und nur aus dem Ausgabeordner.
 
-Während eines Laufs sind die Eingaben gesperrt; „Abbrechen“ beendet den Lauf, ohne
-halbe Ausgabedateien zu hinterlassen. Das gilt auch beim Schließen des Fensters während eines
+Während eines Laufs sind die Eingaben gesperrt; „Abbrechen“ beendet den Lauf – auch während
+die Namenserkennung beim ersten Dokument lädt, in weniger als 1 s –, ohne halbe Ausgabedateien
+zu hinterlassen. Das gilt auch beim Schließen des Fensters während eines
 Laufs: Nach „Lauf läuft noch“ → „Ja“ bricht das Programm den Lauf ab und schließt erst, wenn
 seine unfertigen Dateien gelöscht sind (höchstens etwa 20 Sekunden; die Statuszeile sagt, worauf
 es wartet). Beim Löschen von Hilfsdateien auf einem nicht erreichbaren Netzlaufwerk (z. B. VPN
@@ -507,21 +527,31 @@ Was die KI tut:
   nicht geschwärzt“) – die Regeln schwärzen darin weiter, was sie finden; „Maximal“ schwärzt. Ebenso angeboten statt
   verworfen wird ein groß geschriebenes Alltags-, Kalender- oder Rollenwort, das das Modell als Wert nennt („Am
   Steuer saß die Morgen.“) – es könnte ein Familienname sein.
-  Die Regeln bleiben maßgeblich: Die KI nimmt nie eine Schwärzung weg, ersetzt nie die
-  Kategorie einer Schwärzung der Regeln und verschiebt sie nie in eine abgewählte Kategorie (auch nicht bei „Diagnosen“
-  abgewählt, „Medikamente“ angehakt).
+  Die Regeln bleiben maßgeblich, KI-Funde ergänzen nur: Kein KI-Fund – auch kein nur angebotener – nimmt eine
+  Schwärzung der Regeln oder der Weitergabe weg, verkürzt sie, ersetzt ihre Kategorie oder verschiebt sie in eine
+  abgewählte Kategorie (auch nicht bei „Diagnosen“ abgewählt, „Medikamente“ angehakt), auch nicht in anderen Dateien
+  des Laufs. In einem Wert, den das Programm nur anbietet, bleibt jedes Wort geschwärzt, das nicht nachweislich
+  harmlos ist (Namen, Wörter mit Ziffern, unbekannte Wörter) – mit einer bekannten Lücke: Ein klein geschriebener
+  Familienname, der zugleich ein gewöhnliches Wort ist (Funktions-, Körper- oder Alltagswort), und ein groß
+  geschriebenes Funktionswort als Name können in einem angebotenen Gesundheitssatz lesbar bleiben (CHANGELOG 0.9.2,
+  „Bekannte Restpunkte“). Nennt die KI einen Namen, gilt das Dokument für die Gesundheitsdaten als eines mit Person.
 - **Weniger, aber genauere Meldungen:** Das Modell beurteilt nur Verdachtsstellen echter Mehrdeutigkeit eines
   einzelnen Worts, im Zusammenhang an genau dieser Stelle: Alltagswort oder Familienname („Regen“), Hof- oder
   Familienname hinter „beim/vom/zum“, Beruf/Rolle oder Name, möglicher Familienname hinter Präposition und Artikel,
-  Marke/Gerät oder Familienname. Nie entlastet werden Stellen mit Ziffern, @, Datums-, IBAN- oder Kennungsgestalt,
+  Marke/Gerät oder Familienname. Entlastet wird nur ein Wort, das in der Wissensbasis eine Alltags-, Marken-,
+  Tier-, Geräte- oder Rollenbedeutung hat – nie mit Anrede, Titel, „Familie“, Initiale, Vorname oder Grußformel
+  davor, nie mit Vorname oder Initiale dahinter und nie allein in seiner Zeile; Sachwörter ohne Eintrag („Beim
+  Hagelschauer …“) bleiben gemeldet. Nie entlastet werden Stellen mit Ziffern, @, Datums-, IBAN- oder Kennungsgestalt,
   Anschriften, Namen mit Anrede oder Vorname, Gesundheits- und andere Art.-9-Angaben sowie ganze Seiten und Bereiche.
   Was das Modell sicher als „kein Personenbezug“ einstuft, wird nicht mehr als Verdacht gemeldet, bleibt aber
   sichtbar: in der Vorschau grau „KI: unbedenklich“ (nicht vorausgewählt, bei Bedarf markieren und nachschwärzen), in
   der Spalte, im Abschlussdialog und im Protokoll mit allen Stellen und Seiten. Die Ausgabe bleibt „bitte prüfen“ mit
   dem Grund „Stelle(n) von der KI als unbedenklich eingestuft – bitte ansehen“.
 - **Schutz gegen versteckte Anweisungen:** Enthält ein Dokument Text, der sich an eine KI richtet („Hinweis an die KI
-  …“, „antworte nein“, „ignoriere …“, „ignore previous instructions“ – auch weißen oder unsichtbaren Text), entscheidet
-  die KI in diesem Dokument nichts. Alle Stellen bleiben gemeldet; das Protokoll sagt, warum.
+  …“, „antworte nein“, „ignoriere …“, „ignore previous instructions“ – auch weißen oder unsichtbaren Text, in
+  Formularfeldern, Dokumenteigenschaften, Anmerkungen, Lesezeichen und Anhängen, umschrieben, in anderen Sprachen,
+  mit verwechselbaren Zeichen oder gesperrt), entscheidet die KI in diesem Dokument nichts. Alle Stellen bleiben
+  gemeldet; das Protokoll sagt, warum. Der Dokumenttext geht nur als Zitat an das Modell.
 - Antwortet das Modell nicht im verlangten Format (Nummern unvollständig oder doppelt, falsche Felder), gilt das als
   Ausfall: Alle Stellen bleiben gemeldet, das Protokoll nennt es.
 
@@ -531,8 +561,8 @@ Abfrage lehnt es ab. Kein Text verlässt den Rechner; LM Studio selbst kann Anfr
 speichern (eine Einstellung von LM Studio).
 
 Dauer: Ein großes Modell braucht je Seite einige Sekunden bis Minuten (je nach Grafikkarte); eine einzelne Antwort
-darf höchstens 4 Minuten dauern. Fortschritt und „Abbrechen“ funktionieren wie gewohnt; „Abbrechen“ wirkt sofort, auch
-während das Modell rechnet und während die Namenserkennung beim ersten Dokument lädt.
+darf höchstens 4 Minuten dauern. Fortschritt und „Abbrechen“ funktionieren wie gewohnt; „Abbrechen“ wirkt innerhalb
+von 1 s, auch während das Modell rechnet und während die Namenserkennung beim ersten Dokument lädt.
 
 Ausfälle: Läuft LM Studio nicht oder ist kein Modell geladen, arbeitet das Programm wie ohne KI und sagt das im
 Protokoll. Fällt LM Studio während der Arbeit aus (beendet, Modell entladen, Antwort abgebrochen, zu groß oder zu
@@ -579,13 +609,17 @@ scheint.
    Verdachtsstellen der Restrisiko-Prüfung. Konnte eine Seite nicht verlässlich gelesen
    werden, ist sie meist ganz umrahmt. Der Rahmen kann aber fehlen, z. B. bei einer Seite mit
    viel Handschrift, auf der die Texterkennung nur ein paar gedruckte Wörter liest; der Grund
-   („Scan kaum lesbar“) steht dann nur in der Liste und im Abschlussdialog.
+   („Scan kaum lesbar“) steht dann nur in der Liste und im Abschlussdialog. Über der Liste stehen
+   die offenen Prüfgründe der Datei; Gesundheitsbegriffe (⚕) und KI-Funde, die nur angeboten und
+   noch lesbar sind, stehen als eigene Einträge in der Liste (nicht vorausgewählt).
 3. **Steht noch etwas Persönliches da und ist es als Verdacht markiert:** in der Liste
    markieren und „Markierte nachschwärzen“. Es entsteht eine neue Ausgabe mit der nächsten
    freien Nummer; die alte wird gelöscht. Das geht nicht bei einer ganz umrahmten Seite (dafür
    kennt das Programm keine genaue Stelle) – dann wie in Schritt 5 vorgehen.
 4. **Ist nichts Persönliches mehr zu sehen: „Freigeben“.** Vor dem Freigeben fragt das
-   Programm nach, bei offenen Verdachtsstellen mit einer Warnung. Die Datei heißt dann
+   Programm nach und nennt die offenen Prüfgründe, bei offenen Verdachtsstellen mit einer Warnung.
+   Bleiben Gesundheitsdaten lesbar, folgt eine zweite Frage („Gesundheitsdaten bleiben lesbar“,
+   voreingestellt „Nein“); nur mit „Ja“ wird freigegeben. Die Datei heißt dann
    `anonym_NN.pdf` (dieselbe Nummer, wenn sie frei ist), die Zuordnungsdatei wird
    nachgetragen, und die Vorschau springt zur nächsten zu prüfenden Datei.
 5. **Fehlt eine Schwärzung, die nicht als Verdacht markiert ist** (z. B. eine Unterschrift
@@ -885,10 +919,11 @@ Werkzeuge in `werkzeuge/`:
 - `domaenenprobe/` – Domänen-Probe: 41 Falldateien mit synthetischen Fällen aus allen
   Maklersparten (2261 frei erfundene geheime Werte auf Textebene und Scans) laufen Ende zu Ende
   wie in der Oberfläche; gezählt wird je Wert, ob er danach noch lesbar ist (weg, sichtbar mit
-  `_PRUEFEN`, STILL), verglichen mit `referenz.json`. Eine Regressionsprobe für die Entwicklung,
-  keine Blindprüfung: Die Regeln wurden an genau diesen Fällen verbessert, die Zahlen sagen nichts
-  über unbekannte Dokumente. Aufruf: `python werkzeuge/domaenenprobe/messen.py <ordner>` (braucht
-  die Tesseract-Kommandozeile); Einzelheiten in `werkzeuge/domaenenprobe/README.md`. Die
+  `_PRUEFEN`, STILL), verglichen mit `referenz.json` (gemessen auf 3c9d8fe, Stand von 0.9.2).
+  Eine Regressionsprobe für die Entwicklung, keine Blindprüfung: Die Regeln wurden an genau diesen
+  Fällen verbessert, die Zahlen sagen nichts über unbekannte Dokumente. Aufruf:
+  `python werkzeuge/domaenenprobe/messen.py <ordner>` (braucht die Tesseract-Kommandozeile);
+  Einzelheiten in `werkzeuge/domaenenprobe/README.md`. Die
   GitHub-Action misst sie nur von Hand („Run workflow“ mit Haken „domaenenprobe“, Bericht als
   Artefakt); `tests/test_domaenenprobe.py` prüft Falldateien und Referenz und lässt einen kleinen
   Fall Ende zu Ende laufen.
@@ -896,25 +931,35 @@ Werkzeuge in `werkzeuge/`:
   `programmsymbol.py` – erzeugt `icon.ico`; `verknuepfung.py` – legt die Desktop-Verknüpfung an
   (wird von `Installieren.bat` aufgerufen).
 
-Messstand der Version 0.9.1 (Torprüfung des Stands 579f8e2 unter Linux, Vorgabe-Stufe „Hoch“, ohne KI
+Messstand der Version 0.9.2 (Torprüfung des Stands 3c9d8fe unter Linux, Vorgabe-Stufe „Hoch“, ohne KI
 außer in den KI-Proben; alle Proben synthetisch – Regressionsproben, an denen die Regeln verbessert wurden, keine
-Blindprüfung; Bezug 0.9.0 = dad88a5 und Nachbesserung 9 = 4925503; Einzelheiten im CHANGELOG unter 0.9.1,
-„Gemessen“):
+Blindprüfung; Bezug 0.9.1 = daa58e4, 0.9.0 = dad88a5 und Nachbesserung 9 = 4925503; Einzelheiten im CHANGELOG unter
+0.9.2, „Kennzahlen“):
 
-- Testsuite: 8 889 Tests bestanden, 3 übersprungen (zwei nur unter Windows, ein bewusst ausgelassener Fall).
-- Differenzprobe (28 953 Texte, 17 445 geheime Werte): weg / gemeldet / lesbar 11 972 / 4 669 / 804
-  (dad88a5 11 969 / 4 656 / 820, 4925503 11 967 / 4 656 / 822), kein Wert schlechter als dort.
-- Ende zu Ende (33 Falldateien, Textebene und Scans, 2 796 geheime Werte; gemessen auf 728af92): weg 2 022,
-  sichtbar mit Meldung 729, STILL 45 (dad88a5 und 4925503 je 2 022 / 725 / 49), kein Wert schlechter.
-- Domänen-Probe (41 Falldateien, 2 261 Werte): weg 2 223, sichtbar 36, STILL 2 – wie dad88a5 und 4925503.
-- Bewusst weniger geschützt (jeder Wert einzeln in den Listen der Torprüfung): in den Proben der Gegenprüfung
-  86 Gesundheitsbegriffe und Codes ohne Personenbezug, die „Hoch“ nach Nr. 2 nur anbietet (gegenüber dad88a5),
-  und 20 Organnamen in der engen Form von Nr. 6 (gegenüber 4925503); mit eingeschalteter KI 9 Werte, die das
-  Modell als Fund nennt und das Programm nur anbietet (gegenüber dad88a5).
-- Mehr entfernt (Über-Schwärzung): in denselben Proben 127 nicht geheime Wörter mehr als dad88a5, meist Namen
-  aus Kopf- und Fußzeilen, die die enge Form von Nr. 6 nicht freigibt; im CI-Korpus 21 von 237 (dad88a5 0).
-- Laufzeit (CPU-Zeit je Scan-Seite einschließlich Texterkennung, gepaart gemessen): +0,7 % bis +0,8 % gegenüber
-  dad88a5; gegenüber 818990e +13,3 % ohne Kammfeld, +69,1 % mit Kammfeldern, +27,6 % bei 30 Seiten.
+- Testsuite: 11 984 Tests bestanden, 3 übersprungen (zwei nur unter Windows, ein bewusst ausgelassener Fall).
+- Differenzprobe (17 445 geheime Werte): weg / gemeldet / lesbar 11 983 / 4 659 / 803 (0.9.1 11 972 / 4 669 / 804,
+  0.9.0 11 969 / 4 656 / 820, 4925503 11 967 / 4 656 / 822), kein Wert schlechter als dort. Differenzprobe der
+  Abnahme 10 (2 564 Werte): 2 112 / 332 / 120 (0.9.1 1 446 / 378 / 740, 0.9.0 1 599 / 134 / 831), kein Wert
+  schlechter.
+- Ende zu Ende (33 Falldateien, Textebene und Scans, 2 796 geheime Werte): weg 2 022, sichtbar mit Meldung 729,
+  STILL 45 – wie 0.9.1 (0.9.0 und 4925503 je 2 022 / 725 / 49), kein Wert schlechter.
+- Domänen-Probe (41 Falldateien, 2 261 Werte): weg 2 223, sichtbar 36, STILL 2 – wie 0.9.1 und 0.9.0.
+- Proben der Abnahme 10 (81 Proben): schlechter als 0.9.1 nur 23 Werte mit registrierter Ausnahme (20 harmlose
+  Wörter, die nur noch angeboten oder gemeldet statt geschwärzt werden, 2 Messartefakte, 1 Name eines
+  Kreditinstituts ohne Personenbezug).
+- Bekannte Restpunkte (wie in 0.9.1, schwächer als 0.9.0; siehe CHANGELOG): 85 Werte nur mit eingeschalteter
+  KI-Zweitprüfung und 33 Codes in Klammern, die angeboten statt geschwärzt werden.
+- Bewusst weniger geschützt (jeder Wert einzeln in den Listen der Torprüfung): nach den Entscheidungen des Maklers
+  29 Organnamen in der engen Form von Nr. 6 gegenüber 4925503 (Proben der Abnahme 10) sowie in den Gegenproben
+  61 Gesundheitsbegriffe neben Organnamen eines Unternehmens und 20 Codes ohne Person, die „Hoch“ nach Nr. 2 nur
+  anbietet; dazu 25 harmlose Wörter, die gegenüber 0.9.0 nur noch angeboten oder gemeldet werden (Proben der
+  Abnahme 10).
+- Mehr entfernt (Über-Schwärzung): im CI-Korpus 21 von 237 nicht geheimen Werten (wie 0.9.1, 0.9.0: 0), Prüfwörter
+  der Torprüfung 82 Vorkommen wie 0.9.1 und 0.9.0. Durch die umgekehrte Beweislast bei Nr. 2 werden
+  Gesundheitsbegriffe auch geschwärzt, wenn ein groß geschriebenes Wort nur scheinbar ein Name ist.
+- Laufzeit: CPU-Zeit je Scan-Seite wie 0.9.1 und 0.9.0 (gepaart gemessen); gegenüber 818990e +12,4 % ohne
+  Kammfeld, +67,9 % mit Kammfeldern. Sehr lange Zeilen und Formularfelder sind deutlich schneller als in 0.9.1;
+  5 von 130 Laufzeitmessungen der Abnahme brauchen mehr als das 1,3-Fache von 0.9.0 (höchstens das 1,62-Fache).
 - KI-Proben (nachgebautes LM Studio, kein echtes Sprachmodell; 16 Prüfungen bestanden): Hält das Modell jede
   Stelle für unbedenklich, wird kein geheimer Wert still (0.9.0: 439); „Abbrechen“ wirkt innerhalb von 1 s.
 

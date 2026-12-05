@@ -6,6 +6,250 @@ Alle nennenswerten Änderungen am PDF-Anonymisierer. Das Format folgt
 
 ## [Unreleased]
 
+## [0.9.2] – 2026-12-05
+
+**0.9.2 ersetzt 0.9.1 – 0.9.1 bitte nicht mehr mit echten Unterlagen verwenden.**
+
+Nachbesserung nach der Abnahme 10 von 0.9.1. Grundsatz: Gegenüber 0.9.1 wird nur verschärft. Für jeden Wert, der
+geheim sein kann, ist das Ergebnis mindestens so schützend wie in 0.9.1 (geschwärzt vor gemeldet vor angeboten vor
+frei) und ebenso wie in 0.9.0 und im Stand der Nachbesserung 9 – ausgenommen die unten genannten bekannten
+Restpunkte, die schon in 0.9.1 so waren, und die Ausnahmen, die der Makler entschieden hat (Nr. 2:
+Gesundheitsbegriffe ohne genannte Person nur angeboten, Organnamen eines Unternehmens zählen dabei nicht als
+Person; Nr. 6 in enger Form; Nr. 7). Weniger geschwärzt wird nur ein Wort, das nachweislich harmlos ist, und auch
+dann nur von „schwärzen“ auf „melden“ bzw. „anbieten“; jeder solche Wechsel steht einzeln in der Tauschliste der
+Torprüfung.
+
+### Organnamen (Nr. 6): nur noch Organe eines Unternehmens
+
+- Nr. 6 (Organnamen in den Pflichtangaben lesbar, enge Form wie in 0.9.1) gilt nur noch für Vorstand, Aufsichtsrat
+  und Geschäftsführung eines Unternehmens (AG, SE, GmbH, UG, VVaG; Handelsregister HRA/HRB). Wieder geschwärzt wie in
+  0.9.0: persönlich haftende Gesellschafter einer KG oder OHG und die Organe eingetragener Vereine (e. V.,
+  Vereinsregister), Genossenschaften (eG) und Partnerschaftsgesellschaften (PartG). Vereins-, Genossenschafts- und
+  Partnerschaftsregister machen eine Zeile nicht mehr zur Pflichtangabe; ein Versicherungsverein mit
+  Vereinsregister wird geschwärzt, ein VVaG mit Handelsregister wie eine Versicherungs-AG behandelt.
+- Steht ein Kunde (Kundenliste oder „IMMER schwärzen“) auch nur in Kurzform im Organblock („R. Danner“, „Dr.
+  Danner“), gibt Nr. 6 im ganzen Dokument keinen Organnamen frei; ein anderer Vorname ist eine andere Person. In
+  Zeilen der Texterkennung nimmt die Selbstkontrolle keine Organnamen aus.
+
+### Gesundheitsdaten (Nr. 2): mit genannter Person wieder geschwärzt
+
+- **Grundsatz:** In „Hoch“ bleibt ein Gesundheitsbegriff in Tarif-, Leistungs-, Bedingungs-, Frage- oder
+  Briefkopftexten nur dann angeboten statt geschwärzt, wenn das Dokument nachweislich keine Person nennt –
+  ausgenommen Begriffe, die 0.9.0 dort gar nicht erkannte (siehe unten). Eine Person gilt als genannt, sobald eine
+  Erkennung einen Namen oder ein Personenmerkmal findet (auch einen nur gemeldeten Namensverdacht), eine Anrede, ein
+  Gruß-, Rollen- oder Personenetikett vor einem Wort steht, eine E-Mail-Adresse steht, die nicht nachweislich ein
+  Funktionspostfach ist („info@…“), oder irgendwo ein groß geschriebenes Wort steht, das ein Name sein kann und nicht
+  nachweislich ein Sachwort ist. Die Beweislast ist damit umgekehrt: Lieber wird ein Tarifbegriff zu viel geschwärzt
+  – auch wenn das vermeintliche Namenswort gar kein Name ist –, als dass er im Schreiben an eine Person lesbar
+  bleibt. Nicht mitgezählt werden nur die Organnamen in den Pflichtangaben eines Unternehmens (Nr. 6). Lücken
+  (Funktionspostfach bei persönlicher Domäne, Name an unerwarteter Stelle) siehe „Bekannte Restpunkte“.
+- **Ist eine Person genannt, wird geschwärzt wie in 0.9.0:** ein Tarif-, Leistungs- oder Bedingungssatz im Brief
+  an die Person („Sehr geehrte Frau …, Ihr Tarif erstattet Ergotherapie bis 1.600 EUR je Kalenderjahr.“; 0.9.1 bot
+  ihn nur an), der Fragetext mit angekreuztem „nein“ in ihrem Antrag, die Leistungsaufzählung im Briefkopf einer
+  Praxis und ein Code in Klammern ohne Gesundheitsbezug („Sehr geehrter Herr …, Ihr BMW 320d Touring (G21) …“).
+  Ebenso Medikamente und Behandlungen in Abrechnung, Rezept und Heil- und Kostenplan einer genannten Person, auch
+  neben Beträgen und Prozentsätzen, und kausale Wendungen im Brief an sie („infolge Migräne“).
+- **Ohne Person** (Tarifblatt, Bedingungen, Produktinformationsblatt, „Sehr geehrte Damen und Herren“, Antrag ohne
+  Personenzeile) bleiben diese Begriffe angeboten (⚕, nicht angehakt, Prüfgrund „möglicherweise Gesundheitsdaten“);
+  „Maximal“ schwärzt sie. Begriffe, die 0.9.0 dort gar nicht erkannte (z. B. „Logopädie“ in einem Tarifsatz oder
+  „Bandscheibenvorfall“ in der Antragsfrage „Bestehen oder bestanden Krankheiten der Wirbelsäule (z. B.
+  Bandscheibenvorfall)? ☐ ja ☒ nein“), werden auch mit Person nur angeboten, wie in 0.9.1 – jetzt mit dem Hinweis,
+  dass das Dokument eine Person nennt; „Maximal“ schwärzt auch sie.
+- Organnamen eines Unternehmens zählen für Nr. 2 nicht als Person, auch wo sie geschwärzt bleiben (Scan,
+  mehrspaltig) – außer der Text nennt ihre Rolle, einen ihrer Nachnamen oder ein Personenmerkmal, ein Kunde oder
+  Ansprechpartner steht neben der Organzeile oder ein Kunde im Organblock. Die Vorstände eines Vereins, einer
+  Genossenschaft oder Partnerschaft zählen als Person: „Physiotherapie“ in einer Tarifübersicht mit
+  Vereins-Fußzeile wird geschwärzt (0.9.1 bot sie an).
+- Neu erkannt: medizinische Fachgebiete als Behandlung einer Person (neue Wortliste `fachgebiete.txt`; auch in
+  einer Praxisrechnung ohne Patientennamen, z. B. „Orthopädie“), dazu Ergänzungen in `diagnosen.txt` und
+  `medikamente.txt`.
+- Weniger Über-Schwärzung: Wortbildung zählt nur an einer echten Wortfuge; Alltagswörter mit Gesundheitsanklang
+  (Kooperation, Verbraucher, Beschimpfungen, Räuchern) werden höchstens angeboten, die Spanne endet am Wort.
+
+### Namen und Anschriften
+
+- Familiennamen, die zugleich gewöhnliche Wörter sind (Regen, Wald, Wasser …), werden auch ohne KI geschwärzt
+  hinter einer Initiale mit Verb („A. Regen hat … gemeldet“), hinter einem Vornamen („Anna Regen“) und als Eintrag
+  hinter einem Etikett oder Personenwort („Kunde: Regen, Anna“); in namenstypischer Lage („Familie Regen“) werden
+  sie gemeldet.
+- Geschwärzt werden auch eine Hausnummer in der Folgezeile („Am Gries ⏎ 7, 84028 Landshut“) und ein Zugangscode in
+  der Folgezeile („Zum Öffnen der Garage: ⏎ 4455“).
+- Selbstkontrolle: Familiennamen in Versalien (KREIL, MANDL, KINDL) gelten nicht mehr als Rest eines Platzhalters
+  und werden gemeldet.
+
+### Vorab-Nachbesserung vor der Torprüfung (V-A bis V-E)
+
+- V-A: Eine Fahrzeugmarke zählt nur direkt vor der Klammer in derselben Zeile; ein Wort, das zu einem
+  Personennamen gehört (auch ein Familienname, der zugleich eine Marke ist), ist nie eine Marke – der Code in
+  Klammern dahinter gilt dann nicht als Modellcode und wird geschwärzt.
+- V-B: „ms“ als Einheit („250 ms“) ist nicht die Abkürzung MS; „MS“, „MS-Schub“ und „Diagnose: ms“ bleiben
+  geschwärzt.
+- V-C: Ein Gruß- oder Dankeswort ist kein Familienname: In „Viele Grüße, Marit“ wird nur der Vorname geschwärzt.
+- V-D: Aufzählungen hinter „Zeugen:“, „Beteiligte:“ und ähnlichen Personenrollen werden als Namen geschwärzt, auch
+  wenn ein Glied zugleich ein Gesundheits- oder Alltagswort ist.
+- V-E: Auf Scans meldet die Selbstkontrolle ein Wort in Versalien hinter einer Rolle oder einem Personenwort, das
+  kein bekanntes Wort ist (bisher nur auf der Textebene).
+
+### KI-Zweitprüfung (Nr. 3, Nr. 7)
+
+- **KI-Funde ergänzen nur:** Kein KI-Fund, auch kein nur angebotener, verdrängt, verkürzt oder wählt eine Stelle der
+  Regeln oder der Weitergabe ab, auch nicht in anderen Dateien des Laufs. In 0.9.1 konnte ein als Gesundheitssatz
+  oder Kennung gemeldeter Satz die Weitergabe eines Namens oder einer Nummer schlucken.
+- **Nr. 7 enger:** Die KI entlastet nur Wörter, die in der Wissensbasis eine Alltags-, Marken-, Tier-, Geräte- oder
+  Rollenbedeutung haben – nie mit Anrede, Titel, „Familie“, Initiale, Vorname oder Grußformel davor, nie mit Vorname
+  oder Initiale dahinter, nie allein in der Zeile und nie in einer Anschrift. Sachwörter ohne Eintrag („Beim
+  Hagelschauer …“) bleiben gemeldet.
+- **Herabstufen nur mit Beleg:** Nennt die KI einen Wert, den das Programm nur anbietet (einen ganzen Satz als
+  Gesundheitsangabe oder Kennung, ein Alltagswort als Namen), bleibt darin jedes Wort geschwärzt, das nicht
+  nachweislich harmlos ist – Namen, Wörter mit Ziffern, unbekannte Wörter. Ausnahme siehe „Bekannte Restpunkte“.
+  KI-Funde mit unpassender Gestalt (Gesundheit ohne medizinisches Wort, Anschrift ohne Straßengestalt) werden nur
+  angeboten. Nennt die KI einen Namen, zählt das Dokument für Nr. 2 als eines mit Person.
+- **Anweisungen an eine KI** im Dokument werden in allen Textkanälen erkannt (Seite, Formularfelder,
+  Dokumenteigenschaften, Anmerkungen, Lesezeichen, Anhänge) und in vielen Schreibweisen (umschrieben, mehrere
+  Sprachen, Verwechsler-Zeichen, gesperrt); der Dokumenttext geht nur als Zitat an das Modell.
+- „KI testen“ prüft, ob das Modell brauchbar urteilt, und meldet sonst „Modell liefert unbrauchbare Antworten“
+  (Rückgabe 2).
+
+### Oberfläche und Prüfgründe
+
+- Die Vorschau zeigt die offenen Prüfgründe über der Fundliste. Lesbar bleibende ⚕- und KI-Angebote stehen als
+  eigene Einträge in der Liste (nicht vorausgewählt); „Markierte nachschwärzen“ schwärzt sie nach.
+- „Freigeben“ nennt die offenen Prüfgründe. Bleiben Gesundheitsdaten lesbar, folgt eine zweite Frage
+  („Gesundheitsdaten bleiben lesbar“, voreingestellt „Nein“); nur mit „Ja“ wird freigegeben.
+- Der Abschluss der Schwärzung erscheint in einem eigenen Fenster mit Frage und Knöpfen oben; der Text rollt, das
+  Fenster passt auch bei 1366 × 768 und 150 % Skalierung. Die Statuszeile bricht um und nennt zuerst „NICHT
+  angehakt – bleibt lesbar“. Setzt die KI nach einer Zeitüberschreitung aus, steht das in der KI-Statuszeile und in
+  beiden Abschlussdialogen.
+- „Abbrechen“ beendet den Lauf auch, während die Namenserkennung lädt, in weniger als 1 s (0.9.1: 3,3–3,6 s).
+
+### Laufzeit und Robustheit
+
+- Sehr lange Zeilen (64 000 Zeichen, Analyse, CPU-Zeit): Gesundheitsfrage mit „nein“ 2,588 s (0.9.1: 40,112 s;
+  0.9.0: 12,120 s), Anschrift mit Komma 3,115 s (30,778 s; 5,945 s), Tarifcode in Klammern 3,036 s (39,668 s;
+  3,552 s). Ein Formularfeld mit 64 000 Zeichen braucht 7,1 s (0.9.1: 434,2 s; 0.9.0: 369,9 s).
+- CPU-Zeit je Scan-Seite wie 0.9.1 und 0.9.0 (gepaart gemessen: 1,94 s gegen 1,94 s auf 0.9.0; mit Kammfeldern
+  3,27 s gegen 3,27 s).
+- Von den 130 Laufzeitmessungen der Abnahme sind 122 so schnell wie 0.9.1 oder schneller, 8 langsamer (höchstens
+  +0,037 s). Gegenüber 0.9.0 brauchen 5 Messungen mehr als das 1,3-Fache, höchstens das 1,62-Fache (Zeichensalat
+  in Versalien mit 64 000 Zeichen: 1,232 s statt 0,762 s; Tarif-Mehrzahlformen mit 64 000 Zeichen: 3,563 s statt
+  2,374 s, 0.9.1: 3,565 s).
+- Beim Schließen der Texterkennung wartet das Programm auf den Verwaltungsfaden des Prozess-Pools (bis zu 5 s);
+  vorher konnte am Programmende „Bad file descriptor“ auftreten und das Aufräumen der Arbeitskopien ausfallen.
+
+### Korrekturen zu 0.9.1
+
+- **Leerer Gesundheitsfragebogen:** Unter 0.9.1 hieß es, ein leerer Vordruck ohne Person werde nur angeboten. Das
+  stimmt nur, wenn die leeren Kästchen in derselben Zeile wie die Frage gelesen werden. Steht der Fragebogen mit
+  eigener Kästchenspalte (Probe der Abnahme 10, Text und Scan), wurden die erkannten Gesundheitsbegriffe schon in
+  0.9.1 geschwärzt; 0.9.2 verhält sich gleich. Das bleibt bis zur Entscheidung des Maklers so (siehe
+  Voreinstellungen).
+- Nr. 6: „persönlich haftende Gesellschafterin:“ und das Vereinsregister (VR) gehören nicht mehr zur engen Form
+  (siehe oben).
+- „Abbrechen wirkt sofort, auch während die Namenserkennung lädt“ galt in 0.9.1 nicht (3,3–3,6 s); ab 0.9.2 unter
+  1 s.
+- Die Zusagen zur KI („nimmt nie eine Schwärzung weg“, Weitergabe in anderen Dateien) waren in 0.9.1 nicht in allen
+  Fällen erfüllt (Abnahme 10); ab 0.9.2 gemessen (siehe Kennzahlen, KI-Proben).
+
+### Voreinstellungen bis zur Entscheidung des Maklers
+
+Geschwärzt (schützende Voreinstellung):
+
+- Persönlich haftende Gesellschafter einer KG/OHG und Organe von e. V., eG und PartG (Nr. 6 gilt nicht); ein
+  Versicherungsverein mit Vereinsregister.
+- Vorstände von Verein, Genossenschaft und Partnerschaft zählen für Nr. 2 als Person.
+- Tarifleistung im Brief an eine genannte Person, Gesundheitsfrage mit „☒ nein“ im Antrag einer Person und
+  Leistungsaufzählung im Praxis-Briefkopf in Schreiben an einen genannten Patienten (jeweils die Begriffe, die schon
+  0.9.0 dort erkannte), Fachgebiet in einer Praxisrechnung ohne Patientennamen.
+- Leerer Gesundheitsfragebogen mit eigener Kästchenspalte.
+- KI (Nr. 7): Sachwörter ohne Eintrag in der Wissensbasis bleiben gemeldet.
+- Bleiben Gesundheitsdaten lesbar, verlangt die Freigabe eine zweite Bestätigung (voreingestellt „Nein“); gesperrt
+  ist die Freigabe nicht.
+
+Nicht geschwärzt (angeboten bzw. lesbar):
+
+- Organnamen eines Unternehmens zählen für Nr. 2 nicht als Person; Leistungsbegriffe in Tarifblatt oder
+  Produktinformation mit Organ-Fußzeile bleiben angeboten (in den Gegenproben 61 Werte). Folge: Eine Person, die die
+  Namenserkennung dort nicht findet, ist nicht zufällig mitgeschützt.
+- Ein VVaG mit Handelsregister wird wie eine Versicherungs-AG behandelt (Nr. 6, enge Form).
+- Ohne Person: Gesundheitsfrage mit „☒ nein“, Tarifleistungen, ein leerer Fragebogen, dessen Kästchen in der Zeile
+  der Frage stehen – angeboten.
+- Mit genannter Person: Begriffe, die 0.9.0 dort gar nicht erkannte (siehe „Gesundheitsdaten“) – angeboten mit dem
+  Hinweis, dass das Dokument eine Person nennt, wie in 0.9.1.
+- Alltagswörter mit Gesundheitsanklang werden höchstens angeboten (mit Art.-9-Prüfgrund).
+- KI: Stellen mit dem Prüfgrund „Marke oder Familienname im Personenkontext“ bleiben wie bisher entschieden
+  entlastbar (grau „KI: unbedenklich“ statt gemeldet).
+
+### Kennzahlen (Torprüfung des Stands 3c9d8fe)
+
+Alle Proben synthetisch (frei erfundene Werte), Regressionsproben aus Abnahmen und Gegenprüfung, keine
+Blindprüfung. Linux, Vorgabe-Stufe „Hoch“, ohne KI außer in den KI-Proben. Bezüge: 0.9.1 (daa58e4), 0.9.0
+(dad88a5), Nachbesserung 9 (4925503). „Schlechter“ heißt: Ein geheimer Wert ist weniger geschützt als dort.
+
+- **Differenzprobe** (17 445 geheime Werte): weg / gemeldet / lesbar 11 983 / 4 659 / 803 (0.9.1 11 972 / 4 669 /
+  804, 0.9.0 11 969 / 4 656 / 820, 4925503 11 967 / 4 656 / 822); kein Wert schlechter als auf einem der drei
+  Bezüge. Texte der Gegenprüfung (1 730 Werte): 1 093 / 541 / 96 (0.9.1 gleich, 0.9.0 998 / 484 / 248, 4925503
+  1 018 / 492 / 220), kein Wert schlechter. Nicht geheime Prüfwörter, die eine angehakte Stelle berührt: 314.
+- **Differenzprobe der Abnahme 10** (1 700 Texte, 2 564 Werte): weg / gemeldet / lesbar 2 112 / 332 / 120 (0.9.1
+  1 446 / 378 / 740, 0.9.0 1 599 / 134 / 831, 4925503 1 325 / 187 / 1 052); kein Wert schlechter, besser als 0.9.1
+  666, als 0.9.0 771, als 4925503 1 045.
+- **Ende zu Ende** (33 Falldateien, Textebene und Scans, 2 796 Werte): weg 2 022, sichtbar mit eigener Meldung 710,
+  sichtbar nur mit Prüfgrund des Dokuments 19, STILL 45 – wie 0.9.1 (0.9.0 und 4925503 je 2 022 / 706 / 19 / 49);
+  kein Wert schlechter.
+- **Kammfelder:** kein geheimes Feld schlechter, kein nicht geheimes Feld zusätzlich entfernt. **Über-Schwärzung:**
+  82 Prüfwort-Vorkommen entfernt wie 0.9.1 und 0.9.0, keines zusätzlich; 2 zusätzliche Meldungen.
+- **Proben der Abnahme 10** (81 Proben, je Linse bestanden: Lecks 22, Gegen-Lecks 10, Über-Schwärzung 8, KI 26,
+  Gegen-KI 15; 21 weitere Teile messen andere Tore oder sind Bildschirmfotos): 0 absolute Verletzungen. Schlechter
+  als ein Bezug nur mit registrierter Ausnahme: gegenüber 0.9.1 23 Werte (20 Tausch harmloser Wörter, 2
+  Messartefakte, 1 Festlegung: Name eines Kreditinstituts ohne Personenbezug), gegenüber 0.9.0 25 (Tausch),
+  gegenüber 4925503 39 (29 Organnamen in der engen Form von Nr. 6, 6 Tausch, 4 Messartefakte). Ende zu Ende in
+  diesen Proben (Text und Scans): Gesundheitsfälle weg 105, sichtbar 15 (0.9.1: weg 56, sichtbar 64), Organfälle
+  weg 78 (0.9.1: weg 74, sichtbar 1, STILL 3), Versalnamen hinter einer Rolle sichtbar 12 (0.9.1: sichtbar 6,
+  STILL 6).
+- **Endmessung** (Entwicklungskorpora s1, s7, s3x, s9x): Kernwerte erkannt 2 097 von 2 108, 1 987 von 2 066,
+  3 295 von 3 395 und 3 258 von 3 444, stille Kernlecks 0, 2, 4 und 1 – je wie 0.9.1 und 0.9.0. CI-Korpus: 0,9943
+  der Kernwerte, keine stillen Lecks, 21 von 237 nicht geheimen Werten entfernt (wie 0.9.1), Fehlalarme 26.
+- **Domänen-Probe** (41 Falldateien, 2 261 Werte; `werkzeuge/domaenenprobe/referenz.json` jetzt gemessen auf
+  3c9d8fe, inhaltlich gleich der Referenz von 0.9.1): weg 2 223, sichtbar 36, STILL 2 – wie 0.9.1 und 0.9.0.
+- **Gegenproben** (97 Proben der Gegenprüfung): bestanden 97; kein Wert ohne registrierte Ausnahme schlechter als
+  ein Bezug. Erzeugte Gegenproben der Nachbesserung: frühere Torproben kein Wert schlechter außer 12 Werten mit
+  registrierter Ausnahme; KI 2 990 Werte, Gesundheit 2 989 Werte Ende zu Ende, weitere 2 296 Fälle, 1 560 Werte mit
+  und 720 ohne KI – kein Wert schlechter (in den Gesundheitsfällen ausgenommen 61 Werte der Ausnahme Nr. 6/Nr. 2).
+  In 187 neuen Fällen der letzten Torrunde (Abwandlungen früherer Befunde) sind 118 Werte schwächer als 0.9.0 – alle
+  wie in 0.9.1 (siehe „Bekannte Restpunkte“), keiner neu seit 0.9.1.
+- **KI-Proben** (nachgebautes LM Studio, kein echtes Sprachmodell; 16 von 16 bestanden): Hält das Modell jede Stelle
+  für unbedenklich (23 Dateien, 1 459 Dokumente), entfallen 133 Verdachtsstellen (0.9.0: 607), keine einer nicht
+  freigegebenen Art (0.9.0: 56), kein geheimer Wert wird still (0.9.0: 439). Gegnerische Funde (549 Dokumente): kein
+  Wert schlechter als ohne KI. In der KI-Differenzprobe der Abnahme (Nr. 7) stehen 685 Stellen grau „KI:
+  unbedenklich“ (0.9.1: 1 863), 4 514 bleiben gemeldet (0.9.1: 3 346). „Abbrechen“ während einer
+  Modellantwort von 20 s: Rückkehr nach 1,9–2,0 s (Abbruch nach 1,5 s).
+- **Robustheit:** 20 000 erzeugte Texte (10 688 073 Zeichen) ohne Ausnahme; längste Analyse 2,53 s, längste
+  Selbstkontrolle 1,61 s.
+- **Testsuite:** 11 984 Tests bestanden, 3 übersprungen (zwei nur unter Windows, ein bewusst ausgelassener Fall).
+- **Laufzeit:** siehe oben; CPU-Zeit je Scan-Seite gegenüber 818990e +12,4 % ohne Kammfeld, +67,9 % mit
+  Kammfeldern, +25,5 % im großen Dokument.
+- Nicht gemessen: Windows und die EXE-Fassung, echtes LM Studio (nur der Nachbau), Bedienung der Oberfläche von Hand
+  (nur die automatischen Oberflächentests).
+
+### Bekannte Restpunkte (schon in 0.9.1, in Arbeit für die nächste Version)
+
+- Nur mit eingeschalteter KI-Zweitprüfung: In einem Gesundheitssatz, den die KI meldet und das Programm nur
+  anbietet, bleibt ein klein geschriebener Familienname, der zugleich ein kleines Funktions-, Körper- oder
+  Alltagswort ist, oder ein groß geschriebenes Funktionswort als Name angeboten (lesbar, nicht angehakt) statt
+  geschwärzt – 85 Werte in den Gegenproben, ohne KI keiner; wie 0.9.1, 0.9.0 schwärzte sie.
+- Gesundheitsbegriffe und Codes in Klammern, die nach Nr. 2 nur mit genannter Person geschwärzt werden, bleiben
+  angeboten (lesbar, nicht angehakt), wenn das Dokument die Person allein über einen Namen nennt, wo das Programm
+  keinen erwartet (etwa direkt hinter einer Uhrzeit), oder allein über ihre E-Mail-Adresse, die wie ein
+  Funktionspostfach lautet („info@…“) – 33 Codes in den Gegenproben, ohne KI gemessen (Begriffe nicht gezählt); wie
+  0.9.1, 0.9.0 schwärzte die Codes.
+
+### Für Entwickler
+
+- Version 0.9.2 (`anonymisierer/__init__.py`, `werkzeuge/version_info.txt`).
+- Neue Tests: `tests/test_n11_gesundheit_ui.py`, `test_n11_integration.py`, `test_n11_ki.py`, `test_n11_namen.py`,
+  `test_n11_nb1.py`, `test_n11_nb2.py`, `test_n11_nb3_gl.py`, `test_n11_nb3_int.py`, `test_n11_nb3_ki.py`,
+  `test_n11_nb4.py`, `test_n11_nb5.py`, `test_n11_vorab.py`.
+- Neue Wortliste `anonymisierer/daten/fachgebiete.txt`; Domänen-Probe: Referenz auf 3c9d8fe (`referenz.md`).
+
 ## [0.9.1] – 2026-11-29
 
 Nachbesserung nach der Gegenprüfung von 0.9.0: Die Entscheidungen des Maklers vom 27.11. (Nr. 2 Gesundheitsdaten,
