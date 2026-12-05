@@ -249,6 +249,9 @@ Blindprüfung. Linux, Vorgabe-Stufe „Hoch“, ohne KI außer in den KI-Proben.
   `test_n11_nb1.py`, `test_n11_nb2.py`, `test_n11_nb3_gl.py`, `test_n11_nb3_int.py`, `test_n11_nb3_ki.py`,
   `test_n11_nb4.py`, `test_n11_nb5.py`, `test_n11_vorab.py`.
 - Neue Wortliste `anonymisierer/daten/fachgebiete.txt`; Domänen-Probe: Referenz auf 3c9d8fe (`referenz.md`).
+- GitHub-Action: Zeitgrenze der beiden Testschritte 25 → 45 min, des Jobs `pytest` 40 → 60 min. Die Testsammlung ist
+  von 8 892 auf 11 987 Tests gewachsen; 0.9.1 brauchte 14 min (Linux) bzw. 20 min (Windows), der erste Lauf auf
+  0.9.2 brach ohne Fehlschlag bei 94 % bzw. 85 % an der alten Grenze ab.
 
 ## [0.9.1] – 2026-11-29
 

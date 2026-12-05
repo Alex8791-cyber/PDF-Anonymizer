@@ -24,7 +24,7 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +86,7 @@ jobs:
 
       - name: Tests (Linux, mit virtuellem Display)
         if: runner.os == 'Linux'
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PDF_ANONYMISIERER_SCREENSHOTS: ${{ runner.temp }}/screenshots
           PDF_ANONYMISIERER_BERICHT: ${{ runner.temp }}/bericht
@@ -94,7 +94,7 @@ jobs:
 
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PDF_ANONYMISIERER_SCREENSHOTS: ${{ runner.temp }}/screenshots
           PDF_ANONYMISIERER_BERICHT: ${{ runner.temp }}/bericht
